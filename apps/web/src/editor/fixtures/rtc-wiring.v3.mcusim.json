@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "geometry": 3,
+  "name": "rtc-wiring.mcusim",
+  "parts": [
+    {
+      "id": "RTC1",
+      "kind": "rtc",
+      "at": [400, 300],
+      "rot": 0,
+      "params": {},
+      "model": "ds1307"
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [400, 300],
+      "rot": 2,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [360, 320],
+      "rot": 2,
+      "params": {},
+      "text": "scl"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [380, 340],
+      "rot": 2,
+      "params": {},
+      "text": "sda"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [340, 360],
+      "rot": 2,
+      "params": {},
+      "text": "5v"
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [400, 380],
+      "rot": 0,
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "W1",
+      "a": [400, 320],
+      "b": [360, 320]
+    },
+    {
+      "id": "W2",
+      "a": [400, 340],
+      "b": [380, 340]
+    },
+    {
+      "id": "W3",
+      "a": [400, 360],
+      "b": [340, 360]
+    }
+  ]
+}

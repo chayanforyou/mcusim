@@ -1,0 +1,18 @@
+* op_diode_chain
+V1 in 0 DC 3e0
+R1 in a 1e2
+D1 a b M_D1
+.model M_D1 D(IS=1e-12 N=1.8e0)
+D2 b 0 M_D2
+.model M_D2 D(IS=1e-14 N=1e0)
+R2 b 0 2e3
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_diode_chain.data v(a) v(b)
+quit
+.endc
+.end

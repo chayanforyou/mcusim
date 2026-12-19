@@ -1,0 +1,172 @@
+{
+  "elements": [
+    {
+      "kind": "voltageSource",
+      "id": "V1",
+      "pos": "vcc",
+      "neg": "gnd",
+      "volts": 12
+    },
+    {
+      "kind": "timer555",
+      "id": "U1",
+      "gnd": "gnd",
+      "trig": "N1",
+      "out": "N2",
+      "reset": "vcc",
+      "ctrl": "N3",
+      "thr": "N1",
+      "dis": "N4",
+      "vcc": "vcc",
+      "model": {}
+    },
+    {
+      "kind": "resistor",
+      "id": "R1",
+      "a": "vcc",
+      "b": "N4",
+      "ohms": 1000
+    },
+    {
+      "kind": "potentiometer",
+      "id": "RV1",
+      "a": "N5",
+      "wiper": "N4",
+      "b": "N6",
+      "ohms": 100000,
+      "position": 0.8
+    },
+    {
+      "kind": "diode",
+      "id": "D1",
+      "anode": "N5",
+      "cathode": "N1",
+      "model": {
+        "IS": 2.52e-9,
+        "RS": 0.568,
+        "N": 1.752,
+        "CJO": 4e-12,
+        "M": 0.4,
+        "TT": 2e-8,
+        "BV": 100,
+        "IBV": 0.0001
+      }
+    },
+    {
+      "kind": "diode",
+      "id": "D2",
+      "anode": "N1",
+      "cathode": "N6",
+      "model": {
+        "IS": 2.52e-9,
+        "RS": 0.568,
+        "N": 1.752,
+        "CJO": 4e-12,
+        "M": 0.4,
+        "TT": 2e-8,
+        "BV": 100,
+        "IBV": 0.0001
+      }
+    },
+    {
+      "kind": "capacitor",
+      "id": "C1",
+      "a": "N1",
+      "b": "gnd",
+      "farads": 2.2e-9
+    },
+    {
+      "kind": "capacitor",
+      "id": "C2",
+      "a": "N3",
+      "b": "gnd",
+      "farads": 1e-8
+    },
+    {
+      "kind": "resistor",
+      "id": "R2",
+      "a": "N2",
+      "b": "N7",
+      "ohms": 100
+    },
+    {
+      "kind": "mosfet",
+      "id": "Q1",
+      "d": "N8",
+      "g": "N7",
+      "s": "gnd",
+      "b": "gnd",
+      "pmos": false,
+      "model": {
+        "LEVEL": 1,
+        "VTO": 3.5,
+        "KP": 20,
+        "W": 1,
+        "L": 1,
+        "LAMBDA": 0.001,
+        "RD": 0.01,
+        "RS": 0.01,
+        "CGSO": 1.5e-9,
+        "CGDO": 3e-10,
+        "CBD": 1e-9
+      }
+    },
+    {
+      "kind": "resistor",
+      "id": "M1:Ra",
+      "a": "vcc",
+      "b": "M1:a1",
+      "ohms": 3.4285714285714284
+    },
+    {
+      "kind": "inductor",
+      "id": "M1:L",
+      "a": "M1:a1",
+      "b": "M1:a2",
+      "henries": 0.0034285714285714284
+    },
+    {
+      "kind": "behavioralVoltage",
+      "id": "M1:E",
+      "pos": "M1:a2",
+      "neg": "N8",
+      "expr": "0.013607747634357053 * V(M1:w)"
+    },
+    {
+      "kind": "capacitor",
+      "id": "M1:J",
+      "a": "M1:w",
+      "b": "0",
+      "farads": 2.700407437005104e-6
+    },
+    {
+      "kind": "resistor",
+      "id": "M1:Rf",
+      "a": "M1:w",
+      "b": "0",
+      "ohms": 351798.7645055521
+    },
+    {
+      "kind": "behavioralCurrent",
+      "id": "M1:T",
+      "pos": "0",
+      "neg": "M1:w",
+      "expr": "0.013607747634357053 * I(M1:L) * limit(time * 1e9, 0, 1)"
+    },
+    {
+      "kind": "diode",
+      "id": "D3",
+      "anode": "N8",
+      "cathode": "vcc",
+      "model": {
+        "IS": 3.17e-5,
+        "RS": 0.051,
+        "N": 1.373,
+        "CJO": 1.1e-10,
+        "M": 0.35,
+        "BV": 40,
+        "IBV": 0.001
+      }
+    }
+  ]
+}

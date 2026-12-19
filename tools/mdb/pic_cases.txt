@@ -1,0 +1,28 @@
+# name | device | program | config | steps | equates (\n separated) | pins
+core16  | PIC16F877A | core16   | 0x3F39 | 3000 |  |
+irq16   | PIC16F877A | irq16    | 0x3F39 | 3000 |  |
+core84  | PIC16F84A  | core84   | 0x3FF9 | 3000 |  |
+t877    | PIC16F877A | timers16 | 0x3F39 | 4000 |  |
+t887    | PIC16F887  | timers16 | 0x3F39 | 4000 |  |
+t73     | PIC16F73   | timers16 | 0x3F39 | 4000 |  |
+t628a   | PIC16F628A | timers628 | 0x3F38 | 4000 |  |
+g675    | PIC12F675  | t0gp | 0x31D4 | 3000 | PORT equ GPIO\nTRIS equ TRISIO |
+g683    | PIC12F683  | t0gp | 0x30D4 | 3000 | PORT equ GPIO\nTRIS equ TRISIO |
+g676    | PIC16F676  | t0gp | 0x31D4 | 3000 | PORT equ PORTC\nTRIS equ TRISC |
+g628    | PIC16F628  | t0gp | 0x3F38 | 3000 | PORT equ PORTB\nTRIS equ TRISB |
+g72     | PIC16F72   | t0gp | 0x3FF9 | 3000 | PORT equ PORTB\nTRIS equ TRISB |
+ee877   | PIC16F877A | ee    | 0x3F39 | 12000 |  |
+ee887   | PIC16F887  | ee    | 0x3FF1 | 3000 |  |
+ee628a  | PIC16F628A | ee    | 0x3F38 | 3000 |  |
+ee628   | PIC16F628  | ee    | 0x3F38 | 3000 |  |
+ee675   | PIC12F675  | ee    | 0x31D4 | 3000 |  |
+ee629   | PIC12F629  | ee    | 0x31D4 | 3000 |  |
+ee676   | PIC16F676  | ee    | 0x31D4 | 3000 |  |
+ee683   | PIC12F683  | ee683 | 0x30D4 | 3000 |  |
+ee84    | PIC16F84A  | ee    | 0x3FF9 | 3000 |  |
+a877    | PIC16F877A | adc   | 0x3F39 | 400 | ADC1 equ 0x80\nCON0A equ 0x41\nCON0B equ 0x49 | AN0=2.5 AN1=1.2
+a887    | PIC16F887  | adc   | 0x3FF1 | 400 | ADC1 equ 0x80\nCON0A equ 0x41\nCON0B equ 0x45 | AN0=3.3 AN1=0.7
+a73     | PIC16F73   | adc   | 0x3FF9 | 400 | ADRESL equ ADRES\nADRESH equ ADRES\nADC1 equ 0x00\nCON0A equ 0x41\nCON0B equ 0x49 | AN0=2.5 AN1=1.2
+a675    | PIC12F675  | adc12 | 0x31D4 | 400 | ADCON1 equ ANSEL\nADC1 equ 0x13\nCON0A equ 0x81\nCON0B equ 0x85 | GP0=2.5 GP1=1.2
+a683    | PIC12F683  | adc12 | 0x30D4 | 400 | ADCON1 equ ANSEL\nADC1 equ 0x13\nCON0A equ 0x81\nCON0B equ 0x85 | GP0=4.1 GP1=0.3
+a676    | PIC16F676  | adc12 | 0x31D4 | 400 | ADCON1 equ ADCON1\nADC1 equ 0x10\nCON0A equ 0x81\nCON0B equ 0x85 | RA0=2.0 RA1=4.9

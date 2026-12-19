@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "name": "scope-logic",
+  "parts": [
+    {
+      "id": "FG1",
+      "kind": "funcGen",
+      "at": [0, 0],
+      "rot": 0,
+      "params": {
+        "wave": 1,
+        "freq": 1000,
+        "amplitude": 2.5,
+        "offset": 2.5,
+        "duty": 50,
+        "phase": 0
+      }
+    },
+    {
+      "id": "L_FG1_0",
+      "kind": "label",
+      "at": [0, -40],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "G_FG1_1",
+      "kind": "ground",
+      "at": [0, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R2",
+      "kind": "resistor",
+      "at": [400, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 1000
+      }
+    },
+    {
+      "id": "L_R2_0",
+      "kind": "label",
+      "at": [360, 0],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_R2_1",
+      "kind": "label",
+      "at": [440, 0],
+      "rot": 0,
+      "params": {},
+      "text": "rc"
+    },
+    {
+      "id": "C3",
+      "kind": "capacitor",
+      "at": [800, 0],
+      "rot": 0,
+      "params": {
+        "farads": 1e-7
+      }
+    },
+    {
+      "id": "L_C3_0",
+      "kind": "label",
+      "at": [760, 0],
+      "rot": 0,
+      "params": {},
+      "text": "rc"
+    },
+    {
+      "id": "G_C3_1",
+      "kind": "ground",
+      "at": [840, 0],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "OSC4",
+      "kind": "scope",
+      "at": [1200, 0],
+      "rot": 0,
+      "params": {
+        "divA": 0,
+        "offsetA": 0,
+        "acA": 0,
+        "divB": 0,
+        "offsetB": 0,
+        "acB": 0,
+        "divC": 0,
+        "offsetC": 0,
+        "acC": 0,
+        "divD": 0,
+        "offsetD": 0,
+        "acD": 0,
+        "trigSource": 1,
+        "trigEdge": 0,
+        "trigLevel": 2.5
+      }
+    },
+    {
+      "id": "L_OSC4_0",
+      "kind": "label",
+      "at": [1120, -60],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_OSC4_1",
+      "kind": "label",
+      "at": [1120, -20],
+      "rot": 0,
+      "params": {},
+      "text": "rc"
+    },
+    {
+      "id": "LA5",
+      "kind": "logicAnalyzer",
+      "at": [1600, 0],
+      "rot": 0,
+      "params": {
+        "low": 1.5,
+        "high": 3.5
+      }
+    },
+    {
+      "id": "L_LA5_0",
+      "kind": "label",
+      "at": [1540, -70],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_LA5_1",
+      "kind": "label",
+      "at": [1540, -50],
+      "rot": 0,
+      "params": {},
+      "text": "rc"
+    }
+  ],
+  "wires": []
+}

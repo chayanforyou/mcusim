@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "name": "pattern",
+  "parts": [
+    {
+      "id": "PG1",
+      "kind": "patternGen",
+      "at": [0, 0],
+      "rot": 0,
+      "params": {
+        "rate": 1000,
+        "loop": 1,
+        "vcc": 5
+      },
+      "text": "01 02 04 08"
+    },
+    {
+      "id": "L_PG1_0",
+      "kind": "label",
+      "at": [60, -80],
+      "rot": 0,
+      "params": {},
+      "text": "d0"
+    },
+    {
+      "id": "L_PG1_1",
+      "kind": "label",
+      "at": [60, -60],
+      "rot": 0,
+      "params": {},
+      "text": "d1"
+    },
+    {
+      "id": "L_PG1_2",
+      "kind": "label",
+      "at": [60, -40],
+      "rot": 0,
+      "params": {},
+      "text": "d2"
+    },
+    {
+      "id": "L_PG1_3",
+      "kind": "label",
+      "at": [60, -20],
+      "rot": 0,
+      "params": {},
+      "text": "d3"
+    },
+    {
+      "id": "L_PG1_8",
+      "kind": "label",
+      "at": [60, 80],
+      "rot": 0,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "LA2",
+      "kind": "logicAnalyzer",
+      "at": [400, 0],
+      "rot": 0,
+      "params": {
+        "low": 1.5,
+        "high": 3.5,
+        "decoder": 0,
+        "role0": 0,
+        "role1": 1,
+        "role2": 2,
+        "role3": 3,
+        "baud": 9600,
+        "spiMode": 0
+      }
+    },
+    {
+      "id": "L_LA2_0",
+      "kind": "label",
+      "at": [340, -70],
+      "rot": 0,
+      "params": {},
+      "text": "d0"
+    },
+    {
+      "id": "L_LA2_1",
+      "kind": "label",
+      "at": [340, -50],
+      "rot": 0,
+      "params": {},
+      "text": "d1"
+    },
+    {
+      "id": "L_LA2_2",
+      "kind": "label",
+      "at": [340, -30],
+      "rot": 0,
+      "params": {},
+      "text": "d2"
+    },
+    {
+      "id": "L_LA2_3",
+      "kind": "label",
+      "at": [340, -10],
+      "rot": 0,
+      "params": {},
+      "text": "d3"
+    },
+    {
+      "id": "L_LA2_4",
+      "kind": "label",
+      "at": [340, 10],
+      "rot": 0,
+      "params": {},
+      "text": "clk"
+    }
+  ],
+  "wires": []
+}

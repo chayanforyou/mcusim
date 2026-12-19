@@ -1,0 +1,14 @@
+[package]
+name = "stm32"
+description = "STM32 (Cortex-M3/M4) microcontroller simulator for mcusim."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ihex.workspace = true
+
+[lints]
+workspace = true

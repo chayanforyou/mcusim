@@ -1,0 +1,8 @@
+int cc4dc9d5
+mem 7279638e
+syscall 2
+unaligned 1 vaddr ok
+timer 1 on time
+soft 0 1
+src 56789abc
+nsa0 32 31

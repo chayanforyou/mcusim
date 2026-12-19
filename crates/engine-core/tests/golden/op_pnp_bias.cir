@@ -1,0 +1,18 @@
+* op_pnp_bias
+VCC vcc 0 DC 1e1
+RE vcc e 2e3
+R1 vcc b 2.2e4
+R2 b 0 4.7e4
+RC c 0 3e3
+Q1 c b e M_Q1
+.model M_Q1 PNP(BF=1.807e2 BR=4.977e0 CJC=9.728e-12 CJE=8.063e-12 IKF=8e-2 IS=1.41e-15 MJC=5.776e-1 MJE=3.677e-1 RB=1e1 RC=2.5e0 RE=5e-1 TF=1.793e-10 TR=3.342e-8 VAF=1.87e1 VAR=3e1 XCJC=6e-1)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_pnp_bias.data v(b) v(c) v(e)
+quit
+.endc
+.end

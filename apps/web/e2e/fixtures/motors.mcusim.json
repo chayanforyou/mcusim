@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "name": "motors",
+  "parts": [
+    {
+      "id": "VM",
+      "kind": "dcVoltage",
+      "at": [0, 0],
+      "rot": 0,
+      "params": {
+        "volts": 3
+      }
+    },
+    {
+      "id": "L_VM_0",
+      "kind": "label",
+      "at": [0, -40],
+      "rot": 0,
+      "params": {},
+      "text": "m"
+    },
+    {
+      "id": "G_VM_1",
+      "kind": "ground",
+      "at": [0, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "M3",
+      "kind": "dcMotor",
+      "at": [400, 0],
+      "rot": 0,
+      "params": {
+        "volts": 12,
+        "rpm": 3000,
+        "stall": 2,
+        "tau": 0.05
+      },
+      "model": "130"
+    },
+    {
+      "id": "L_M3_0",
+      "kind": "label",
+      "at": [360, 0],
+      "rot": 0,
+      "params": {},
+      "text": "m"
+    },
+    {
+      "id": "G_M3_1",
+      "kind": "ground",
+      "at": [440, 0],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "VSIG",
+      "kind": "pulseVoltage",
+      "at": [800, 0],
+      "rot": 0,
+      "params": {
+        "v1": 0,
+        "v2": 5,
+        "period": 0.02,
+        "width": 0.0024,
+        "rise": 0.000001,
+        "fall": 0.000001,
+        "delay": 0.001
+      }
+    },
+    {
+      "id": "L_VSIG_0",
+      "kind": "label",
+      "at": [800, -40],
+      "rot": 0,
+      "params": {},
+      "text": "sig"
+    },
+    {
+      "id": "G_VSIG_1",
+      "kind": "ground",
+      "at": [800, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "VCC",
+      "kind": "dcVoltage",
+      "at": [1200, 0],
+      "rot": 0,
+      "params": {
+        "volts": 5
+      }
+    },
+    {
+      "id": "L_VCC_0",
+      "kind": "label",
+      "at": [1200, -40],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "G_VCC_1",
+      "kind": "ground",
+      "at": [1200, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "SV5",
+      "kind": "servo",
+      "at": [1600, 0],
+      "rot": 0,
+      "params": {
+        "pmin": 0.000544,
+        "pmax": 0.0024,
+        "start": 90
+      },
+      "model": "sg90"
+    },
+    {
+      "id": "G_SV5_0",
+      "kind": "ground",
+      "at": [1600, 0],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L_SV5_1",
+      "kind": "label",
+      "at": [1600, 20],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L_SV5_2",
+      "kind": "label",
+      "at": [1600, 40],
+      "rot": 0,
+      "params": {},
+      "text": "sig"
+    },
+    {
+      "id": "ST7",
+      "kind": "stepper",
+      "at": [2000, 0],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L_ST7_0",
+      "kind": "label",
+      "at": [2000, 0],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    }
+  ],
+  "wires": []
+}

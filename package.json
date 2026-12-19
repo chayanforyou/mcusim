@@ -1,0 +1,26 @@
+{
+  "name": "mcusim",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "wasm": "wasm-pack build crates/engine-wasm --release --target web --out-dir ../../apps/web/src/engine/wasm --out-name engine",
+    "dev": "npm run wasm && npm run dev -w web",
+    "build": "npm run wasm && npm run build -w web",
+    "lint": "npm run lint -w web && prettier --check .",
+    "format": "prettier --write .",
+    "test": "npm run wasm && npm run test -w web",
+    "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
+    "golden": "cargo test -p engine-core --test golden -- --nocapture",
+    "golden:regenerate": "cargo test -p engine-core --test golden -- --ignored regenerate",
+    "e2e": "npm run build && npm run e2e -w web",
+    "e2e:sweep": "npm run build && npm run e2e:sweep -w web"
+  },
+  "devDependencies": {
+    "prettier": "^3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

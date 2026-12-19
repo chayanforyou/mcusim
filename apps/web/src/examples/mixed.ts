@@ -1,0 +1,363 @@
+/**
+ * Between analog and digital: converters, PWM, sample and hold, analog switches.
+ * Add an example here and its simulation check in `tests/mixed.sim.test.ts`.
+ */
+import type { Example } from "./types";
+import { Sketch } from "./build";
+import { resistorRows } from "./kit";
+
+/** A 5 V supply on net "vcc". */
+const vcc = (s: Sketch, at: [number, number]) =>
+  s
+    .add("V1", "dcVoltage", at, { params: { volts: 5 } })
+    .label("V1.1", "vcc")
+    .ground("V1.2");
+
+/**
+ * A chain of equal resistors standing at `x` from `top` down, each one's lower
+ * pin on the next one's upper pin: net "vcc" on top, ground at the bottom.
+ */
+function chain(s: Sketch, prefix: string, x: number, top: number, n: number, ohms: number): Sketch {
+  for (let j = 0; j < n; j++)
+    s.add(`${prefix}${j + 1}`, "resistor", [x, top + 40 + 80 * j], { rot: 1, params: { ohms } });
+  return s.label(`${prefix}1.1`, "vcc").ground(`${prefix}${n}.2`);
+}
+
+export const MIXED_SIGNAL: Example[] = [
+  {
+    id: "dac-staircase",
+    title: "Counter into a DAC: staircase",
+    description:
+      "A 74HC161 counts a 100 Hz clock and a 4-bit DAC turns each count into a voltage: the scope shows a staircase of 16 steps of 5 V / 16, falling back to zero after 15.",
+    category: "Mixed signal",
+    keywords: "dac digital to analog converter counter 74hc161 staircase ramp steps resolution",
+    level: "intermediate",
+    tags: ["dac", "counter", "staircase"],
+    build: () =>
+      vcc(new Sketch("dac-staircase.mcusim"), [60, 420])
+        .add("CLK1", "clock", [100, 180], { params: { freq: 100 } })
+        .add("U1", "chip", [240, 240], { model: "74HC161" })
+        .add("DAC1", "dac", [420, 220], { params: { bits: 4 } })
+        .add("OSC1", "scope", [700, 280])
+        .wire("CLK1.out", "U1.CLK")
+        .label("U1.~CLR", "vcc")
+        .wire("U1.ENP", [160, 280], [160, 320], "U1.~LOAD")
+        .wire("U1.ENT", [160, 300])
+        .label([160, 320], "vcc", 1)
+        .wire("U1.Q0", "DAC1.D0")
+        .wire("U1.Q1", "DAC1.D1")
+        .wire("U1.Q2", "DAC1.D2")
+        .wire("U1.Q3", "DAC1.D3")
+        .wire("DAC1.OUT", [540, 220], "OSC1.A")
+        .label([540, 220], "dac", 3)
+        .ground("OSC1.REF")
+        .settings({ window: 0.2, speed: 0.1 })
+        .done(),
+  },
+  {
+    id: "rgb-led-colours",
+    title: "Mixing colours with an RGB LED",
+    description:
+      "Each switch feeds one colour of a common-cathode RGB LED through its own resistor. Red and blue are on, so it glows magenta; try red and green for yellow, or all three for white.",
+    category: "Mixed signal",
+    keywords: "rgb led colour mixing red green blue common cathode switches",
+    level: "basic",
+    tags: ["rgb", "led", "colour"],
+    build: () => {
+      const s = new Sketch("rgb-led-colours.mcusim")
+        .add("V1", "dcVoltage", [40, 440], { params: { volts: 5 } })
+        .add("LED1", "rgbLed", [400, 240])
+        .wire([40, 160], "V1.1")
+        .ground("V1.2")
+        .wire("LED1.4", [480, 240])
+        .ground([480, 240]);
+      // Red needs a larger resistor for the same ~20 mA: its forward voltage is lower.
+      const rows: [number, number, number][] = [
+        [160, 150, 1],
+        [240, 100, 0],
+        [320, 100, 1],
+      ];
+      rows.forEach(([y, ohms, closed], k) =>
+        s
+          .add(`S${k + 1}`, "switch", [120, y], { params: { closed } })
+          .add(`R${k + 1}`, "resistor", [240, y], { params: { ohms } })
+          .wire([40, y], `S${k + 1}.1`)
+          .wire(`S${k + 1}.2`, `R${k + 1}.1`),
+      );
+      return s
+        .wire("R1.2", [320, 160], [320, 220], "LED1.1")
+        .wire("R2.2", "LED1.2")
+        .wire("R3.2", [320, 320], [320, 260], "LED1.3")
+        .done();
+    },
+  },
+  {
+    id: "adc-4bit",
+    title: "4-bit ADC on four LEDs",
+    description:
+      "A 4-bit ADC samples the potentiometer 1000 times a second and shows the code in binary on four LEDs (D3 is the most significant). Turn the knob: each step is 5 V / 16 ≈ 0.31 V.",
+    category: "Mixed signal",
+    keywords: "adc analog to digital converter 4 bit binary code leds potentiometer quantisation",
+    level: "intermediate",
+    tags: ["adc", "binary", "leds"],
+    build: () => {
+      const s = vcc(new Sketch("adc-4bit.mcusim"), [40, 240])
+        .add("RV1", "potentiometer", [120, 240], { rot: 1, params: { position: 0.4 } })
+        .add("CLK1", "clock", [180, 320], { params: { freq: 1e3 } })
+        .add("ADC1", "adc", [320, 240], { params: { bits: 4 } })
+        .label("RV1.end 1", "vcc")
+        .ground("RV1.end 2")
+        .wire("RV1.wiper", [200, 240], "ADC1.VIN")
+        .label([200, 240], "vin", 3)
+        .wire("CLK1.out", [240, 320], [240, 260], "ADC1.CLK");
+      // D3 takes the nearest column, so the leads fan out without crossing.
+      for (let k = 0; k < 4; k++) {
+        const x = 440 + 80 * (3 - k);
+        s.add(`R${k}`, "resistor", [x, 380], { rot: 1, params: { ohms: 470 } })
+          .add(`LED${k}`, "led", [x, 500], { rot: 1, model: "Red" })
+          .wire(`ADC1.D${k}`, [x, s.pin(`ADC1.D${k}`)[1]], `R${k}.1`)
+          .wire(`R${k}.2`, `LED${k}.anode`)
+          .ground(`LED${k}.cathode`);
+      }
+      return s.done();
+    },
+  },
+  {
+    id: "r2r-dac",
+    title: "R-2R resistor ladder DAC",
+    description:
+      "Four switches connect the 20 kΩ legs of an R-2R ladder to 5 V (1) or ground (0); the output is 5 V × code / 16. The code is 1011 = 11, so the meter reads 3.44 V. Flip a switch to change one bit.",
+    category: "Mixed signal",
+    keywords: "r-2r ladder dac resistor network digital to analog binary weighted switches",
+    level: "intermediate",
+    tags: ["dac", "r-2r", "ladder"],
+    build: () => {
+      const s = vcc(new Sketch("r2r-dac.mcusim"), [40, 240])
+        .add("RT", "resistor", [120, 240], { rot: 1, params: { ohms: 20e3 } })
+        .add("VM1", "voltmeter", [660, 240], { rot: 1 })
+        .wire([200, 160], [120, 160], "RT.1")
+        .ground("RT.2")
+        .wire([560, 160], [660, 160], "VM1.1")
+        .ground("VM1.2")
+        .label([660, 160], "out", 3);
+      // Bit k (LSB first) joins node k; on = 1 throws its switch to NO, 5 V.
+      [1, 1, 0, 1].forEach((on, k) => {
+        const x = 200 + 120 * k;
+        s.add(`R${k}`, "resistor", [x, 240], { rot: 1, params: { ohms: 20e3 } })
+          .add(`S${k}`, "spdt", [x, 360], { rot: 1, params: { on } })
+          .wire([x, 160], `R${k}.1`)
+          .wire(`R${k}.2`, `S${k}.common`)
+          .label(`S${k}.NO`, "vcc", 1)
+          .ground(`S${k}.NC`);
+        if (k < 3)
+          s.add(`RS${k + 1}`, "resistor", [x + 60, 160], { params: { ohms: 10e3 } })
+            .wire([x, 160], `RS${k + 1}.1`)
+            .wire(`RS${k + 1}.2`, [x + 120, 160]);
+      });
+      return s.done();
+    },
+  },
+  {
+    id: "comparator-pwm",
+    title: "PWM from a comparator",
+    description:
+      "An LM393 compares a 1 kHz, 0 to 5 V triangle with the potentiometer's level. The LED is on while the triangle is below the level, so its on-time is level / 5 V: 70 % at 3.5 V. Turn the knob to dim it.",
+    category: "Mixed signal",
+    keywords: "pwm pulse width modulation comparator lm393 triangle duty cycle led dimmer",
+    level: "intermediate",
+    tags: ["pwm", "comparator", "duty"],
+    build: () =>
+      vcc(new Sketch("comparator-pwm.mcusim"), [40, 160])
+        .add("RV1", "potentiometer", [120, 160], { rot: 1, params: { position: 0.3 } })
+        .add("FG1", "funcGen", [160, 320], { params: { wave: 2, freq: 1e3, amplitude: 2.5, offset: 2.5 } })
+        .add("U1", "comparator", [320, 240], { model: "LM393" })
+        .add("R1", "resistor", [400, 160], { rot: 1, params: { ohms: 10e3 } })
+        .add("D1", "led", [480, 140], { rot: 1, model: "Red" })
+        .add("R2", "resistor", [480, 240], { rot: 1, params: { ohms: 330 } })
+        .add("OSC1", "scope", [700, 280])
+        .label("RV1.end 1", "vcc")
+        .ground("RV1.end 2")
+        .wire("RV1.wiper", [200, 160], [200, 220], "U1.in −")
+        .label([200, 220], "level", 2)
+        .wire("FG1.out", [160, 260], "U1.in +")
+        .label([160, 260], "tri", 2)
+        .ground("FG1.com")
+        .label("U1.V+", "vcc")
+        .ground("U1.V−")
+        .wire("U1.out", [440, 240])
+        .wire([400, 240], "R1.2")
+        .label("R1.1", "vcc")
+        .label("D1.anode", "vcc")
+        .wire("D1.cathode", "R2.1")
+        .wire("R2.2", [440, 280], [440, 240])
+        .label([440, 240], "pwm", 3)
+        .label("OSC1.A", "tri")
+        .label("OSC1.B", "level")
+        .label("OSC1.C", "pwm")
+        .ground("OSC1.REF")
+        .settings({ window: 5e-3 })
+        .done(),
+  },
+  {
+    id: "sample-and-hold",
+    title: "Sample and hold (LF398)",
+    description:
+      "An LF398 follows a 50 Hz sine for 0.2 ms of every 2 ms and holds the last value on C1 in between, so the output is a staircase copy of the input: what an ADC sees while it converts.",
+    category: "Mixed signal",
+    keywords: "sample and hold lf398 track hold capacitor adc acquisition droop staircase",
+    level: "advanced",
+    tags: ["sample", "hold", "lf398"],
+    build: () =>
+      new Sketch("sample-and-hold.mcusim")
+        .add("V1", "dcVoltage", [0, 120], { params: { volts: 12 } })
+        .add("V2", "dcVoltage", [0, 280], { params: { volts: -12 } })
+        .add("FG1", "funcGen", [120, 260], { params: { wave: 0, freq: 50, amplitude: 2 } })
+        .add("CLK1", "clock", [180, 400], { params: { freq: 500, duty: 0.1 } })
+        .add("U1", "sampleHold", [360, 240])
+        .add("C1", "capacitor", [440, 320], { rot: 1, params: { farads: 10e-9 } })
+        .add("OSC1", "scope", [700, 300])
+        .label("V1.1", "vcc")
+        .ground("V1.2")
+        .label("V2.1", "vee")
+        .ground("V2.2")
+        .wire("FG1.out", "U1.IN")
+        .label("FG1.out", "in")
+        .ground("FG1.com")
+        .wire("CLK1.out", [260, 400], [260, 260], "U1.LOGIC")
+        .label([260, 400], "track", 1)
+        .wire("U1.LOGIC REF", [320, 280], [320, 320])
+        .ground([320, 320])
+        .label("U1.V+", "vcc", 3)
+        .label("U1.V−", "vee", 1)
+        .wire("U1.CH", "C1.1")
+        .ground("C1.2")
+        .wire("U1.OUT", [520, 240])
+        .label([520, 240], "out", 3)
+        .label("OSC1.A", "in")
+        .label("OSC1.B", "out")
+        .label("OSC1.C", "track")
+        .ground("OSC1.REF")
+        .settings({ window: 0.04 })
+        .done(),
+  },
+  {
+    id: "led-bar-graph",
+    title: "Ten-step LED bar graph",
+    description:
+      "Eleven equal resistors set ten thresholds 5 V / 11 apart, and ten LM339 comparators each light one bar segment when the potentiometer's voltage passes its threshold. At 2.5 V the bottom five are lit.",
+    category: "Mixed signal",
+    keywords: "led bar graph level meter comparator lm339 ladder thresholds vu meter lm3914",
+    level: "advanced",
+    tags: ["bar-graph", "comparator", "meter"],
+    build: () => {
+      const s = chain(vcc(new Sketch("led-bar-graph.mcusim"), [80, 400]), "RD", 200, 60, 11, 1e3)
+        .add("RV1", "potentiometer", [80, 200], { rot: 1 })
+        .add("BAR1", "ledBar", [1000, 400], { model: "Red" })
+        .label("RV1.end 1", "vcc")
+        .ground("RV1.end 2")
+        .label("RV1.wiper", "vin");
+      for (let k = 1; k <= 10; k++) {
+        // Threshold k is the tap k resistors up from the bottom of the chain.
+        s.label(`RD${11 - k}.2`, `t${k}`, 0);
+        const at: [number, number] = [k <= 5 ? 360 : 600, 160 + 160 * ((k - 1) % 5)];
+        s.add(`U${k}`, "comparator", at, { model: "LM339" }).nets(`U${k}`, [
+          `t${k}`,
+          "vin",
+          `o${k}`,
+          "vcc",
+          "0",
+        ]);
+        // Segment 1 is drawn at the top, so the highest threshold drives it.
+        s.label(`BAR1.K${k}`, `o${11 - k}`, 0);
+      }
+      const segments = Array.from({ length: 10 }, (_, k) => k + 1);
+      const bar = segments.map((k) => `BAR1.A${k}`);
+      resistorRows(
+        s,
+        segments.map((k) => `R${k}`),
+        470,
+        720,
+        bar,
+        780,
+      );
+      return s.label([720, s.pin("R1.1")[1]], "vcc", 3).done();
+    },
+  },
+  {
+    id: "analog-switch-selector",
+    title: "Analog switch input selector",
+    description:
+      "A CD4066 connects one of four voltages from a divider (1, 2, 3 and 4 V) to the meter. Close one control switch at a time: S2 is closed, so the meter reads 2 V.",
+    category: "Mixed signal",
+    keywords: "analog switch cd4066 multiplexer selector bilateral switch input select",
+    level: "intermediate",
+    tags: ["cd4066", "switch-ic", "mux"],
+    build: () => {
+      const s = chain(vcc(new Sketch("analog-switch-selector.mcusim"), [40, 300]), "RD", 120, 100, 5, 1e3)
+        .add("U1", "chip", [400, 240], { model: "CD4066" })
+        .add("VM1", "voltmeter", [560, 260], { rot: 1 })
+        .bus(
+          [1, 2, 3, 4].flatMap((k) => [`U1.${k}A`, `U1.${k}C`]),
+          [1, 2, 3, 4].flatMap((k) => [`in${k}`, `c${k}`]),
+          2,
+        )
+        .wire("U1.1B", [480, 220], [480, 280], "U1.4B")
+        .wire("U1.2B", [480, 240])
+        .wire("U1.3B", [480, 260])
+        .wire([480, 220], "VM1.1")
+        .ground("VM1.2")
+        .label("VM1.1", "out", 3);
+      for (let k = 1; k <= 4; k++) {
+        // Tap k (k volts) is below resistor 5 − k of the chain.
+        s.label(`RD${5 - k}.2`, `in${k}`, 0);
+        const x = 160 + 100 * k;
+        s.add(`S${k}`, "switch", [x, 480], { rot: 1, params: { closed: k === 2 ? 1 : 0 } })
+          .add(`RP${k}`, "resistor", [x, 600], { rot: 1, params: { ohms: 10e3 } })
+          .label(`S${k}.1`, "vcc")
+          .wire(`S${k}.2`, `RP${k}.1`)
+          .label([x, 540], `c${k}`, 0)
+          .ground(`RP${k}.2`);
+      }
+      return s.done();
+    },
+  },
+  {
+    id: "adc-dac",
+    title: "ADC and DAC round trip",
+    description:
+      "An 8-bit ADC samples the potentiometer at 100 kHz and an 8-bit DAC turns the code back into a voltage; the two meters differ by less than one step (5 V / 256).",
+    category: "Mixed signal",
+    keywords: "adc dac analog digital converter quantisation sample resolution bits potentiometer",
+    level: "intermediate",
+    tags: ["adc", "dac", "converter"],
+    build: () =>
+      new Sketch("adc-dac.mcusim")
+        .add("V1", "dcVoltage", [40, 240], { params: { volts: 5 } })
+        .add("RV1", "potentiometer", [120, 240], { rot: 1, params: { position: 0.37 } })
+        .add("CLK1", "clock", [160, 340], { params: { freq: 100e3 } })
+        .add("ADC1", "adc", [340, 240])
+        .add("DAC1", "dac", [520, 240])
+        .add("VM1", "voltmeter", [640, 280], { rot: 1 })
+        .add("VM2", "voltmeter", [760, 280], { rot: 1 })
+        .label("V1.1", "vcc")
+        .ground("V1.2")
+        .label("RV1.end 1", "vcc")
+        .ground("RV1.end 2")
+        .wire("RV1.wiper", "ADC1.VIN")
+        .label([240, 240], "vin", 3)
+        .wire("CLK1.out", [260, 340], [260, 260], "ADC1.CLK")
+        .wire("ADC1.D0", "DAC1.D0")
+        .wire("ADC1.D1", "DAC1.D1")
+        .wire("ADC1.D2", "DAC1.D2")
+        .wire("ADC1.D3", "DAC1.D3")
+        .wire("ADC1.D4", "DAC1.D4")
+        .wire("ADC1.D5", "DAC1.D5")
+        .wire("ADC1.D6", "DAC1.D6")
+        .wire("ADC1.D7", "DAC1.D7")
+        .wire("DAC1.OUT", "VM1.1")
+        .ground("VM1.2")
+        .label("VM2.1", "vin")
+        .ground("VM2.2")
+        .done(),
+  },
+];

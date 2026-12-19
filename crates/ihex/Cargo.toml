@@ -1,0 +1,13 @@
+[package]
+name = "ihex"
+description = "Intel HEX record parser shared by the mcusim microcontroller crates."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

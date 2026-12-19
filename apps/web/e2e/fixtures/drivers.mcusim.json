@@ -1,0 +1,359 @@
+{
+  "version": 1,
+  "name": "drivers",
+  "parts": [
+    {
+      "id": "FG1",
+      "kind": "funcGen",
+      "at": [0, 0],
+      "rot": 0,
+      "params": {
+        "wave": 1,
+        "freq": 100,
+        "amplitude": 2.5,
+        "offset": 2.5,
+        "duty": 50,
+        "phase": 0
+      }
+    },
+    {
+      "id": "L_FG1_0",
+      "kind": "label",
+      "at": [0, -40],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "G_FG1_1",
+      "kind": "ground",
+      "at": [0, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "V2",
+      "kind": "dcVoltage",
+      "at": [400, 0],
+      "rot": 0,
+      "params": {
+        "volts": 5
+      }
+    },
+    {
+      "id": "L_V2_0",
+      "kind": "label",
+      "at": [400, -40],
+      "rot": 0,
+      "params": {},
+      "text": "v5"
+    },
+    {
+      "id": "G_V2_1",
+      "kind": "ground",
+      "at": [400, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "V3",
+      "kind": "dcVoltage",
+      "at": [800, 0],
+      "rot": 0,
+      "params": {
+        "volts": 12
+      }
+    },
+    {
+      "id": "L_V3_0",
+      "kind": "label",
+      "at": [800, -40],
+      "rot": 0,
+      "params": {},
+      "text": "v12"
+    },
+    {
+      "id": "G_V3_1",
+      "kind": "ground",
+      "at": [800, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R4",
+      "kind": "resistor",
+      "at": [1200, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 470
+      }
+    },
+    {
+      "id": "L_R4_0",
+      "kind": "label",
+      "at": [1160, 0],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_R4_1",
+      "kind": "label",
+      "at": [1240, 0],
+      "rot": 0,
+      "params": {},
+      "text": "a"
+    },
+    {
+      "id": "U5",
+      "kind": "opto",
+      "at": [1600, 0],
+      "rot": 0,
+      "params": {},
+      "model": "PC817"
+    },
+    {
+      "id": "L_U5_0",
+      "kind": "label",
+      "at": [1540, 0],
+      "rot": 0,
+      "params": {},
+      "text": "a"
+    },
+    {
+      "id": "G_U5_1",
+      "kind": "ground",
+      "at": [1540, 20],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L_U5_2",
+      "kind": "label",
+      "at": [1660, 0],
+      "rot": 0,
+      "params": {},
+      "text": "iso"
+    },
+    {
+      "id": "G_U5_3",
+      "kind": "ground",
+      "at": [1660, 20],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R6",
+      "kind": "resistor",
+      "at": [2000, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 1000
+      }
+    },
+    {
+      "id": "L_R6_0",
+      "kind": "label",
+      "at": [1960, 0],
+      "rot": 0,
+      "params": {},
+      "text": "v5"
+    },
+    {
+      "id": "L_R6_1",
+      "kind": "label",
+      "at": [2040, 0],
+      "rot": 0,
+      "params": {},
+      "text": "iso"
+    },
+    {
+      "id": "U7",
+      "kind": "uln",
+      "at": [2400, 0],
+      "rot": 0,
+      "params": {},
+      "model": "ULN2003A"
+    },
+    {
+      "id": "L_U7_0",
+      "kind": "label",
+      "at": [2340, -60],
+      "rot": 0,
+      "params": {},
+      "text": "iso"
+    },
+    {
+      "id": "G_U7_7",
+      "kind": "ground",
+      "at": [2340, 80],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L_U7_8",
+      "kind": "label",
+      "at": [2460, -60],
+      "rot": 0,
+      "params": {},
+      "text": "o1"
+    },
+    {
+      "id": "L_U7_15",
+      "kind": "label",
+      "at": [2460, 80],
+      "rot": 0,
+      "params": {},
+      "text": "v12"
+    },
+    {
+      "id": "R8",
+      "kind": "resistor",
+      "at": [2800, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 120
+      }
+    },
+    {
+      "id": "L_R8_0",
+      "kind": "label",
+      "at": [2760, 0],
+      "rot": 0,
+      "params": {},
+      "text": "v12"
+    },
+    {
+      "id": "L_R8_1",
+      "kind": "label",
+      "at": [2840, 0],
+      "rot": 0,
+      "params": {},
+      "text": "o1"
+    },
+    {
+      "id": "R9",
+      "kind": "resistor",
+      "at": [3200, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 1000
+      }
+    },
+    {
+      "id": "L_R9_0",
+      "kind": "label",
+      "at": [3160, 0],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_R9_1",
+      "kind": "label",
+      "at": [3240, 0],
+      "rot": 0,
+      "params": {},
+      "text": "b"
+    },
+    {
+      "id": "Q10",
+      "kind": "darlington",
+      "at": [3600, 0],
+      "rot": 0,
+      "params": {},
+      "model": "TIP122"
+    },
+    {
+      "id": "L_Q10_0",
+      "kind": "label",
+      "at": [3620, -40],
+      "rot": 0,
+      "params": {},
+      "text": "o2"
+    },
+    {
+      "id": "L_Q10_1",
+      "kind": "label",
+      "at": [3560, 0],
+      "rot": 0,
+      "params": {},
+      "text": "b"
+    },
+    {
+      "id": "G_Q10_2",
+      "kind": "ground",
+      "at": [3620, 40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R11",
+      "kind": "resistor",
+      "at": [4000, 0],
+      "rot": 0,
+      "params": {
+        "ohms": 12
+      }
+    },
+    {
+      "id": "L_R11_0",
+      "kind": "label",
+      "at": [3960, 0],
+      "rot": 0,
+      "params": {},
+      "text": "v12"
+    },
+    {
+      "id": "L_R11_1",
+      "kind": "label",
+      "at": [4040, 0],
+      "rot": 0,
+      "params": {},
+      "text": "o2"
+    },
+    {
+      "id": "LA12",
+      "kind": "logicAnalyzer",
+      "at": [4400, 0],
+      "rot": 0,
+      "params": {
+        "low": 1.5,
+        "high": 3.5
+      }
+    },
+    {
+      "id": "L_LA12_0",
+      "kind": "label",
+      "at": [4340, -70],
+      "rot": 0,
+      "params": {},
+      "text": "sq"
+    },
+    {
+      "id": "L_LA12_1",
+      "kind": "label",
+      "at": [4340, -50],
+      "rot": 0,
+      "params": {},
+      "text": "iso"
+    },
+    {
+      "id": "L_LA12_2",
+      "kind": "label",
+      "at": [4340, -30],
+      "rot": 0,
+      "params": {},
+      "text": "o1"
+    },
+    {
+      "id": "L_LA12_3",
+      "kind": "label",
+      "at": [4340, -10],
+      "rot": 0,
+      "params": {},
+      "text": "o2"
+    }
+  ],
+  "wires": []
+}

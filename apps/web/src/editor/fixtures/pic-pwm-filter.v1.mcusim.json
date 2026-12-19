@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "name": "pic-pwm-filter.mcusim",
+  "parts": [
+    {
+      "id": "U1",
+      "kind": "picmid",
+      "at": [200, 300],
+      "rot": 0,
+      "params": {
+        "clock": 4000000,
+        "vcc": 5
+      },
+      "text": ":020000040000FA\n:02000000831665\n:020002000313E6\n:02000400313099\n:02000600920066\n:020008000711DE\n:02000A0083125F\n:02000C000313DC\n:02000E001930A7\n:02001000950059\n:020012002C3090\n:02001400970053\n:020016000430B4\n:02001800920054\n:02001A000D28AF\n:02400E00393F38\n:00000001FF",
+      "model": "PIC16F877A"
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "at": [340, 160],
+      "rot": 0,
+      "params": {
+        "ohms": 4700
+      }
+    },
+    {
+      "id": "C1",
+      "kind": "capacitor",
+      "at": [420, 240],
+      "rot": 1,
+      "params": {
+        "farads": 1e-7
+      }
+    },
+    {
+      "id": "VM1",
+      "kind": "voltmeter",
+      "at": [520, 240],
+      "rot": 1,
+      "params": {
+        "ac": 0,
+        "window": 0.02
+      }
+    },
+    {
+      "id": "OSC1",
+      "kind": "scope",
+      "at": [720, 280],
+      "rot": 0,
+      "params": {
+        "divA": 0,
+        "offsetA": 0,
+        "acA": 0,
+        "divB": 0,
+        "offsetB": 0,
+        "acB": 0,
+        "divC": 0,
+        "offsetC": 0,
+        "acC": 0,
+        "divD": 0,
+        "offsetD": 0,
+        "acD": 0,
+        "trigSource": 1,
+        "trigEdge": 0,
+        "trigLevel": 0
+      }
+    },
+    {
+      "id": "FC1",
+      "kind": "freqCounter",
+      "at": [720, 480],
+      "rot": 0,
+      "params": {
+        "mode": 0,
+        "gate": 0.01,
+        "threshold": 2.5,
+        "hysteresis": 0.2
+      }
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [280, 160],
+      "rot": 3,
+      "params": {},
+      "text": "pwm"
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [420, 280],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [460, 160],
+      "rot": 3,
+      "params": {},
+      "text": "avg"
+    },
+    {
+      "id": "GND2",
+      "kind": "ground",
+      "at": [520, 280],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [640, 220],
+      "rot": 2,
+      "params": {},
+      "text": "pwm"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [640, 260],
+      "rot": 2,
+      "params": {},
+      "text": "avg"
+    },
+    {
+      "id": "GND3",
+      "kind": "ground",
+      "at": [720, 380],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [660, 480],
+      "rot": 2,
+      "params": {},
+      "text": "pwm"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "a": [260, 160],
+      "b": [300, 160]
+    },
+    {
+      "id": "w2",
+      "a": [380, 160],
+      "b": [420, 160]
+    },
+    {
+      "id": "w3",
+      "a": [420, 160],
+      "b": [420, 200]
+    },
+    {
+      "id": "w4",
+      "a": [420, 160],
+      "b": [520, 160]
+    },
+    {
+      "id": "w5",
+      "a": [520, 160],
+      "b": [520, 200]
+    }
+  ]
+}

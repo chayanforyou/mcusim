@@ -1,0 +1,15 @@
+* op_zener
+V1 in 0 DC 1.2e1
+R1 in z 1e3
+DZ 0 z M_DZ
+.model M_DZ D(BV=5.1e0 IBV=5e-3 IS=1e-14 N=1.2e0 RS=1e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_zener.data v(z)
+quit
+.endc
+.end

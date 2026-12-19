@@ -1,0 +1,85 @@
+/**
+ * UART decoding from a digitised line: start-bit edges, then each bit read
+ * at its middle from the edge list (so the trace's sample spacing does not
+ * matter, only that every edge was caught). Shared by the virtual terminal
+ * and the logic analyser's decoder.
+ */
+import type { Digital } from "@/components/logic/analyzer";
+
+export type Parity = "none" | "even" | "odd";
+export const PARITIES: Parity[] = ["none", "even", "odd"];
+
+export interface UartLine {
+  baud: number;
+  /** Data bits (5–9). */
+  bits: number;
+  parity: Parity;
+  /** Stop bits (1 or 2). */
+  stop: number;
+  /** Idle low, start bit high. */
+  invert?: boolean;
+}
+
+export interface UartFrame {
+  /** Start-bit edge (s). */
+  t: number;
+  /** End of the last stop bit (s). */
+  end: number;
+  value: number;
+  /** Wrong parity bit, or a stop bit read as space (framing). */
+  error?: "parity" | "framing";
+}
+
+export const frameBits = (l: UartLine) => 1 + l.bits + (l.parity === "none" ? 0 : 1) + l.stop;
+
+/**
+ * Frames in `d` (digitised over [t0, t1]). `resume` is where the next call
+ * should start: the start of a frame cut off at t1, else after the last frame.
+ */
+export function decodeUart(
+  d: Digital,
+  t0: number,
+  t1: number,
+  l: UartLine,
+): { frames: UartFrame[]; resume: number } {
+  const tb = 1 / l.baud;
+  const n = frameBits(l);
+  const mark = !l.invert;
+  // Line level (true = high) at t.
+  const levelAt = (t: number) => {
+    let lo = 0;
+    let hi = d.edges.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (d.edges[m].t <= t) lo = m + 1;
+      else hi = m;
+    }
+    return lo === 0 ? d.start : d.edges[lo - 1].high;
+  };
+  const isMark = (t: number) => levelAt(t) === mark;
+
+  const frames: UartFrame[] = [];
+  let resume = t0;
+  let after = t0;
+  for (const e of d.edges) {
+    // A start bit: mark → space, not inside the frame just read.
+    if (e.t < after || e.high === mark) continue;
+    if (e.t + n * tb > t1) return { frames, resume: e.t - tb / 4 };
+    const at = (k: number) => e.t + (k + 0.5) * tb;
+    let value = 0;
+    for (let k = 0; k < l.bits; k++) if (isMark(at(1 + k))) value |= 1 << k;
+    let error: UartFrame["error"];
+    if (l.parity !== "none") {
+      let ones = isMark(at(1 + l.bits)) ? 1 : 0;
+      for (let k = 0; k < l.bits; k++) ones += (value >> k) & 1;
+      if ((ones % 2 === 0) !== (l.parity === "even")) error = "parity";
+    }
+    const firstStop = n - l.stop;
+    for (let k = firstStop; k < n; k++) if (!isMark(at(k))) error = "framing";
+    frames.push({ t: e.t, end: e.t + n * tb, value, ...(error ? { error } : {}) });
+    // Resynchronise from the middle of the first stop bit.
+    after = at(firstStop);
+    resume = after;
+  }
+  return { frames, resume: Math.max(resume, t1 - tb / 4) };
+}

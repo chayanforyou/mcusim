@@ -1,0 +1,229 @@
+/**
+ * Indicators: buzzer, RGB LED and LED bar graph.
+ *
+ * - Buzzer, active (with its own oscillator, sounds on DC): a polarity diode
+ *   and 140 Ω, so about 30 mA at 5 V; shown sounding from 10 mA forward.
+ *   Passive (magnetic, needs a square wave): 16 Ω and 1 mH; shown sounding
+ *   while 5 mA or more flows either way. No audio: the symbol shows sound waves.
+ * - RGB LED, common cathode or common anode: three LEDs with the red, green
+ *   and blue LED models; the symbol mixes the three colours by brightness.
+ * - LED bar graph: ten LEDs of one colour, anodes on the left, cathodes on
+ *   the right (as the usual 20-pin DIP bar); unwired segments are left out.
+ *
+ * Assumed: typical figures (an active 5 V buzzer draws ~30 mA; passive
+ * transducers ~16 Ω); a buzzer's tone and loudness are not modelled.
+ */
+import { PIN } from "./outline";
+import type { Pt } from "@/editor/geometry";
+import type { Part } from "@/editor/model";
+import type { ElementSpec, ModelParams } from "@/engine/protocol";
+import { PRESETS } from "./models";
+import type { PartDef } from "./registry";
+
+const ledModel = (name: string): ModelParams => PRESETS.led.find((m) => m.name === name)!.params;
+const ledColor = (name: string) => PRESETS.led.find((m) => m.name === name)?.color ?? "#ff3b30";
+/** Brightness 0..1 at a forward current (full at 20 mA), as the LED symbol. */
+const glow = (i: number | undefined) => (i !== undefined && i > 1e-6 ? Math.min(1, Math.sqrt(i / 20e-3)) : 0);
+
+export const BUZZERS = [
+  { name: "active", title: "Active 5 V (sounds on DC, ~30 mA)", on: 10e-3 },
+  { name: "passive", title: "Passive magnetic, 16 Ω (needs a square wave)", on: 5e-3 },
+];
+const buzzerType = (p?: Part) => BUZZERS.find((t) => t.name === p?.model) ?? BUZZERS[0];
+
+/** Polarity diode of the active buzzer. */
+const POLARITY: ModelParams = { IS: 1e-12, N: 1.5, RS: 0.5 };
+
+export const buzzer: PartDef = {
+  kind: "buzzer",
+  label: "Buzzer",
+  prefix: "BZ",
+  pins: [
+    [-40, 0],
+    [40, 0],
+  ],
+  pinNames: ["+", "−"],
+  params: [],
+  types: BUZZERS.map(({ name, title }) => ({ name, title })),
+  summary: (p) => buzzerType(p).name,
+  toElements: (p, [plus, minus]): ElementSpec[] => {
+    const n = `${p.id}:n`;
+    return buzzerType(p).name === "passive"
+      ? [
+          { kind: "resistor", id: `${p.id}:R`, a: plus, b: n, ohms: 16 },
+          { kind: "inductor", id: `${p.id}:L`, a: n, b: minus, henries: 1e-3 },
+        ]
+      : [
+          { kind: "diode", id: `${p.id}:D`, anode: plus, cathode: n, model: POLARITY },
+          { kind: "resistor", id: `${p.id}:R`, a: n, b: minus, ohms: 140 },
+        ];
+  },
+  pinCurrents: (p, dev) => {
+    const r = dev[`${p.id}:R`];
+    return r ? [r[0], -r[0]] : undefined;
+  },
+};
+
+/** True if the buzzer sounds with `i` flowing in at its + pin. */
+export function sounding(p: Part, i: number | undefined): boolean {
+  if (i === undefined) return false;
+  const t = buzzerType(p);
+  return t.name === "passive" ? Math.abs(i) >= t.on : i >= t.on;
+}
+
+export function BuzzerSymbol({ on }: { on: boolean }) {
+  return (
+    <>
+      <path d="M-40 0H-14M14 0H40" />
+      <path d="M-16 8H16V4A16 16 0 0 0 -16 4Z" className="fill-panel" />
+      <path d="M-22 -10h6M-19 -13v6" strokeWidth={1} />
+      {on && <path d="M20 -14a10 10 0 0 1 0 12M25 -19a17 17 0 0 1 0 22" strokeWidth={1.2} />}
+    </>
+  );
+}
+
+export const RGB_TYPES = [
+  { name: "cc", title: "Common cathode" },
+  { name: "ca", title: "Common anode" },
+];
+const commonAnode = (p?: Part) => p?.model === "ca";
+const RGB = [
+  ["R", "Red"],
+  ["G", "Green"],
+  ["B", "Blue"],
+] as const;
+
+export const rgbLed: PartDef = {
+  kind: "rgbLed",
+  label: "RGB LED",
+  prefix: "LED",
+  openPins: true,
+  pins: [
+    [-40, -20],
+    [-40, 0],
+    [-40, 20],
+    [40, 0],
+  ],
+  pinNames: (p) => ["R", "G", "B", commonAnode(p) ? "common anode" : "common cathode"],
+  params: [],
+  types: RGB_TYPES,
+  summary: (p) => (commonAnode(p) ? "CA" : "CC"),
+  toElements: (p, nets, { open }) => {
+    if (open.includes(3)) return [];
+    return RGB.flatMap(([pin, color], k): ElementSpec[] => {
+      if (open.includes(k)) return [];
+      const [anode, cathode] = commonAnode(p) ? [nets[3], nets[k]] : [nets[k], nets[3]];
+      return [{ kind: "diode", id: `${p.id}:${pin}`, anode, cathode, model: ledModel(color) }];
+    });
+  },
+  // Pins R, G, B and common; then each colour's forward current, for the symbol.
+  pinCurrents: (p, dev) => {
+    const fwd = RGB.map(([pin]) => dev[`${p.id}:${pin}`]?.[0] ?? 0);
+    const sign = commonAnode(p) ? -1 : 1;
+    return [...fwd.map((i) => sign * i), -sign * fwd.reduce((a, b) => a + b, 0), ...fwd];
+  },
+};
+
+/** Light colour of an RGB LED with these forward currents (null when dark). */
+export function rgbMix(fwd: number[]): string | null {
+  const g = fwd.map(glow);
+  if (Math.max(...g) === 0) return null;
+  const hex = RGB.map(([, color]) => ledColor(color));
+  const ch = (k: number) =>
+    Math.min(
+      255,
+      Math.round(g.reduce((sum, v, c) => sum + v * parseInt(hex[c].slice(1 + 2 * k, 3 + 2 * k), 16), 0)),
+    );
+  return `rgb(${ch(0)}, ${ch(1)}, ${ch(2)})`;
+}
+
+export function RgbLedSymbol({ fwd }: { fwd?: number[] }) {
+  const mix = fwd ? rgbMix(fwd) : null;
+  return (
+    <>
+      <path d="M-40 -20H-22M-40 0H-22M-40 20H-22M22 0H40" />
+      <circle r={18} className="fill-panel" style={mix ? { fill: mix } : undefined} />
+      <path d="M-10 -9L6 0L-10 9ZM7 -9V9" />
+      {["R", "G", "B"].map((c, k) => (
+        <text
+          key={c}
+          x={-16}
+          y={-17 + 20 * k}
+          fontSize={PIN.name}
+          stroke="none"
+          className="fill-[var(--part)] font-mono select-none"
+        >
+          {c}
+        </text>
+      ))}
+    </>
+  );
+}
+
+export const BAR_SEGMENTS = 10;
+const barY = (k: number) => -100 + 20 * k;
+const BAR_COLORS = ["Red", "Green", "Yellow", "Blue", "White"];
+
+export const ledBar: PartDef = {
+  kind: "ledBar",
+  label: "LED bar graph (10)",
+  prefix: "BAR",
+  openPins: true,
+  pins: [
+    ...Array.from({ length: BAR_SEGMENTS }, (_, k): Pt => [-40, barY(k)]),
+    ...Array.from({ length: BAR_SEGMENTS }, (_, k): Pt => [40, barY(k)]),
+  ],
+  pinNames: [
+    ...Array.from({ length: BAR_SEGMENTS }, (_, k) => `A${k + 1}`),
+    ...Array.from({ length: BAR_SEGMENTS }, (_, k) => `K${k + 1}`),
+  ],
+  params: [],
+  types: BAR_COLORS.map((c) => ({ name: c, title: `${c} segments` })),
+  summary: (p) => p.model ?? BAR_COLORS[0],
+  toElements: (p, nets, { open }) =>
+    Array.from({ length: BAR_SEGMENTS }, (_, k): ElementSpec[] =>
+      open.includes(k) || open.includes(BAR_SEGMENTS + k)
+        ? []
+        : [
+            {
+              kind: "diode",
+              id: `${p.id}:${k + 1}`,
+              anode: nets[k],
+              cathode: nets[BAR_SEGMENTS + k],
+              model: ledModel(p.model ?? BAR_COLORS[0]),
+            },
+          ],
+    ).flat(),
+  pinCurrents: (p, dev) => {
+    const i = Array.from({ length: BAR_SEGMENTS }, (_, k) => dev[`${p.id}:${k + 1}`]?.[0] ?? 0);
+    return [...i, ...i.map((x) => -x)];
+  },
+};
+
+export function LedBarSymbol({ part, currents }: { part?: Part; currents?: number[] }) {
+  const color = ledColor(part?.model ?? BAR_COLORS[0]);
+  return (
+    <>
+      <path
+        d={Array.from({ length: BAR_SEGMENTS }, (_, k) => `M-40 ${barY(k)}H-20M20 ${barY(k)}H40`).join("")}
+        strokeWidth={1}
+      />
+      <rect x={-20} y={-112} width={40} height={204} rx={2} className="fill-panel" />
+      {Array.from({ length: BAR_SEGMENTS }, (_, k) => {
+        const g = glow(currents?.[k]);
+        return (
+          <rect
+            key={k}
+            x={-12}
+            y={barY(k) - 6}
+            width={24}
+            height={12}
+            rx={1}
+            strokeWidth={1}
+            style={g > 0 ? { fill: color, opacity: 0.35 + 0.65 * g } : undefined}
+          />
+        );
+      })}
+    </>
+  );
+}

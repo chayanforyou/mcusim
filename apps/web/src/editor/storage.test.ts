@@ -1,0 +1,147 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ipsExample } from "@/examples/ips";
+import { DIVIDER } from "./fixtures";
+import { connectivity } from "./netlist";
+import { AUTOSAVE_BACKUP, loadAutosave, parseSchematic, withGeometry, type KeyStore } from "./storage";
+
+const FIXTURES = new URL("../../e2e/fixtures/", import.meta.url);
+
+const base = () => ({
+  version: 1,
+  name: "t",
+  parts: [
+    { id: "R1", kind: "resistor", at: [0, 0], rot: 0, params: { ohms: 1 } },
+    { id: "NL1", kind: "label", at: [40, 0], rot: 0, params: {}, text: "x" },
+    { id: "X1", kind: "subckt", at: [200, 0], rot: 0, params: {}, model: "amp", ports: ["a", "b"] },
+  ],
+  wires: [{ id: "w1", a: [-40, 0], b: [-40, 40] }],
+});
+
+describe("parseSchematic", () => {
+  it("accepts every e2e fixture and built-in example", () => {
+    const files = readdirSync(FIXTURES).filter((f) => f.endsWith(".mcusim.json"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files)
+      expect(() => parseSchematic(readFileSync(new URL(f, FIXTURES), "utf8")), f).not.toThrow();
+    for (const s of [DIVIDER, ipsExample()])
+      expect(parseSchematic(JSON.stringify(withGeometry(s)))).toEqual(s);
+  });
+
+  it("rejects a non-string text", () => {
+    const s = base();
+    Object.assign(s.parts[1], { text: 5 });
+    expect(() => parseSchematic(s)).toThrow("part 2: text must be a string");
+  });
+
+  it("rejects empty and duplicate ids", () => {
+    const empty = base();
+    empty.parts[0].id = "";
+    expect(() => parseSchematic(empty)).toThrow("part 1: missing or duplicate id");
+    const dupPart = base();
+    dupPart.parts[1].id = "R1";
+    expect(() => parseSchematic(dupPart)).toThrow("part 2: missing or duplicate id");
+    const dupWire = base();
+    dupWire.wires.push({ ...dupWire.wires[0] });
+    expect(() => parseSchematic(dupWire)).toThrow("wire 2: missing or duplicate id");
+    const emptyWire = base();
+    emptyWire.wires[0].id = "";
+    expect(() => parseSchematic(emptyWire)).toThrow("wire 1: missing or duplicate id");
+  });
+
+  it("keeps a document's run speed (simulated seconds per second, or max) and drops bad ones", () => {
+    const sim = (speed: unknown) => parseSchematic({ ...base(), sim: { speed } }).sim;
+    expect(sim(0.1)).toEqual({ speed: 0.1 });
+    expect(sim("max")).toEqual({ speed: "max" });
+    for (const bad of [0, -1, Infinity, NaN, "fast", null]) expect(sim(bad), String(bad)).toBeUndefined();
+  });
+
+  // Wrong types anywhere must give a validation error, never a TypeError,
+  // and whatever is accepted must be safe to use.
+  it("survives wrong types in every field", () => {
+    const junk: unknown[] = [null, undefined, 5, NaN, "", "x", true, [], {}, [1], [1, "a"], { a: 1 }];
+    const cases: ((s: ReturnType<typeof base>, v: unknown) => void)[] = [
+      ...["version", "name", "parts", "wires", "spice", "panels", "sim"].map(
+        (k) => (s: object, v: unknown) => Object.assign(s, { [k]: v }),
+      ),
+      (s, v) => (s.parts[0] = v as never),
+      (s, v) => (s.wires[0] = v as never),
+      ...["id", "kind", "at", "rot", "params", "text", "model", "ports"].flatMap((k) =>
+        [0, 1, 2].map(
+          (i) => (s: ReturnType<typeof base>, v: unknown) => Object.assign(s.parts[i], { [k]: v }),
+        ),
+      ),
+      ...["id", "a", "b"].map(
+        (k) => (s: ReturnType<typeof base>, v: unknown) => Object.assign(s.wires[0], { [k]: v }),
+      ),
+    ];
+    for (const [n, mutate] of cases.entries()) {
+      for (const v of junk) {
+        const s = base();
+        mutate(s, v);
+        let parsed;
+        try {
+          parsed = parseSchematic(s);
+        } catch (e) {
+          expect(e, `case ${n}, value ${JSON.stringify(v)}`).not.toBeInstanceOf(TypeError);
+          continue;
+        }
+        for (const p of parsed.parts) {
+          expect(p.id).toBeTruthy();
+          expect(["string", "undefined"]).toContain(typeof p.text);
+        }
+        expect(() => connectivity(parsed)).not.toThrow();
+      }
+    }
+  });
+});
+
+/** An in-memory key store; `fail` makes reads or writes throw. */
+const memStore = (init: Record<string, unknown> = {}, fail: { get?: boolean; put?: boolean } = {}) => {
+  const data = new Map(Object.entries(init));
+  const store: KeyStore = {
+    get: async (k) => {
+      if (fail.get) throw new Error("blocked");
+      return data.get(k);
+    },
+    put: async (k, v) => {
+      if (fail.put) throw new Error("quota exceeded");
+      data.set(k, v);
+    },
+  };
+  return { data, store };
+};
+
+describe("loadAutosave", () => {
+  it("opens a valid autosave", async () => {
+    const { store } = memStore({ autosave: DIVIDER });
+    expect(await loadAutosave(store)).toEqual({ doc: DIVIDER, canSave: true });
+  });
+
+  it("starts empty and saves when there is no autosave", async () => {
+    expect(await loadAutosave(memStore().store)).toEqual({ doc: null, canSave: true });
+  });
+
+  it("keeps a rejected autosave as a backup and says so", async () => {
+    const bad = { version: 1, name: "t", parts: [{ id: "" }], wires: [] };
+    const { data, store } = memStore({ autosave: bad });
+    const r = await loadAutosave(store);
+    expect(r.doc).toBeNull();
+    expect(r.canSave).toBe(true);
+    expect(r.error).toMatch(/could not be opened.*part 1/);
+    expect(data.get(AUTOSAVE_BACKUP)).toEqual(bad);
+  });
+
+  it("turns autosave off when a rejected autosave cannot be backed up", async () => {
+    const { store } = memStore({ autosave: { version: 9 } }, { put: true });
+    const r = await loadAutosave(store);
+    expect(r).toMatchObject({ doc: null, canSave: false });
+    expect(r.error).toMatch(/Autosave is off/);
+  });
+
+  it("turns autosave off when the storage cannot be read", async () => {
+    const r = await loadAutosave(memStore({}, { get: true }).store);
+    expect(r).toMatchObject({ doc: null, canSave: false });
+    expect(r.error).toMatch(/Autosave is off.*blocked/);
+  });
+});

@@ -1,0 +1,19 @@
+* tran_transformer
+V1 in 0 SIN(0e0 1e1 1e3 0e0 0e0 0e0)
+R1 in p 1e0
+L1 p 0 1e-2
+L2 s 0 2.5e-3
+K1 L1 L2 9.8e-1
+RL s 0 1e2
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-6 3e-3 0 1e-7
+linearize v(p) v(s)
+wrdata tran_transformer.data v(p) v(s)
+quit
+.endc
+.end

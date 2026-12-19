@@ -1,0 +1,18 @@
+* op_nmos_bias
+VDD vdd 0 DC 1e1
+R1 vdd g 2e5
+R2 g 0 1e5
+RD vdd d 4.7e3
+RS s 0 1e3
+M1 d g s 0 M_M1 W=2e-5 L=2e-6
+.model M_M1 NMOS(CBD=2e-14 CBS=2e-14 CGBO=1e-10 CGDO=2e-10 CGSO=2e-10 GAMMA=5e-1 KP=6e-5 LAMBDA=3e-2 PHI=7e-1 RD=1e1 RS=1e1 TOX=2e-8 VTO=8e-1)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_nmos_bias.data v(d) v(s)
+quit
+.endc
+.end

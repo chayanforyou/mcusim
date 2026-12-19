@@ -1,0 +1,8 @@
+target/
+node_modules/
+.next/
+apps/web/src/engine/wasm/
+package-lock.json
+PLAN.md
+apps/web/test-results/
+apps/web/playwright-report/

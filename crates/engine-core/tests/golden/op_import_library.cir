@@ -1,0 +1,29 @@
+* op_import_library
+.param vcc=9 rb=100k
+.model QN NPN(IS=1e-14 BF=150 VAF=80 CJE=2p CJC=1p Iave=200m Vpk=40)
+.model DZ D(IS=1e-14 N=1.1 BV=4.7 IBV=5m RS=2)
+.subckt darl c b e
+Q1 c b m QN
+Q2 c m e QN 2
+R1 m e 20k
+.ends darl
+.subckt bias top out PARAMS: ratio=0.5 rtot=100k
+R1 top out {rtot*(1-ratio)}
+R2 out 0 {rtot*ratio}
+.ends bias
+V1 vcc 0 {vcc}
+X1 vcc b bias ratio=0.2 rtot={rb}
+X2 vcc b e darl
+RE e 0 1k
+D1 0 z DZ
+RZ vcc z 1k
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_import_library.data v(b) v(e) v(z)
+quit
+.endc
+.end

@@ -1,0 +1,23 @@
+* op_controlled_sources
+V1 in 0 DC 2e0
+R1 in 0 1e3
+E1 e 0 in 0 3e0
+RE e 0 2e3
+G1 0 g in 0 2e-3
+RG g 0 1e3
+VS e s DC 0e0
+RS s 0 3e3
+F1 0 f VS 2e0
+RF f 0 5e2
+H1 h 0 VS 1e3
+RH h 0 1e3
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_controlled_sources.data v(e) v(g) v(f) v(h)
+quit
+.endc
+.end

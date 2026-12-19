@@ -1,0 +1,16 @@
+* tran_rc_pulse_trap
+V1 in 0 PULSE(0e0 5e0 1e-4 1e-6 1e-6 2e-3 4e-3)
+R1 in out 1e3
+C1 out 0 1e-6
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-5 8e-3 0 1.0000000000000002e-6
+linearize v(out)
+wrdata tran_rc_pulse_trap.data v(out)
+quit
+.endc
+.end

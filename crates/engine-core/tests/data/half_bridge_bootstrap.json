@@ -1,0 +1,178 @@
+{
+  "elements": [
+    {
+      "kind": "voltageSource",
+      "id": "V1",
+      "pos": "vcc",
+      "neg": "gnd",
+      "volts": 12
+    },
+    {
+      "kind": "voltageSource",
+      "id": "V2",
+      "pos": "in",
+      "neg": "gnd",
+      "volts": {
+        "shape": "pulse",
+        "v1": 0,
+        "v2": 5,
+        "delay": 1e-5,
+        "rise": 1e-8,
+        "fall": 1e-8,
+        "width": 2.5e-5,
+        "period": 5e-5
+      }
+    },
+    {
+      "kind": "voltageSource",
+      "id": "V3",
+      "pos": "sd",
+      "neg": "gnd",
+      "volts": 5
+    },
+    {
+      "kind": "voltageSource",
+      "id": "V4",
+      "pos": "bus",
+      "neg": "gnd",
+      "volts": 48
+    },
+    {
+      "kind": "diode",
+      "id": "D5",
+      "anode": "vcc",
+      "cathode": "vb",
+      "model": {
+        "IS": 2.52e-9,
+        "RS": 0.568,
+        "N": 1.752,
+        "CJO": 4e-12,
+        "M": 0.4,
+        "TT": 2e-8,
+        "BV": 100,
+        "IBV": 0.0001
+      }
+    },
+    {
+      "kind": "capacitor",
+      "id": "C6",
+      "a": "vb",
+      "b": "mid",
+      "farads": 1e-6
+    },
+    {
+      "kind": "behavioralVoltage",
+      "id": "U7:Ein",
+      "pos": "U7:i",
+      "neg": "gnd",
+      "expr": "(0.5 + 0.5 * tanh((V(in, gnd) - 1.9) / 0.2))"
+    },
+    {
+      "kind": "resistor",
+      "id": "U7:Rd",
+      "a": "U7:i",
+      "b": "U7:d",
+      "ohms": 473
+    },
+    {
+      "kind": "capacitor",
+      "id": "U7:Cd",
+      "a": "U7:d",
+      "b": "gnd",
+      "farads": 1e-9
+    },
+    {
+      "kind": "behavioralVoltage",
+      "id": "U7:ho:E",
+      "pos": "U7:ho",
+      "neg": "mid",
+      "expr": "V(vb, mid) * ((0.5 + 0.5 * tanh((V(U7:d, gnd) - 0.75) / 0.02)) * (0.5 + 0.5 * tanh((V(sd, gnd) - 1.9) / 0.2)) * (0.5 + 0.5 * tanh((V(vcc, gnd) - 8.9) / 0.1)) * (0.5 + 0.5 * tanh((V(vb, mid) - 8) / 0.1)))"
+    },
+    {
+      "kind": "resistor",
+      "id": "U7:ho:R",
+      "a": "U7:ho",
+      "b": "ho",
+      "ohms": 110
+    },
+    {
+      "kind": "behavioralVoltage",
+      "id": "U7:lo:E",
+      "pos": "U7:lo",
+      "neg": "gnd",
+      "expr": "V(vcc, gnd) * ((0.5 + 0.5 * tanh((0.25 - V(U7:d, gnd)) / 0.02)) * (0.5 + 0.5 * tanh((V(sd, gnd) - 1.9) / 0.2)) * (0.5 + 0.5 * tanh((V(vcc, gnd) - 8.9) / 0.1)))"
+    },
+    {
+      "kind": "resistor",
+      "id": "U7:lo:R",
+      "a": "U7:lo",
+      "b": "lo",
+      "ohms": 55
+    },
+    {
+      "kind": "resistor",
+      "id": "U7:Rq",
+      "a": "vcc",
+      "b": "gnd",
+      "ohms": 9375
+    },
+    {
+      "kind": "resistor",
+      "id": "U7:Rqbs",
+      "a": "vb",
+      "b": "mid",
+      "ohms": 300000
+    },
+    {
+      "kind": "mosfet",
+      "id": "M8",
+      "d": "bus",
+      "g": "ho",
+      "s": "mid",
+      "b": "mid",
+      "pmos": false,
+      "model": {
+        "LEVEL": 1,
+        "VTO": 3,
+        "KP": 50,
+        "W": 1,
+        "L": 1,
+        "LAMBDA": 0.001,
+        "RD": 0.0025,
+        "RS": 0.0025,
+        "CGSO": 3e-9,
+        "CGDO": 2.1e-10,
+        "CBD": 7.8e-10
+      }
+    },
+    {
+      "kind": "mosfet",
+      "id": "M9",
+      "d": "mid",
+      "g": "lo",
+      "s": "gnd",
+      "b": "gnd",
+      "pmos": false,
+      "model": {
+        "LEVEL": 1,
+        "VTO": 3,
+        "KP": 50,
+        "W": 1,
+        "L": 1,
+        "LAMBDA": 0.001,
+        "RD": 0.0025,
+        "RS": 0.0025,
+        "CGSO": 3e-9,
+        "CGDO": 2.1e-10,
+        "CBD": 7.8e-10
+      }
+    },
+    {
+      "kind": "resistor",
+      "id": "R10",
+      "a": "mid",
+      "b": "gnd",
+      "ohms": 10
+    }
+  ]
+}

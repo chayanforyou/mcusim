@@ -1,0 +1,648 @@
+{
+  "version": 1,
+  "name": "digital-demo.mcusim",
+  "parts": [
+    {
+      "id": "V1",
+      "kind": "dcVoltage",
+      "at": [-400, -300],
+      "rot": 0,
+      "params": {
+        "volts": 5
+      }
+    },
+    {
+      "id": "L1",
+      "kind": "label",
+      "at": [-400, -340],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "G2",
+      "kind": "ground",
+      "at": [-400, -260],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "CLK1",
+      "kind": "clock",
+      "at": [-400, 0],
+      "rot": 0,
+      "params": {
+        "freq": 2,
+        "duty": 0.5,
+        "vcc": 5
+      }
+    },
+    {
+      "id": "L3",
+      "kind": "label",
+      "at": [-360, 0],
+      "rot": 0,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "U1",
+      "kind": "chip",
+      "at": [-160, 0],
+      "rot": 0,
+      "params": {
+        "vcc": 5
+      },
+      "model": "74HC161"
+    },
+    {
+      "id": "L4",
+      "kind": "label",
+      "at": [-220, -80],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L5",
+      "kind": "label",
+      "at": [-220, -60],
+      "rot": 2,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "G6",
+      "kind": "ground",
+      "at": [-220, -40],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "G7",
+      "kind": "ground",
+      "at": [-220, -20],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "G8",
+      "kind": "ground",
+      "at": [-220, 0],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "G9",
+      "kind": "ground",
+      "at": [-220, 20],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L10",
+      "kind": "label",
+      "at": [-220, 40],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L11",
+      "kind": "label",
+      "at": [-220, 60],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L12",
+      "kind": "label",
+      "at": [-220, 80],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L13",
+      "kind": "label",
+      "at": [-100, -40],
+      "rot": 0,
+      "params": {},
+      "text": "q0"
+    },
+    {
+      "id": "L14",
+      "kind": "label",
+      "at": [-100, -20],
+      "rot": 0,
+      "params": {},
+      "text": "q1"
+    },
+    {
+      "id": "L15",
+      "kind": "label",
+      "at": [-100, 0],
+      "rot": 0,
+      "params": {},
+      "text": "q2"
+    },
+    {
+      "id": "L16",
+      "kind": "label",
+      "at": [-100, 20],
+      "rot": 0,
+      "params": {},
+      "text": "q3"
+    },
+    {
+      "id": "U2",
+      "kind": "chip",
+      "at": [120, 0],
+      "rot": 0,
+      "params": {
+        "vcc": 5
+      },
+      "model": "CD4511"
+    },
+    {
+      "id": "L17",
+      "kind": "label",
+      "at": [60, -60],
+      "rot": 2,
+      "params": {},
+      "text": "q0"
+    },
+    {
+      "id": "L18",
+      "kind": "label",
+      "at": [60, -40],
+      "rot": 2,
+      "params": {},
+      "text": "q1"
+    },
+    {
+      "id": "L19",
+      "kind": "label",
+      "at": [60, -20],
+      "rot": 2,
+      "params": {},
+      "text": "q2"
+    },
+    {
+      "id": "L20",
+      "kind": "label",
+      "at": [60, 0],
+      "rot": 2,
+      "params": {},
+      "text": "q3"
+    },
+    {
+      "id": "L21",
+      "kind": "label",
+      "at": [60, 20],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L22",
+      "kind": "label",
+      "at": [60, 40],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "G23",
+      "kind": "ground",
+      "at": [60, 60],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L24",
+      "kind": "label",
+      "at": [180, -60],
+      "rot": 0,
+      "params": {},
+      "text": "a"
+    },
+    {
+      "id": "L25",
+      "kind": "label",
+      "at": [180, -40],
+      "rot": 0,
+      "params": {},
+      "text": "b"
+    },
+    {
+      "id": "L26",
+      "kind": "label",
+      "at": [180, -20],
+      "rot": 0,
+      "params": {},
+      "text": "c"
+    },
+    {
+      "id": "L27",
+      "kind": "label",
+      "at": [180, 0],
+      "rot": 0,
+      "params": {},
+      "text": "d"
+    },
+    {
+      "id": "L28",
+      "kind": "label",
+      "at": [180, 20],
+      "rot": 0,
+      "params": {},
+      "text": "e"
+    },
+    {
+      "id": "L29",
+      "kind": "label",
+      "at": [180, 40],
+      "rot": 0,
+      "params": {},
+      "text": "f"
+    },
+    {
+      "id": "L30",
+      "kind": "label",
+      "at": [180, 60],
+      "rot": 0,
+      "params": {},
+      "text": "g"
+    },
+    {
+      "id": "DS1",
+      "kind": "sevenSeg",
+      "at": [400, 0],
+      "rot": 0,
+      "params": {
+        "anode": 0
+      }
+    },
+    {
+      "id": "L31",
+      "kind": "label",
+      "at": [340, -80],
+      "rot": 2,
+      "params": {},
+      "text": "a"
+    },
+    {
+      "id": "L32",
+      "kind": "label",
+      "at": [340, -60],
+      "rot": 2,
+      "params": {},
+      "text": "b"
+    },
+    {
+      "id": "L33",
+      "kind": "label",
+      "at": [340, -40],
+      "rot": 2,
+      "params": {},
+      "text": "c"
+    },
+    {
+      "id": "L34",
+      "kind": "label",
+      "at": [340, -20],
+      "rot": 2,
+      "params": {},
+      "text": "d"
+    },
+    {
+      "id": "L35",
+      "kind": "label",
+      "at": [340, 0],
+      "rot": 2,
+      "params": {},
+      "text": "e"
+    },
+    {
+      "id": "L36",
+      "kind": "label",
+      "at": [340, 20],
+      "rot": 2,
+      "params": {},
+      "text": "f"
+    },
+    {
+      "id": "L37",
+      "kind": "label",
+      "at": [340, 40],
+      "rot": 2,
+      "params": {},
+      "text": "g"
+    },
+    {
+      "id": "G38",
+      "kind": "ground",
+      "at": [400, 100],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "SW1",
+      "kind": "pushButton",
+      "at": [-400, 300],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L39",
+      "kind": "label",
+      "at": [-440, 300],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L40",
+      "kind": "label",
+      "at": [-360, 300],
+      "rot": 0,
+      "params": {},
+      "text": "led1"
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "at": [-240, 300],
+      "rot": 0,
+      "params": {
+        "ohms": 330
+      }
+    },
+    {
+      "id": "L41",
+      "kind": "label",
+      "at": [-280, 300],
+      "rot": 0,
+      "params": {},
+      "text": "led1"
+    },
+    {
+      "id": "L42",
+      "kind": "label",
+      "at": [-200, 300],
+      "rot": 0,
+      "params": {},
+      "text": "l1"
+    },
+    {
+      "id": "LED1",
+      "kind": "led",
+      "at": [-120, 300],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L43",
+      "kind": "label",
+      "at": [-160, 300],
+      "rot": 0,
+      "params": {},
+      "text": "l1"
+    },
+    {
+      "id": "G44",
+      "kind": "ground",
+      "at": [-80, 300],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "SW2",
+      "kind": "switch",
+      "at": [40, 300],
+      "rot": 0,
+      "params": {
+        "closed": 0
+      }
+    },
+    {
+      "id": "L45",
+      "kind": "label",
+      "at": [0, 300],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L46",
+      "kind": "label",
+      "at": [80, 300],
+      "rot": 0,
+      "params": {},
+      "text": "s2"
+    },
+    {
+      "id": "RV1",
+      "kind": "potentiometer",
+      "at": [200, 300],
+      "rot": 0,
+      "params": {
+        "ohms": 10000.0,
+        "position": 0.5
+      }
+    },
+    {
+      "id": "L47",
+      "kind": "label",
+      "at": [160, 300],
+      "rot": 0,
+      "params": {},
+      "text": "s2"
+    },
+    {
+      "id": "L48",
+      "kind": "label",
+      "at": [200, 260],
+      "rot": 0,
+      "params": {},
+      "text": "w"
+    },
+    {
+      "id": "G49",
+      "kind": "ground",
+      "at": [240, 300],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "U3",
+      "kind": "gate",
+      "at": [360, 300],
+      "rot": 0,
+      "params": {
+        "inputs": 2,
+        "vcc": 5
+      },
+      "model": "nand"
+    },
+    {
+      "id": "L50",
+      "kind": "label",
+      "at": [320, 280],
+      "rot": 0,
+      "params": {},
+      "text": "w"
+    },
+    {
+      "id": "L51",
+      "kind": "label",
+      "at": [320, 320],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L52",
+      "kind": "label",
+      "at": [400, 300],
+      "rot": 0,
+      "params": {},
+      "text": "nw"
+    },
+    {
+      "id": "K1",
+      "kind": "relay",
+      "at": [-400, 560],
+      "rot": 0,
+      "params": {
+        "rcoil": 70,
+        "ion": 0.053,
+        "ioff": 0.007
+      }
+    },
+    {
+      "id": "L53",
+      "kind": "label",
+      "at": [-440, 520],
+      "rot": 0,
+      "params": {},
+      "text": "s2"
+    },
+    {
+      "id": "G54",
+      "kind": "ground",
+      "at": [-440, 600],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "L55",
+      "kind": "label",
+      "at": [-340, 600],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L56",
+      "kind": "label",
+      "at": [-360, 520],
+      "rot": 0,
+      "params": {},
+      "text": "knc"
+    },
+    {
+      "id": "L57",
+      "kind": "label",
+      "at": [-320, 520],
+      "rot": 0,
+      "params": {},
+      "text": "kno"
+    },
+    {
+      "id": "R2",
+      "kind": "resistor",
+      "at": [-180, 560],
+      "rot": 0,
+      "params": {
+        "ohms": 1000.0
+      }
+    },
+    {
+      "id": "L58",
+      "kind": "label",
+      "at": [-220, 560],
+      "rot": 0,
+      "params": {},
+      "text": "kno"
+    },
+    {
+      "id": "G59",
+      "kind": "ground",
+      "at": [-140, 560],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "U4",
+      "kind": "aswitch",
+      "at": [40, 560],
+      "rot": 0,
+      "params": {
+        "ron": 100,
+        "vcc": 5
+      }
+    },
+    {
+      "id": "L60",
+      "kind": "label",
+      "at": [0, 560],
+      "rot": 0,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "L61",
+      "kind": "label",
+      "at": [80, 560],
+      "rot": 0,
+      "params": {},
+      "text": "asw"
+    },
+    {
+      "id": "L62",
+      "kind": "label",
+      "at": [40, 600],
+      "rot": 0,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "R3",
+      "kind": "resistor",
+      "at": [180, 560],
+      "rot": 0,
+      "params": {
+        "ohms": 1000.0
+      }
+    },
+    {
+      "id": "L63",
+      "kind": "label",
+      "at": [140, 560],
+      "rot": 0,
+      "params": {},
+      "text": "asw"
+    },
+    {
+      "id": "G64",
+      "kind": "ground",
+      "at": [220, 560],
+      "rot": 0,
+      "params": {}
+    }
+  ],
+  "wires": []
+}

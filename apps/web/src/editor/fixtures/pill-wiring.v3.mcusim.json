@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "geometry": 3,
+  "name": "pill-wiring.mcusim",
+  "parts": [
+    {
+      "id": "U1",
+      "kind": "bluePill",
+      "at": [400, 300],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "U2",
+      "kind": "blackPill",
+      "at": [400, 700],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [220, 200],
+      "rot": 3,
+      "params": {},
+      "text": "btn"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [240, 240],
+      "rot": 3,
+      "params": {},
+      "text": "led2"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [340, 200],
+      "rot": 3,
+      "params": {},
+      "text": "bus"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [240, 400],
+      "rot": 1,
+      "params": {},
+      "text": "led"
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [540, 640],
+      "rot": 3,
+      "params": {},
+      "text": "x9"
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [580, 240],
+      "rot": 0,
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "W1",
+      "a": [220, 240],
+      "b": [220, 200]
+    },
+    {
+      "id": "W2",
+      "a": [260, 240],
+      "b": [280, 240]
+    },
+    {
+      "id": "W3",
+      "a": [340, 200],
+      "b": [340, 260]
+    },
+    {
+      "id": "W4",
+      "a": [240, 360],
+      "b": [240, 400]
+    }
+  ]
+}

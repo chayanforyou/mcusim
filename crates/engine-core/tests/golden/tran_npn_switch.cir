@@ -1,0 +1,19 @@
+* tran_npn_switch
+VCC vcc 0 DC 5e0
+VIN in 0 PULSE(0e0 5e0 1e-6 1e-8 1e-8 3e-6 8e-6)
+RB in b 2.2e3
+RC vcc c 1e3
+Q1 c b 0 M_Q1
+.model M_Q1 NPN(BF=4.164e2 BR=7.371e-1 CJC=3.638e-12 CJE=4.493e-12 IKF=6.678e-2 IS=6.734e-15 ISE=6.734e-15 ITF=4e-1 MJC=3.085e-1 MJE=2.593e-1 NC=2e0 NE=1.259e0 RB=1e1 RC=1e0 TF=3.012e-10 TR=2.395e-7 VAF=7.403e1 VJC=7.5e-1 VJE=7.5e-1 VTF=4e0 XTF=2e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 5e-9 1e-5 0 5e-10
+linearize v(b) v(c)
+wrdata tran_npn_switch.data v(b) v(c)
+quit
+.endc
+.end

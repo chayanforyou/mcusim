@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "geometry": 5,
+  "name": "max7219-dout.mcusim",
+  "parts": [
+    {
+      "id": "DS1",
+      "kind": "max7219",
+      "at": [400, 300],
+      "rot": 0,
+      "params": {
+        "layout": 0,
+        "modules": 1,
+        "vcc": 5,
+        "wiring": 0
+      }
+    },
+    {
+      "id": "DS2",
+      "kind": "max7219",
+      "at": [400, 600],
+      "rot": 0,
+      "params": {
+        "layout": 0,
+        "modules": 1,
+        "vcc": 5,
+        "wiring": 1
+      }
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [800, 300],
+      "rot": 0,
+      "params": {},
+      "text": "dout"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [360, 260],
+      "rot": 2,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [320, 600],
+      "rot": 2,
+      "params": {},
+      "text": "dout2"
+    }
+  ],
+  "wires": [
+    {
+      "id": "W1",
+      "a": [720, 300],
+      "b": [800, 300]
+    },
+    {
+      "id": "W2",
+      "a": [400, 260],
+      "b": [360, 260]
+    },
+    {
+      "id": "W3",
+      "a": [400, 600],
+      "b": [320, 600]
+    }
+  ]
+}

@@ -1,0 +1,213 @@
+@import "tailwindcss";
+
+/* Theme is a class on <html>; tokens below are the only place colours live (the brand
+   value they derive from is `BRAND` in src/lib/brand.ts). */
+@custom-variant dark (&:where(.dark, .dark *));
+/* Room for side panels: wide and tall enough. Narrow screens and phones in
+   landscape ("compact") get drawers over the canvas instead. */
+@custom-variant wide (@media (min-width: 768px) and (min-height: 501px));
+@custom-variant compact {
+  @media (max-width: 767px) {
+    @slot;
+  }
+  @media (max-height: 500px) {
+    @slot;
+  }
+}
+/* A phone held upright: the editor asks to be turned sideways. */
+@custom-variant phone-portrait (@media (orientation: portrait) and (max-width: 767px) and (pointer: coarse));
+
+:root {
+  /* Light: cool neutral greys. Chrome (toolbar) darkest, side panels and dock in between,
+     canvas lightest, inputs white. */
+  --surface: #f8fafc;
+  --panel: #f3f4f6;
+  --chrome: #e2e4e7;
+  --raised: #ffffff;
+  --line: #d1d5db;
+  --fg: #1e293b;
+  --muted: #5b6270;
+  /* Brand: ONE value, `--brand`, set from `BRAND` in src/lib/brand.ts. Change it there to
+     rebrand; no other brand hex exists. Derived here (and lifted for dark below):
+     --accent      selection, focus rings, active tools and tabs, primary buttons, logo,
+                   scope and logic accents
+     --accent-ink  small accent text: the brand darkened to 4.5:1 on every light surface
+     --accent-fg   text and icons on an --accent fill: white suits a mid-dark brand; a very
+                   light brand needs a dark one here.
+     The mix amounts are tuned for the copper brand; recheck contrast for a brand of a very
+     different lightness. */
+  --accent: var(--brand);
+  --accent-fg: #ffffff;
+  --accent-ink: color-mix(in oklch, var(--brand) 85%, black);
+  --go: #17803d; /* Run button */
+  --go-fg: #ffffff;
+  --signal: #0b7178; /* teal: live values */
+  --danger: #b3261e;
+  --grid: #cfd4db;
+  --wire: #353a8c; /* deep indigo, apart from the part outlines */
+  --part: #1f2430; /* part outlines and net flags */
+  --faint: #8b929d; /* display window frames inside part bodies */
+  --pin: #ef4744; /* pin end markers */
+  /* Pin leads and loose-pin rings of chips, modules, displays and boards: the brand copper
+     darkened (#71350c for the copper brand: 9.1:1 on --surface, 2.0:1 against --accent). */
+  --pin-lead: color-mix(in oklch, var(--brand) 70%, black);
+  --copper: #b45309; /* warm copper: a note colour apart from the blues */
+  /* Live wires: tint by voltage sign, dots for current. */
+  --volt-pos: #d9363e;
+  --volt-neg: #2f6fd6;
+  --flow: #d89b00;
+  /* Scope traces, in the order probes are added. */
+  --trace-0: #c2410c;
+  --trace-1: #0e7490;
+  --trace-2: #7c3aed;
+  --trace-3: #15803d;
+  --trace-4: #be185d;
+  --trace-5: #a16207;
+}
+
+.dark {
+  --surface: #101418;
+  --panel: #161b21;
+  --chrome: #161b21; /* same as the panels */
+  --raised: #1d232b;
+  --line: #2a323c;
+  --fg: #e7e3da;
+  --muted: #8c929a;
+  /* The brand lifted towards white for 4.5:1 on the dark surfaces, with dark ink on it. */
+  --accent: color-mix(in oklch, var(--brand) 75%, white);
+  --accent-fg: color-mix(in oklch, var(--brand) 25%, black);
+  --accent-ink: var(--accent);
+  --go: #4ade80;
+  --go-fg: #052e16;
+  --signal: #43c6c0;
+  --danger: #ff7a70;
+  --grid: #222a33;
+  --wire: #9ba3ff;
+  --part: #d4d8de;
+  --faint: #7d848d;
+  --pin: #f87171;
+  /* Lifted for the dark canvas (#c16b39: 4.8:1 on --surface), darker and more saturated
+     than the dark --accent (#cd845c). */
+  --pin-lead: color-mix(in oklch, var(--brand) 90%, white);
+  --copper: #f59e5b;
+  --volt-pos: #ff6b6b;
+  --volt-neg: #5b9cff;
+  --flow: #ffd23f;
+  --trace-0: #fb923c;
+  --trace-1: #22d3ee;
+  --trace-2: #a78bfa;
+  --trace-3: #4ade80;
+  --trace-4: #f472b6;
+  --trace-5: #facc15;
+}
+
+/* Difficulty badges in the examples dialog: text on a pale tint of the same hue. */
+:root {
+  --level-basic: #166534;
+  --level-basic-bg: #dcfce7;
+  --level-intermediate: #6b21a8;
+  --level-intermediate-bg: #f3e8ff;
+  --level-advanced: #9a3412;
+  --level-advanced-bg: #ffedd5;
+}
+.dark {
+  --level-basic: #86efac;
+  --level-basic-bg: #14532d80;
+  --level-intermediate: #d8b4fe;
+  --level-intermediate-bg: #581c8780;
+  --level-advanced: #fdba74;
+  --level-advanced-bg: #7c2d1280;
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-chrome: var(--chrome);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-ink: var(--accent-ink);
+  --color-go: var(--go);
+  --color-go-fg: var(--go-fg);
+  --color-signal: var(--signal);
+  --color-danger: var(--danger);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Rounded look across the app: every rounded-* class reads these. Icon buttons and
+   pills use rounded-full; menus, inputs and cards get softer corners than the defaults. */
+@theme {
+  --radius: 0.375rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+* {
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+}
+
+body {
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  overscroll-behavior: none;
+}
+
+/* Rotate hint: a phone outline turning from portrait to landscape. */
+@keyframes rotate-phone {
+  0%,
+  20% {
+    transform: rotate(0deg);
+  }
+  50%,
+  80% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes rotate-arrow {
+  0%,
+  25% {
+    opacity: 0;
+    stroke-dashoffset: 60;
+  }
+  45%,
+  70% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+  85%,
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+}
+.rotate-phone {
+  transform-origin: 60px 60px;
+  animation: rotate-phone 3.2s ease-in-out infinite;
+}
+.rotate-arrow {
+  stroke-dasharray: 60;
+  animation: rotate-arrow 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rotate-phone,
+  .rotate-arrow {
+    animation: none;
+  }
+}

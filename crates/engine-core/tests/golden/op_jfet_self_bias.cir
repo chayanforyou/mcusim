@@ -1,0 +1,17 @@
+* op_jfet_self_bias
+VDD vdd 0 DC 1.2e1
+RG g 0 1e6
+RD vdd d 3.3e3
+RS s 0 6.8e2
+J1 d g s M_J1
+.model M_J1 NJF(B=8e-1 BETA=1.3e-3 CGD=4.4e-12 CGS=4.4e-12 IS=1e-14 LAMBDA=2.3e-3 RD=1e0 RS=1e0 VTO=-1.8e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_jfet_self_bias.data v(d) v(s)
+quit
+.endc
+.end

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "rc-lowpass.mcusim",
+  "parts": [
+    {
+      "id": "V1",
+      "kind": "sineVoltage",
+      "at": [120, 200],
+      "rot": 0,
+      "params": { "amplitude": 5, "freq": 50, "offset": 0, "phase": 0, "delay": 0, "damping": 0 }
+    },
+    { "id": "R1", "kind": "resistor", "at": [240, 120], "rot": 0, "params": { "ohms": 1000 } },
+    { "id": "C1", "kind": "capacitor", "at": [320, 200], "rot": 1, "params": { "farads": 3.3e-6 } },
+    { "id": "GND1", "kind": "ground", "at": [220, 280], "rot": 0, "params": {} },
+    { "id": "NL1", "kind": "label", "at": [320, 120], "rot": 0, "params": {}, "text": "out" }
+  ],
+  "wires": [
+    { "id": "w1", "a": [120, 160], "b": [120, 120] },
+    { "id": "w2", "a": [120, 120], "b": [200, 120] },
+    { "id": "w3", "a": [280, 120], "b": [320, 120] },
+    { "id": "w4", "a": [320, 120], "b": [320, 160] },
+    { "id": "w5", "a": [120, 240], "b": [120, 280] },
+    { "id": "w6", "a": [120, 280], "b": [320, 280] },
+    { "id": "w7", "a": [320, 280], "b": [320, 240] }
+  ]
+}

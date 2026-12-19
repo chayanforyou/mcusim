@@ -1,0 +1,25 @@
+* tran_npn_amplifier
+VCC vcc 0 DC 1.2e1
+VIN in 0 SIN(0e0 2e-2 1e3 0e0 0e0 0e0)
+CIN in b 1e-5
+R1 vcc b 4.7e4
+R2 b 0 1e4
+RC vcc c 4.7e3
+RE e 0 1e3
+CE e 0 1e-4
+COUT c out 1e-5
+RL out 0 1e4
+Q1 c b e M_Q1
+.model M_Q1 NPN(BF=4.164e2 BR=7.371e-1 CJC=3.638e-12 CJE=4.493e-12 IKF=6.678e-2 IS=6.734e-15 ISE=6.734e-15 ITF=4e-1 MJC=3.085e-1 MJE=2.593e-1 NC=2e0 NE=1.259e0 RB=1e1 RC=1e0 TF=3.012e-10 TR=2.395e-7 VAF=7.403e1 VJC=7.5e-1 VJE=7.5e-1 VTF=4e0 XTF=2e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-6 3e-3 0 1e-7
+linearize v(c) v(out)
+wrdata tran_npn_amplifier.data v(c) v(out)
+quit
+.endc
+.end

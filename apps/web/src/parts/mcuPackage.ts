@@ -1,0 +1,258 @@
+/**
+ * The package pins of a microcontroller that are not port pins (supply,
+ * reset, oscillator: `ChipPin.nc`). Pins left unwired add nothing, so
+ * circuits that leave them open simulate exactly as before.
+ *
+ * Behaviour, in the engine (`packagePower`, the `logic` element's `power`):
+ * - A wired reset pin holds the chip in reset while it reads low: the
+ *   program stops and every port pin floats; released, the program starts
+ *   again from the reset vector.
+ * - With VDD and VSS both wired, the chip runs from them: outputs swing
+ *   between their voltages and input thresholds scale with VDD − VSS.
+ *   Below the family's minimum supply (AVR 1.8 V, PIC12F/16F 2.0 V,
+ *   dsPIC30F 2.5 V, from the datasheets' operating ranges; their use as
+ *   brown-out levels and the 0.1 V hysteresis are assumed) the chip is
+ *   held in reset. A port pin sources its current from VDD and sinks it
+ *   to VSS; input resistance and clamps return to VSS too (assumed), so
+ *   the currents of all pins sum to zero.
+ *
+ * Passive circuitry around it (`packageElements`):
+ * - With VDD and VSS both wired, a resistor between them draws the family's
+ *   typical run current at the configured supply voltage (assumed).
+ * - The reset pin has the chip's internal pull-up (if it has one) to VDD,
+ *   or to the configured supply when VDD is not wired.
+ * - Pins of the same name (two VDD, two VSS) are joined by 0.1 Ω (assumed
+ *   bond wire and die metal).
+ * - Every other wired such pin (oscillator pins, a lone VDD or VSS) has
+ *   10 MΩ to circuit ground (assumed leakage), so a pin wired only to
+ *   capacitors or a crystal still has a DC level.
+ *
+ * - A crystal joining the two oscillator pins (AVR XTAL1/XTAL2, PIC and
+ *   dsPIC OSC1/OSC2) sets the chip's clock from its series resonance,
+ *   1/(2π√(LmCm)), in place of the part's frequency setting (the engine
+ *   finds it when it builds the circuit, `crystal_across`; the inspector
+ *   shows it, `crystalClock`). AVR and PIC run at the crystal frequency
+ *   (assumed crystal-oscillator fuses, no CKDIV8). The dsPIC's FCY is the
+ *   crystal × the PLL multiplier of the firmware's FOSC word ÷ 4 (erased:
+ *   EC w/PLL 16x); a FOSC word that selects no primary oscillator keeps the
+ *   FCY setting. Without a crystal, the setting is used.
+ * - Boards carry their crystal on the board: their clock is a part setting
+ *   (STM32 boards: HSE, which the program's RCC set-up multiplies; ESP8266
+ *   and ESP32 modules: the crystal is inside the module, no pins).
+ *
+ * Not modelled: oscillator pins stay electrically quiet: no clock signal
+ * appears on them, a crystal on them does not oscillate, and the load
+ * capacitors do not pull the frequency. A wrong crystal (no fuse model)
+ * still runs the chip.
+ */
+import type { ElementSpec, PowerPins } from "@/engine/protocol";
+import type { Part } from "@/editor/model";
+import type { ChipPin } from "./chips";
+import { elementPins } from "./currents";
+
+/** What a family's non-port pins do (typical values; sources in `PACKAGE_MODELS`). */
+export interface PackageModel {
+  /** Internal pull-up of the reset pin (Ω); 0 if the chip has none. */
+  resetPullUp: number;
+  /** Typical run current (A) at the configured supply voltage. */
+  run: number;
+}
+
+/**
+ * Per family. Reset pull-ups: ATmega328P RRST 30–60 kΩ (Atmel-42735B Table
+ * 32-2), taken as 40 kΩ (assumed); PIC16F and dsPIC30F MCLR have no internal
+ * pull-up (their datasheets ask for an external resistor). Typical run currents:
+ * - ATmega328P, 16 MHz at 5 V: 10 mA, read off the active supply current
+ *   graph (Atmel-42735B Fig. 34-2; Table 32-4 gives 5.2 mA typ at 8 MHz).
+ * - PIC16F, 4 MHz XT at 5 V: 1.6 mA (PIC16F877A, DS39582C IDD typ; the
+ *   PIC16F887 is lower, 0.9 mA, DS40001291H).
+ * - dsPIC30F at the default FCY of 24.576 MIPS: 79 mA, interpolated between
+ *   66 mA at 20 MIPS and 95 mA at 30 MIPS (DS70118J Table 22-5, typ).
+ */
+export const PACKAGE_MODELS = {
+  avr: { resetPullUp: 40e3, run: 10e-3 },
+  pic: { resetPullUp: 0, run: 1.6e-3 },
+  dspic: { resetPullUp: 0, run: 79e-3 },
+} satisfies Record<string, PackageModel>;
+
+const LEAK = 10e6;
+const JOIN = 0.1;
+
+type Role = "reset" | "supply" | "ground" | "other";
+const roleOf = (name: string): Role =>
+  /^(RESET|MCLR|NRST)$/i.test(name)
+    ? "reset"
+    : /^(VDD|VCC)$/i.test(name)
+      ? "supply"
+      : /^(VSS|GND)$/i.test(name)
+        ? "ground"
+        : "other";
+
+const isGround = (n: string) => n === "0" || n.toLowerCase() === "gnd";
+
+/** A package's pins as "/"-joined functions: name and the words of the label ("RC15 OSC2"). */
+export const functionsOf = (pkg: ChipPin[]) =>
+  pkg.map((q) => [q.name, ...(q.label?.split(" ") ?? [])].join("/"));
+
+/** Package indices of the pins whose functions (`pkg` text, "/"-joined) include `a` and `b`. */
+export function oscPins(pkg: string[], [a, b]: [string, string]): [number, number] {
+  const k = (f: string) => pkg.findIndex((t) => t.split("/").includes(f));
+  return [k(a), k(b)];
+}
+
+/** Index of the first pin with role `r`, or -1. */
+const first = (pkg: ChipPin[], r: Role) => pkg.findIndex((q) => q.nc && roleOf(q.name) === r);
+
+/** Whether non-port pin `k` of `pkg` is wired. */
+const wiredIn = (pkg: ChipPin[], nets: string[], open: number[]) => (k: number) =>
+  k >= 0 && pkg[k].nc === true && !open.includes(k) && nets[k] !== undefined;
+
+/** The first reset, VDD and VSS pins, and whether the engine gets the supply (both wired). */
+function powerPins(pkg: ChipPin[], wired: (k: number) => boolean) {
+  const [vdd, vss, rst] = [first(pkg, "supply"), first(pkg, "ground"), first(pkg, "reset")];
+  return { vdd, vss, rst, supplied: wired(vdd) && wired(vss) };
+}
+
+/**
+ * Nets of the wired reset, supply and oscillator pins of package `pkg`, for
+ * the engine; undefined if none. `osc`: the package indices of the two
+ * oscillator pins, if the chip takes its clock from a crystal on them.
+ */
+export function packagePower(
+  pkg: ChipPin[],
+  nets: string[],
+  open: number[],
+  osc?: [number, number],
+): PowerPins | undefined {
+  const wired = wiredIn(pkg, nets, open);
+  const { vdd, vss, rst, supplied } = powerPins(pkg, wired);
+  const oscWired = osc?.every((k) => !open.includes(k) && nets[k]) ? osc : undefined;
+  const power: PowerPins = {
+    ...(wired(rst) ? { reset: nets[rst] } : {}),
+    ...(supplied ? { vdd: nets[vdd], vss: nets[vss] } : {}),
+    ...(oscWired ? { osc: [nets[oscWired[0]], nets[oscWired[1]]] as [string, string] } : {}),
+  };
+  return Object.keys(power).length > 0 ? power : undefined;
+}
+
+/** Elements for the wired non-port pins of package `pkg` (pin 1 first). */
+export function packageElements(
+  p: Part,
+  pkg: ChipPin[],
+  nets: string[],
+  open: number[],
+  model: PackageModel,
+): ElementSpec[] {
+  const wired = wiredIn(pkg, nets, open);
+  const { vdd, vss, rst, supplied } = powerPins(pkg, wired);
+  // Pins the engine reads have their own load.
+  const engine = (k: number) => k === rst || (supplied && ["supply", "ground"].includes(roleOf(pkg[k].name)));
+  const out: ElementSpec[] = [];
+  const r = (id: string, a: string, b: string, ohms: number) =>
+    out.push({ kind: "resistor", id: `${p.id}:${id}`, a, b, ohms });
+  pkg.forEach((q, k) => {
+    if (!wired(k)) return;
+    if (!isGround(nets[k]) && !engine(k)) r(`NC${k}`, nets[k], "0", LEAK);
+    const same = pkg.findIndex((o) => o.nc && o.name.toUpperCase() === q.name.toUpperCase());
+    if (same !== k && wired(same) && nets[same] !== nets[k]) r(`J${k}`, nets[k], nets[same], JOIN);
+  });
+  if (supplied) r("IDD", nets[vdd], nets[vss], p.params.vcc / model.run);
+  if (wired(rst) && model.resetPullUp > 0) {
+    if (wired(vdd)) r("RSTV", nets[rst], nets[vdd], model.resetPullUp);
+    else {
+      const rail = `${p.id}:rail`;
+      out.push({ kind: "voltageSource", id: `${p.id}:VRAIL`, pos: rail, neg: "0", volts: p.params.vcc });
+      r("RST", nets[rst], rail, model.resetPullUp);
+    }
+  }
+  return out;
+}
+
+/**
+ * Current into each package pin from `packageElements` and, on VDD and VSS,
+ * from the engine's pin bridges (0 on port pins and unwired pins).
+ */
+export function packageCurrents(p: Part, pkg: ChipPin[], dev: Record<string, number[]>): number[] {
+  const [vdd, vss, rst] = [first(pkg, "supply"), first(pkg, "ground"), first(pkg, "reset")];
+  const links: [string, ...number[]][] = pkg.flatMap((q, k): [string, ...number[]][] => {
+    if (!q.nc) return [];
+    const same = pkg.findIndex((o) => o.nc && o.name.toUpperCase() === q.name.toUpperCase());
+    return [
+      [`NC${k}`, k, -1],
+      [`J${k}`, k, same],
+    ];
+  });
+  if (vdd >= 0 && vss >= 0) links.push(["IDD", vdd, vss]);
+  // The engine's reset input (its load to ground).
+  if (rst >= 0) links.push(["RSTV", rst, vdd], ["RST", rst, -1], ["RESET", rst]);
+  const out = elementPins(pkg.length, links)(p, dev);
+  // With the supply wired, the engine's pin bridges (drivers, pull-ups,
+  // inputs: terminals pin, VDD, VSS) close their current through VDD and VSS.
+  if (vdd >= 0 && vss >= 0)
+    for (const [id, i] of Object.entries(dev))
+      if (id.startsWith(`${p.id}:`) && i.length === 3) {
+        out[vdd] += i[1];
+        out[vss] += i[2];
+      }
+  return out;
+}
+
+type Crystal = Extract<ElementSpec, { kind: "crystal" }>;
+
+/**
+ * The crystals of `elements` with subcircuits expanded as the engine's
+ * `netlist::flatten` does (in the same order): an inner id or node gets the
+ * instance id and a dot as prefix, a port becomes the instance's pin, and
+ * ground stays ground. Nesting deeper than the engine's 32 levels is ignored.
+ */
+function* crystals(elements: ElementSpec[], depth = 0): Generator<Crystal> {
+  for (const e of elements) {
+    if (e.kind === "crystal") yield e;
+    if (e.kind !== "subcircuit" || depth >= 32 || e.pins.length !== e.def.ports.length) continue;
+    const node = (n: string) => {
+      const k = e.def.ports.indexOf(n);
+      return n === "0" || n.toLowerCase() === "gnd" ? n : k >= 0 ? e.pins[k] : `${e.id}.${n}`;
+    };
+    for (const x of crystals(e.def.elements, depth + 1))
+      yield { ...x, id: `${e.id}.${x.id}`, a: node(x.a), b: node(x.b) };
+  }
+}
+
+/**
+ * The crystal joining chip `id`'s two oscillator nets (`power.osc`) in
+ * `elements`, either way round and inside subcircuits too: its id (as the
+ * engine names it, `X1.Y1`) and series resonance 1/(2π√(LmCm)) (Hz). The
+ * engine's rule (`netlist::crystal_across` on the flattened netlist),
+ * mirrored for the inspector; both are pinned to
+ * `crates/engine-core/tests/data/crystal_clock.json`.
+ */
+export function crystalClock(
+  elements: ElementSpec[],
+  id: string,
+): { crystal: string; hz: number } | undefined {
+  const chip = elements.find((e) => e.kind === "logic" && e.id === id);
+  const osc = chip?.kind === "logic" ? chip.power?.osc : undefined;
+  if (!osc) return undefined;
+  const [x, y] = osc;
+  for (const e of crystals(elements))
+    if ((e.a === x && e.b === y) || (e.a === y && e.b === x))
+      return { crystal: e.id, hz: 1 / (2 * Math.PI * Math.sqrt(e.lm * e.cm)) };
+  return undefined;
+}
+
+/**
+ * The clock a microcontroller part runs from, for the inspector: its
+ * crystal's (`crystalClock`) or its `clock` setting; undefined for parts
+ * without one. The dsPIC's setting is FCY; with a crystal, FCY follows from
+ * the crystal and the firmware's FOSC word (`fcyByFosc`).
+ */
+export function clockInUse(
+  p: Part,
+  elements: ElementSpec[],
+): { hz: number; crystal?: string; fcyByFosc?: boolean } | undefined {
+  const setting = p.params.clock;
+  if (setting === undefined) return undefined;
+  const x = crystalClock(elements, p.id);
+  if (!x) return { hz: setting };
+  return { hz: x.hz, crystal: x.crystal, ...(p.kind.startsWith("dspic") ? { fcyByFosc: true } : {}) };
+}

@@ -1,0 +1,22 @@
+* tran_import_behavioral
+.param f0=1k amp=2
+V1 in 0 SIN(0 {amp} {f0})
+R0 in 0 1k
+E1 sq 0 VALUE={tanh(3*V(in))}
+B1 out 0 V={V(sq)*amp + 0.1*sin(2*pi*3*f0*time)}
+G1 0 y in 0 1m
+RY y 0 2k
+R1 out x 1k
+C1 x 0 1u
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-6 3e-3 0 1e-7
+linearize v(x) v(out) v(y)
+wrdata tran_import_behavioral.data v(x) v(out) v(y)
+quit
+.endc
+.end

@@ -1,0 +1,18 @@
+* tran_halfwave_rectifier
+V1 in 0 SIN(0e0 1e1 5e1 0e0 0e0 0e0)
+D1 in out M_D1
+.model M_D1 D(IS=1e-14 N=1e0)
+R1 out 0 1e3
+C1 out 0 1e-4
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 2e-5 6e-2 0 2.0000000000000003e-6
+linearize v(out)
+wrdata tran_halfwave_rectifier.data v(out)
+quit
+.endc
+.end

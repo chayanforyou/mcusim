@@ -1,0 +1,16 @@
+int cc4dc9d5
+mem 7279638e
+float 61bd9b13
+deep d0207c5a
+syscall 2
+unaligned 1 vaddr ok
+timer 1 on time
+soft 0 1
+src 56789abc
+nsa0 32 31
+div0 1 7
+level3 1 masked1
+fpu lazy 1 2.5
+mac16 0000fd02 00000000
+bool 1
+prid 0000cdcd

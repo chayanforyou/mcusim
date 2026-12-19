@@ -1,0 +1,17 @@
+* tran_zener_clip
+V1 in 0 SIN(0e0 1e1 1e3 0e0 0e0 0e0)
+R1 in out 1e3
+DZ 0 out M_DZ
+.model M_DZ D(BV=5.1e0 IBV=5e-3 IS=1e-14 N=1.2e0 RS=1e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-6 2e-3 0 1e-7
+linearize v(out)
+wrdata tran_zener_clip.data v(out)
+quit
+.endc
+.end

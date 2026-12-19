@@ -1,0 +1,19 @@
+* tran_behavioral
+V1 in 0 SIN(0e0 2e0 1e3 0e0 0e0 0e0)
+R0 in 0 1e3
+B1 out 0 V={2*tanh(V(in)) + 0.5*sin(2*pi*3k*time)}
+R1 out x 1e3
+B2 x 0 I={1m*V(x)^2 + 0.5*I(V1)}
+C1 x 0 1e-6
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-6 3e-3 0 1e-7
+linearize v(out) v(x)
+wrdata tran_behavioral.data v(out) v(x)
+quit
+.endc
+.end

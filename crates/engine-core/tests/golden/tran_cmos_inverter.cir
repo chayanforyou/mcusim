@@ -1,0 +1,20 @@
+* tran_cmos_inverter
+VDD vdd 0 DC 5e0
+VIN in 0 PULSE(0e0 5e0 2e-9 1e-9 1e-9 1e-8 2.4e-8)
+MN out in 0 0 M_MN W=2e-5 L=2e-6
+.model M_MN NMOS(CBD=2e-14 CBS=2e-14 CGBO=1e-10 CGDO=2e-10 CGSO=2e-10 GAMMA=5e-1 KP=6e-5 LAMBDA=3e-2 PHI=7e-1 RD=1e1 RS=1e1 TOX=2e-8 VTO=8e-1)
+MP out in vdd vdd M_MP W=4e-5 L=2e-6
+.model M_MP PMOS(CBD=4e-14 CBS=4e-14 CGDO=2e-10 CGSO=2e-10 GAMMA=6e-1 KP=2.5e-5 LAMBDA=5e-2 PHI=7e-1 TOX=2e-8 VTO=-9e-1)
+CL out 0 1e-13
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 2e-11 5e-8 0 2e-12
+linearize v(out)
+wrdata tran_cmos_inverter.data v(out)
+quit
+.endc
+.end

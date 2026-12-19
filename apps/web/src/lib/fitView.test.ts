@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { chromeInsets, fitView, NO_INSETS } from "./fitView";
+
+const OPTS = { pad: 100, minK: 0.25, maxK: 6 };
+
+describe("chromeInsets", () => {
+  it("reserves a top strip down to its bottom and corner buttons up to their top", () => {
+    const strip = { left: 400, top: 12, right: 880, bottom: 60 };
+    const zoom = { left: 1080, top: 560, right: 1268, bottom: 600 };
+    expect(chromeInsets(1280, 612, [strip, zoom])).toEqual({ top: 60, right: 0, bottom: 52, left: 0 });
+  });
+
+  it("takes a strip moved to a side as that side's inset", () => {
+    const strip = { left: 8, top: 100, right: 56, bottom: 500 };
+    expect(chromeInsets(1280, 612, [strip])).toEqual({ ...NO_INSETS, left: 56 });
+  });
+
+  it("ignores chrome in the middle and chrome outside the canvas", () => {
+    const middle = { left: 400, top: 280, right: 880, bottom: 330 };
+    const outside = { left: 0, top: -60, right: 1280, bottom: -10 };
+    expect(chromeInsets(1280, 612, [middle, outside])).toEqual(NO_INSETS);
+  });
+});
+
+describe("fitView", () => {
+  it("centres the bounds in the free area", () => {
+    // 2000 × 1000 world units in a 1280 × 612 canvas with 60 / 52 px reserved.
+    const v = fitView([0, 0, 2000, 1000], 1280, 612, { ...NO_INSETS, top: 60, bottom: 52 }, OPTS);
+    expect(v.k).toBeCloseTo(Math.min(1280 / 2200, 500 / 1200));
+    expect(v.x + 1000 * v.k).toBeCloseTo(640);
+    expect(v.y + 500 * v.k).toBeCloseTo(60 + 250);
+    // The bounds' top edge stays below the strip.
+    expect(v.y).toBeGreaterThan(60);
+  });
+
+  it("never zooms a small circuit past 100 %", () => {
+    expect(fitView([0, 0, 100, 100], 1280, 612, NO_INSETS, OPTS)).toEqual({ k: 1, x: 590, y: 256 });
+  });
+
+  it("puts the origin at the free centre of an empty document", () => {
+    expect(fitView(null, 1000, 600, { ...NO_INSETS, top: 100 }, OPTS)).toEqual({ k: 1, x: 500, y: 350 });
+  });
+
+  it("ignores insets that leave no room", () => {
+    const v = fitView([0, 0, 100, 100], 300, 200, { top: 150, right: 0, bottom: 100, left: 0 }, OPTS);
+    // Centred in the whole canvas instead.
+    expect(v.x + 50 * v.k).toBeCloseTo(150);
+    expect(v.y + 50 * v.k).toBeCloseTo(100);
+  });
+
+  it("clamps the zoom to its range", () => {
+    expect(fitView([0, 0, 1e6, 1e6], 1000, 600, NO_INSETS, OPTS).k).toBe(0.25);
+  });
+});

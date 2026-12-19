@@ -1,0 +1,22 @@
+* tran_jfet_amplifier
+VDD vdd 0 DC 1.2e1
+VIN in 0 SIN(0e0 5e-2 1e4 0e0 0e0 0e0)
+CIN in g 1e-6
+RG g 0 1e6
+RD vdd d 3.3e3
+RS s 0 6.8e2
+CS s 0 4.7e-5
+J1 d g s M_J1
+.model M_J1 NJF(B=8e-1 BETA=1.3e-3 CGD=4.4e-12 CGS=4.4e-12 IS=1e-14 LAMBDA=2.3e-3 RD=1e0 RS=1e0 VTO=-1.8e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 1e-7 3e-4 0 1e-8
+linearize v(d)
+wrdata tran_jfet_amplifier.data v(d)
+quit
+.endc
+.end

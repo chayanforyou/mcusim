@@ -1,0 +1,14 @@
+selftest
+mul 4092579537
+div 1250 539
+sdiv -1603 -25
+i16 -2100 -38
+u8 44 88
+sqrt 1.414214
+sin 0.14112
+exp 7.3891
+crc de6c cycles 7690
+sorted -995 169 910
+ovf 19
+eeprom 5a
+done

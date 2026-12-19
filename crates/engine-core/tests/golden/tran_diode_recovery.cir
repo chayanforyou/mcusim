@@ -1,0 +1,17 @@
+* tran_diode_recovery
+V1 in 0 PULSE(5e0 -5e0 1e-6 1e-9 1e-9 2e-6 4e-6)
+R1 in out 1e3
+D1 out 0 M_D1
+.model M_D1 D(CJO=5e-12 IS=1e-12 M=4e-1 N=1.8e0 RS=2e0 TT=1e-7 VJ=7e-1)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.options trtol=1
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+tran 2e-9 8e-6 0 2e-10
+linearize v(out)
+wrdata tran_diode_recovery.data v(out)
+quit
+.endc
+.end

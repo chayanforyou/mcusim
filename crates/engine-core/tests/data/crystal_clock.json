@@ -1,0 +1,146 @@
+{
+  "about": "Crystal on oscillator pins: the engine (netlist::crystal_across on the flattened netlist) and the web inspector (crystalClock) must agree on this fixture. X1 nests a crystal two subcircuits deep across U4's pins (reversed); X2's crystal reaches only one of U5's pins.",
+  "netlist": {
+    "elements": [
+      {
+        "kind": "logic",
+        "id": "U1",
+        "chip": "atmega328p",
+        "pins": [],
+        "power": {
+          "osc": ["x1", "x2"]
+        }
+      },
+      {
+        "kind": "logic",
+        "id": "U2",
+        "chip": "atmega328p",
+        "pins": [],
+        "power": {
+          "osc": ["p", "q"]
+        }
+      },
+      {
+        "kind": "logic",
+        "id": "U3",
+        "chip": "atmega328p",
+        "pins": []
+      },
+      {
+        "kind": "logic",
+        "id": "U4",
+        "chip": "atmega328p",
+        "pins": [],
+        "power": {
+          "osc": ["s1", "s2"]
+        }
+      },
+      {
+        "kind": "logic",
+        "id": "U5",
+        "chip": "atmega328p",
+        "pins": [],
+        "power": {
+          "osc": ["t1", "t2"]
+        }
+      },
+      {
+        "kind": "crystal",
+        "id": "Y2",
+        "a": "x1",
+        "b": "0",
+        "rm": 30,
+        "lm": 0.026386,
+        "cm": 1.5e-14,
+        "c0": 5e-12
+      },
+      {
+        "kind": "crystal",
+        "id": "Y1",
+        "a": "x2",
+        "b": "x1",
+        "rm": 30,
+        "lm": 0.026386,
+        "cm": 1.5e-14,
+        "c0": 5e-12
+      },
+      {
+        "kind": "crystal",
+        "id": "Y3",
+        "a": "p",
+        "b": "r",
+        "rm": 25,
+        "lm": 0.0049473,
+        "cm": 2e-14,
+        "c0": 6e-12
+      },
+      {
+        "kind": "subcircuit",
+        "id": "X1",
+        "pins": ["s2", "s1"],
+        "def": {
+          "name": "XTALBOX",
+          "ports": ["a", "b"],
+          "elements": [
+            {
+              "kind": "resistor",
+              "id": "R1",
+              "a": "a",
+              "b": "0",
+              "ohms": 1000000.0
+            },
+            {
+              "kind": "subcircuit",
+              "id": "X9",
+              "pins": ["a", "b"],
+              "def": {
+                "name": "CAN",
+                "ports": ["p", "q"],
+                "elements": [
+                  {
+                    "kind": "crystal",
+                    "id": "Y",
+                    "a": "p",
+                    "b": "q",
+                    "rm": 30,
+                    "lm": 0.026386,
+                    "cm": 1.5e-14,
+                    "c0": 5e-12
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "subcircuit",
+        "id": "X2",
+        "pins": ["t1", "t2"],
+        "def": {
+          "name": "HALF",
+          "ports": ["a", "b"],
+          "elements": [
+            {
+              "kind": "crystal",
+              "id": "Y",
+              "a": "a",
+              "b": "mid",
+              "rm": 30,
+              "lm": 0.026386,
+              "cm": 1.5e-14,
+              "c0": 5e-12
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expect": {
+    "U1": ["Y1", 7999958.2969971625],
+    "U2": null,
+    "U3": null,
+    "U4": ["X1.X9.Y", 7999958.2969971625],
+    "U5": null
+  }
+}

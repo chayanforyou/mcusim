@@ -1,0 +1,15 @@
+* op_diode
+V1 in 0 DC 5e0
+R1 in d 1e3
+D1 d 0 M_D1
+.model M_D1 D(IS=1e-14 N=1e0)
+.options reltol=1e-6 vntol=1e-9 abstol=1e-15
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=15
+op
+wrdata op_diode.data v(d)
+quit
+.endc
+.end

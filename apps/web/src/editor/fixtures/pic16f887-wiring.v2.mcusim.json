@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "name": "pic16f887-wiring.mcusim",
+  "parts": [
+    {
+      "id": "U1",
+      "kind": "picmid",
+      "at": [400, 400],
+      "rot": 0,
+      "params": {
+        "clock": 4000000,
+        "vcc": 5
+      },
+      "model": "PIC16F887"
+    },
+    {
+      "id": "V1",
+      "kind": "dcVoltage",
+      "at": [0, 400],
+      "rot": 0,
+      "params": {
+        "volts": 5
+      }
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [0, 360],
+      "rot": 3,
+      "params": {},
+      "text": "vdd"
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [0, 440],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [500, 500],
+      "rot": 0,
+      "params": {},
+      "text": "vdd"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [300, 340],
+      "rot": 0,
+      "params": {},
+      "text": "vdd"
+    },
+    {
+      "id": "GND2",
+      "kind": "ground",
+      "at": [460, 480],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "GND3",
+      "kind": "ground",
+      "at": [340, 320],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "at": [180, 160],
+      "rot": 0,
+      "params": {
+        "ohms": 10000
+      }
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [220, 160],
+      "rot": 0,
+      "params": {},
+      "text": "vdd"
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [480, 340],
+      "rot": 0,
+      "params": {},
+      "text": "led"
+    },
+    {
+      "id": "R2",
+      "kind": "resistor",
+      "at": [700, 700],
+      "rot": 0,
+      "params": {
+        "ohms": 330
+      }
+    },
+    {
+      "id": "NL6",
+      "kind": "label",
+      "at": [660, 700],
+      "rot": 2,
+      "params": {},
+      "text": "led"
+    },
+    {
+      "id": "GND4",
+      "kind": "ground",
+      "at": [740, 700],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL7",
+      "kind": "label",
+      "at": [460, 180],
+      "rot": 0,
+      "params": {},
+      "text": "bus"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "a": [460, 500],
+      "b": [500, 500]
+    },
+    {
+      "id": "w2",
+      "a": [340, 340],
+      "b": [300, 340]
+    },
+    {
+      "id": "w3",
+      "a": [340, 520],
+      "b": [300, 520]
+    },
+    {
+      "id": "w4",
+      "a": [300, 520],
+      "b": [140, 520]
+    },
+    {
+      "id": "w5",
+      "a": [140, 520],
+      "b": [140, 160]
+    },
+    {
+      "id": "w6",
+      "a": [460, 340],
+      "b": [480, 340]
+    },
+    {
+      "id": "w7",
+      "a": [460, 220],
+      "b": [340, 220]
+    },
+    {
+      "id": "w8",
+      "a": [460, 180],
+      "b": [460, 260]
+    }
+  ],
+  "geometry": 2
+}

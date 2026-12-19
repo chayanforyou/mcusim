@@ -1,0 +1,330 @@
+//! Op-amp and comparator macro-models.
+//!
+//! The op-amp is a single-pole voltage amplifier: a transconductance stage
+//! (gain `AOL`, slew limited to `SR` by saturating its current) charges an
+//! internal integrator node whose pole sits at `GBW / AOL`; the output follows
+//! that node through `ROUT`. The node is clamped smoothly to `VDROP` inside
+//! the supply pins, so the output swing follows the rails and the amplifier
+//! recovers from saturation without wind-up. The output stage sources from
+//! V+ and sinks into V− (a smooth split of the output current, see
+//! `rail_split`), and the supply pins draw the quiescent current `IQ`, so the
+//! five pin currents sum to zero. The output voltage does not depend on the
+//! split: it only moves supply current, which ideal supplies absorb.
+//!
+//! The comparator compares its inputs with a smooth step of width `VW`,
+//! answers through a first-order delay `TD`, and drives its output either
+//! push-pull between the rails or as an open collector to the negative rail.
+
+use crate::device::{Ctx, Device, Node, Slots, Stamper};
+
+use super::basic::capacitor;
+use super::params::{p, read, ModelParams, Param};
+use super::smooth::{saturate, sigmoid, softplus};
+
+/// Integrator node capacitance; the other internal values scale from it.
+const C_INT: f64 = 1e-9;
+/// Clamp conductance and softness at the rail limits.
+const G_CLAMP: f64 = 1.0;
+const V_CLAMP: f64 = 5e-3;
+/// Width (A) of the smooth source/sink split of the output current.
+const I_SPLIT: f64 = 1e-6;
+
+/// Output current `i` (into the output pin) as (sunk into V−, sourced from
+/// V+, d sunk / d i): sunk − sourced = i exactly, each part smooth and ≥ 0.
+fn rail_split(i: f64) -> (f64, f64, f64) {
+    let r = i.hypot(I_SPLIT);
+    let sink = 0.5 * (i + r);
+    (sink, sink - i, 0.5 * (1.0 + i / r))
+}
+
+/// Return output current `i` (into `out`, linearised by `partials`) through
+/// the rails instead of ground: `sink` leaves at `vee`, `i − sink` at `vcc`.
+fn rail_return(s: &mut Stamper<'_>, i: f64, partials: &[(Node, f64, f64)], vcc: Node, vee: Node) {
+    let (sink, source, d) = rail_split(i);
+    let scaled = |k: f64| -> Vec<_> { partials.iter().map(|&(n, g, v)| (n, k * g, v)).collect() };
+    s.flow(Node::GROUND, vee, sink, &scaled(d));
+    s.flow(vcc, Node::GROUND, source, &scaled(d - 1.0));
+}
+
+/// Op-amp parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(missing_docs)]
+pub struct OpAmpParams {
+    /// Open-loop DC gain (V/V).
+    pub aol: f64,
+    /// Gain-bandwidth product (Hz).
+    pub gbw: f64,
+    /// Slew rate (V/s).
+    pub sr: f64,
+    pub rout: f64,
+    /// Differential input resistance.
+    pub rin: f64,
+    /// Input offset voltage.
+    pub vos: f64,
+    /// Output swing limit inside each rail.
+    pub vdrop: f64,
+    /// Quiescent supply current.
+    pub iq: f64,
+}
+
+const OPAMP: [Param; 8] = [
+    p(&["AOL"], 1e5),
+    p(&["GBW"], 1e6),
+    p(&["SR"], 0.5e6),
+    p(&["ROUT"], 75.0),
+    p(&["RIN"], 2e6),
+    p(&["VOS"], 0.0),
+    p(&["VDROP"], 1.5),
+    p(&["IQ"], 1.7e-3),
+];
+
+impl OpAmpParams {
+    /// Read parameters (unknown names are an error).
+    pub fn from_model(given: &ModelParams) -> Result<Self, String> {
+        let [aol, gbw, sr, rout, rin, vos, vdrop, iq] = read("op-amp", &OPAMP, given)?;
+        if aol <= 1.0 || gbw <= 0.0 || sr <= 0.0 || rout <= 0.0 || rin <= 0.0 {
+            return Err("op-amp AOL must be > 1 and GBW, SR, ROUT, RIN > 0".into());
+        }
+        if vdrop < 0.0 || iq < 0.0 {
+            return Err("op-amp VDROP and IQ must be >= 0".into());
+        }
+        Ok(Self {
+            aol,
+            gbw,
+            sr,
+            rout,
+            rin,
+            vos,
+            vdrop,
+            iq,
+        })
+    }
+}
+
+/// Smooth clamp of `v` into `[lo, hi]`: current leaving the clamped node and
+/// its partials with respect to `v`, `hi`, `lo`.
+fn clamp_current(v: f64, hi: f64, lo: f64) -> (f64, [f64; 3]) {
+    let (up, s_up) = softplus((v - hi) / V_CLAMP);
+    let (down, s_down) = softplus((lo - v) / V_CLAMP);
+    let i = G_CLAMP * V_CLAMP * (up - down);
+    (
+        i,
+        [
+            G_CLAMP * (s_up + s_down),
+            -G_CLAMP * s_up,
+            -G_CLAMP * s_down,
+        ],
+    )
+}
+
+/// Op-amp with pins `[in+, in-, out, v+, v-]`. Internal node: the integrator.
+#[derive(Debug, Clone)]
+pub struct OpAmp {
+    id: String,
+    pins: [Node; 5],
+    p: OpAmpParams,
+}
+
+impl OpAmp {
+    /// An op-amp on pins `[in+, in-, out, v+, v-]`.
+    pub fn new(id: String, pins: [Node; 5], p: OpAmpParams) -> Self {
+        Self { id, pins, p }
+    }
+}
+
+impl Device for OpAmp {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn terminals(&self) -> Vec<Node> {
+        self.pins.to_vec()
+    }
+
+    fn internal_count(&self) -> usize {
+        1
+    }
+
+    fn state_count(&self) -> usize {
+        2
+    }
+
+    fn is_nonlinear(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        let p = &self.p;
+        let [inp, inn, out, vcc, vee] = self.pins;
+        let n1 = s.internal(at, 0);
+        s.conductance(inp, inn, 1.0 / p.rin);
+        s.current(vcc, vee, p.iq);
+
+        // Integrator: gm·vd (saturating at SR·C) into R ∥ C with the pole at GBW/AOL.
+        let r = p.aol / (2.0 * std::f64::consts::PI * p.gbw * C_INT);
+        let gm = p.aol / r;
+        let imax = p.sr * C_INT;
+        let vd = ctx.v(inp) - ctx.v(inn);
+        let (i_in, slope) = saturate(gm * (vd + p.vos), imax);
+        s.conductance(n1, Node::GROUND, 1.0 / r);
+        capacitor(s, ctx, n1, Node::GROUND, C_INT, at.state);
+        s.flow(
+            Node::GROUND,
+            n1,
+            i_in,
+            &[
+                (inp, gm * slope, ctx.v(inp)),
+                (inn, -gm * slope, ctx.v(inn)),
+            ],
+        );
+
+        // Keep the integrator within the output swing.
+        let (v1, vp, vn) = (ctx.v(n1), ctx.v(vcc), ctx.v(vee));
+        let (hi, lo) = (vp - p.vdrop, vn + p.vdrop);
+        let (i, [d_v, d_hi, d_lo]) = clamp_current(v1, hi.max(lo), lo.min(hi));
+        s.flow(
+            n1,
+            Node::GROUND,
+            i,
+            &[(n1, d_v, v1), (vcc, d_hi, vp), (vee, d_lo, vn)],
+        );
+
+        // Output: Thevenin source V(n1) behind ROUT, returning through the rails.
+        let g = 1.0 / p.rout;
+        s.add(out.0, out.0, g);
+        s.add(out.0, n1.0, -g);
+        let i_out = g * (ctx.v(out) - ctx.v(n1));
+        rail_return(
+            s,
+            i_out,
+            &[(out, g, ctx.v(out)), (n1, -g, ctx.v(n1))],
+            vcc,
+            vee,
+        );
+    }
+}
+
+/// Comparator parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(missing_docs)]
+pub struct ComparatorParams {
+    /// Response time constant (s).
+    pub td: f64,
+    /// Input width of the switching step (V).
+    pub vw: f64,
+    pub vos: f64,
+    /// Push-pull output resistance.
+    pub rout: f64,
+    /// Open collector (to the negative rail) instead of push-pull.
+    pub open_collector: bool,
+    /// On-resistance of the open-collector transistor.
+    pub ron: f64,
+    pub iq: f64,
+}
+
+const COMPARATOR: [Param; 7] = [
+    p(&["TD"], 100e-9),
+    p(&["VW"], 1e-3),
+    p(&["VOS"], 0.0),
+    p(&["ROUT"], 50.0),
+    p(&["OC"], 0.0),
+    p(&["RON"], 20.0),
+    p(&["IQ"], 0.4e-3),
+];
+
+impl ComparatorParams {
+    /// Read parameters (unknown names are an error).
+    pub fn from_model(given: &ModelParams) -> Result<Self, String> {
+        let [td, vw, vos, rout, oc, ron, iq] = read("comparator", &COMPARATOR, given)?;
+        if td <= 0.0 || vw <= 0.0 || rout <= 0.0 || ron <= 0.0 || iq < 0.0 {
+            return Err("comparator TD, VW, ROUT, RON must be > 0 and IQ >= 0".into());
+        }
+        Ok(Self {
+            td,
+            vw,
+            vos,
+            rout,
+            open_collector: oc != 0.0,
+            ron,
+            iq,
+        })
+    }
+}
+
+/// Comparator with pins `[in+, in-, out, v+, v-]`. Internal node: the
+/// response state, 0 (output low) to 1 (output high).
+#[derive(Debug, Clone)]
+pub struct Comparator {
+    id: String,
+    pins: [Node; 5],
+    p: ComparatorParams,
+}
+
+impl Comparator {
+    /// A comparator on pins `[in+, in-, out, v+, v-]`.
+    pub fn new(id: String, pins: [Node; 5], p: ComparatorParams) -> Self {
+        Self { id, pins, p }
+    }
+}
+
+impl Device for Comparator {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn terminals(&self) -> Vec<Node> {
+        self.pins.to_vec()
+    }
+
+    fn internal_count(&self) -> usize {
+        1
+    }
+
+    fn state_count(&self) -> usize {
+        2
+    }
+
+    fn is_nonlinear(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        let p = &self.p;
+        let [inp, inn, out, vcc, vee] = self.pins;
+        let x = s.internal(at, 0);
+        s.current(vcc, vee, p.iq);
+
+        // State x relaxes towards step(vd) with time constant TD (1 S, TD farads).
+        let (target, slope) = sigmoid((ctx.v(inp) - ctx.v(inn) + p.vos) / p.vw);
+        let k = slope / p.vw;
+        s.conductance(x, Node::GROUND, 1.0);
+        capacitor(s, ctx, x, Node::GROUND, p.td, at.state);
+        s.flow(
+            Node::GROUND,
+            x,
+            target,
+            &[(inp, k, ctx.v(inp)), (inn, -k, ctx.v(inn))],
+        );
+
+        let (q, vo, vp, vn) = (ctx.v(x), ctx.v(out), ctx.v(vcc), ctx.v(vee));
+        if p.open_collector {
+            // Transistor from out to v- conducts while the output is low.
+            let g = (1.0 - q) / p.ron;
+            let i = g * (vo - vn);
+            let partials = [(out, g, vo), (vee, -g, vn), (x, -(vo - vn) / p.ron, q)];
+            s.flow(out, vee, i, &partials);
+        } else {
+            // Output pulled to v- + q·(v+ − v-) through ROUT.
+            let g = 1.0 / p.rout;
+            let i = g * (vo - vn - q * (vp - vn));
+            let partials = [
+                (out, g, vo),
+                (vcc, -g * q, vp),
+                (vee, -g * (1.0 - q), vn),
+                (x, -g * (vp - vn), q),
+            ];
+            s.flow(out, Node::GROUND, i, &partials);
+            rail_return(s, i, &partials, vcc, vee);
+        }
+    }
+}
