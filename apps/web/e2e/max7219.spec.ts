@@ -2,7 +2,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 /** A pattern generator clocks the MAX7219 init and a smiley (26 lit dots) into module DS2. */
-test("a MAX7219 module shows what is clocked into it", async ({ page }) => {
+test("a MAX7219 module shows what is clocked into it", async ({ page }, testInfo) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled({ timeout: 20_000 });
   await page
@@ -13,5 +13,5 @@ test("a MAX7219 module shows what is clocked into it", async ({ page }) => {
   await expect(ds).toBeVisible();
   await page.getByRole("button", { name: "Run" }).click();
   await expect(ds.locator("[data-lit]")).toHaveCount(26, { timeout: 20_000 });
-  await ds.screenshot({ path: "/private/tmp/claude-501/s/887609407187/scratchpad/max7219.png" });
+  await ds.screenshot({ path: testInfo.outputPath("max7219.png") });
 });

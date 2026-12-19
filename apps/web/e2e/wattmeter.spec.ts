@@ -2,7 +2,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 /** 10 V peak 50 Hz into 10 Ω + 31.8 mH through wattmeter WM2: 2.5 W, 3.54 VA, PF 0.707. */
-test("a wattmeter reads real power, apparent power and power factor", async ({ page }) => {
+test("a wattmeter reads real power, apparent power and power factor", async ({ page }, testInfo) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled({ timeout: 20_000 });
   await page
@@ -17,5 +17,5 @@ test("a wattmeter reads real power, apparent power and power factor", async ({ p
   await page.locator('[data-part="WM2"]').click();
   await page.getByLabel("Shows").selectOption({ label: "Power factor" });
   await expect(reading).toHaveText(/^0\.70[6-8]$/, { timeout: 20_000 });
-  await page.screenshot({ path: "/private/tmp/claude-501/s/887609407187/scratchpad/wattmeter.png" });
+  await page.screenshot({ path: testInfo.outputPath("wattmeter.png") });
 });
