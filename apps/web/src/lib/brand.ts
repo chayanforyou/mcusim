@@ -3,7 +3,7 @@
  * - `app/layout.tsx` sets it as the CSS variable `--brand`, and every accent token in
  *   `app/globals.css` (selection, focus, active tools and tabs, primary buttons, links, the
  *   scope and logic panel accents, the logo) derives from that variable;
- * - `app/icon.ts` draws the favicon with it.
+ * - `app/layout.tsx` draws the favicon with it.
  * Data colours (scope traces, voltage tint, run green, danger red) are separate tokens.
  */
 export const BRAND = "#b85a1b"; // copper

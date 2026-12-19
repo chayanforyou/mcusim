@@ -1,10 +1,13 @@
 import type { Metadata, Viewport } from "next";
-import { BRAND } from "@/lib/brand";
+import { BRAND, logoSvg } from "@/lib/brand";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "mcusim",
   description: "Analog, digital and microcontroller circuit simulator in the browser.",
+  // Drawn from the brand constant, so it cannot go stale after a rebrand; inline,
+  // so a static export under a base path needs no icon route.
+  icons: { icon: `data:image/svg+xml,${encodeURIComponent(logoSvg(BRAND))}` },
 };
 
 export const viewport: Viewport = {

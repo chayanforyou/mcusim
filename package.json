@@ -8,6 +8,7 @@
     "wasm": "wasm-pack build crates/engine-wasm --release --target web --out-dir ../../apps/web/src/engine/wasm --out-name engine",
     "dev": "npm run wasm && npm run dev -w web",
     "build": "npm run wasm && npm run build -w web",
+    "build:pages": "PAGES_BASE_PATH=${PAGES_BASE_PATH-/mcusim} npm run build",
     "lint": "npm run lint -w web && prettier --check .",
     "format": "prettier --write .",
     "test": "npm run wasm && npm run test -w web",
