@@ -4,7 +4,8 @@ import { expect, test } from "@playwright/test";
 /**
  * A 100 Hz 0/5 V square drives a PC817 (1 kΩ pull-up to 5 V: "iso"), which
  * drives a ULN2003A channel sinking 100 mA from 12 V ("o1"); the same square
- * switches a TIP122 with a 1 A load ("o2"). Logic analyser LA12 watches all four.
+ * switches a TIP122 with a 1 A load ("o2"). The file's logic analyser part LA12 opens as the
+ * dock's logic channels on all four.
  */
 const DEMO = path.join(process.cwd(), "e2e/fixtures/drivers.mcusim.json");
 
@@ -16,7 +17,7 @@ test("optocoupler, ULN2003 and Darlington switch at the input's rate", async ({ 
   await page.getByRole("tab", { name: "Warnings" }).click();
   await expect(page.getByText("No warnings.")).toBeVisible();
 
-  await page.getByRole("tab", { name: "LA12" }).click();
+  await page.getByRole("tab", { name: "Logic" }).click();
   await page.getByRole("button", { name: "Run" }).click();
   const row = (net: string) => page.locator(`[aria-label="Logic measurements"] tr[data-channel="${net}"]`);
   for (const net of ["sq", "iso", "o1", "o2"])

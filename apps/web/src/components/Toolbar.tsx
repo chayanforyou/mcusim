@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Gauge,
   ImageDown,
+  Info,
   Keyboard,
   Moon,
   PanelLeft,
@@ -72,6 +73,8 @@ interface Props {
   onLibrary(): void;
   /** Open the share-link dialog. */
   onShare(): void;
+  /** Open the About dialog. */
+  onAbout(): void;
   /** False when the schematic is empty. */
   canExport: boolean;
   onExport(format: ExportFormat): void;
@@ -118,19 +121,26 @@ export function Toolbar(p: Props) {
     "separator",
     { label: "Examples", icon: BookOpen, more: true, run: p.onExamples },
     { label: "Keyboard shortcuts", icon: Keyboard, hint: keyHint("help", mac), run: p.onShortcuts },
-    // Phones have no room for the toolbar's share button.
-    ...(narrow ? (["separator", { label: "Share link", icon: Share2, run: p.onShare }] as MenuEntry[]) : []),
+    // Phones have no room for the toolbar's share and about buttons.
+    ...(narrow
+      ? ([
+          "separator",
+          { label: "Share link", icon: Share2, run: p.onShare },
+          { label: "About", icon: Info, more: true, run: p.onAbout },
+        ] as MenuEntry[])
+      : []),
   ];
   return (
     // Three columns from lg up, so the run controls sit in the window's true centre whatever
     // the side groups hold; narrower, the groups flow in a row with the run controls between.
     <header className="relative z-30 flex h-12 items-center gap-1 border-b border-line bg-chrome px-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
       <div className="flex min-w-0 items-center gap-1">
+        {/* Only where the palette is a drawer; on wide screens it is always shown. */}
         <IconButton
           label="Parts"
           title={p.paletteOpen ? "Hide parts" : "Show parts"}
           aria-expanded={p.paletteOpen}
-          className={p.paletteOpen ? "wide:bg-raised wide:text-fg" : ""}
+          className="wide:hidden"
           onClick={p.onTogglePalette}
         >
           <PanelLeft size={18} />
@@ -211,6 +221,11 @@ export function Toolbar(p: Props) {
         <IconButton label={p.dark ? "Light theme" : "Dark theme"} onClick={p.onToggleTheme}>
           {p.dark ? <Sun size={18} /> : <Moon size={18} />}
         </IconButton>
+        <div className="hidden sm:block">
+          <IconButton label="About" onClick={p.onAbout}>
+            <Info size={18} />
+          </IconButton>
+        </div>
         <IconButton
           label="Properties"
           title={p.propertiesOpen ? "Hide properties" : "Show properties"}

@@ -31,6 +31,49 @@ export interface Wire {
   b: Pt;
 }
 
+/** The scope's channels, in order. */
+export const SCOPE_CHANNELS = ["A", "B", "C", "D"] as const;
+export type ScopeChannel = (typeof SCOPE_CHANNELS)[number];
+
+/** One scope channel's display: volts (or amps) per division, offset, AC coupling. */
+export interface ChannelSettings {
+  /** Fixed scale per division; absent: automatic. */
+  div?: number;
+  /** Shift of the trace (V or A); absent: 0. */
+  offset?: number;
+  /** AC coupling (the average taken off); absent: DC. */
+  ac?: boolean;
+}
+
+export interface ScopeSettings {
+  /** Per channel; a channel without an entry is automatic, unshifted and DC. */
+  channels?: Partial<Record<ScopeChannel, ChannelSettings>>;
+  /** Centre the view on a crossing of `level` on `channel`; absent: free running. */
+  trigger?: { channel: ScopeChannel; rising: boolean; level: number };
+}
+
+/** Protocol decoders the logic analyzer offers, with the inputs each reads. */
+export const DECODERS = {
+  UART: ["RX"],
+  SPI: ["SCK", "MOSI", "MISO", "CS"],
+  I2C: ["SCL", "SDA"],
+} as const;
+export type DecoderName = keyof typeof DECODERS;
+
+export interface LogicSettings {
+  /** Input thresholds (V); absent: from the circuit's logic supply. */
+  thresholds?: { low: number; high: number };
+  decoder?: {
+    name: DecoderName;
+    /** Logic channel read for each of the decoder's inputs (`DECODERS`), −1 for none. */
+    inputs: number[];
+    /** UART bit rate (default 9600). */
+    baud?: number;
+    /** SPI mode 0 to 3 (default 0). */
+    spiMode?: number;
+  };
+}
+
 export interface Schematic {
   /** File-format version. */
   version: 1;
@@ -47,6 +90,17 @@ export interface Schematic {
   notes?: Note[];
   /** Simulation settings chosen by the user; a missing one follows the circuit. */
   sim?: SimSettings;
+  /**
+   * Signals the scope shows when the document opens (a view setting, outside undo): a pin
+   * ("Q1.C", "U1.out", "R1.2"), a net label's name ("out"), or "i:<part id>" for a current.
+   */
+  probes?: string[];
+  /** Nets the logic analyzer shows when the document opens: pins or net-label names, as `probes`. */
+  logic?: string[];
+  /** The dock scope's channel scales and trigger (absent: automatic, free running). */
+  scopeSettings?: ScopeSettings;
+  /** The dock logic analyzer's thresholds and protocol decoder (absent: from the supply, none). */
+  logicSettings?: LogicSettings;
 }
 
 /** User overrides of the live run's automatic settings (seconds). */

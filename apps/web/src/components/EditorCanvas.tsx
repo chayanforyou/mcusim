@@ -50,10 +50,14 @@ import {
 import { chromeInsets, fitView, type View } from "@/lib/fitView";
 import { formatSI } from "@/lib/units";
 import { defaultParams, PARTS, type Placing } from "@/parts/registry";
-import { bodyCorners, PartView } from "@/parts/symbols";
+import { bodyCorners, drawnCorners, HIT_PAD, PartView, SYMBOL_REACH } from "@/parts/symbols";
 import { dotGrid } from "@/editor/dotGrid";
 import { CurrentFlow } from "./CurrentFlow";
 import { NoteSelection, NotesLayer } from "./NotesLayer";
+import { hoverKey, hoverShows, pick, type PartUnder } from "./pick";
+import { WireLine } from "./WireLine";
+import { ProbeMarkers } from "./ProbeMarkers";
+import type { ProbeMarker } from "@/editor/probes";
 import { canvasTakesFocus, usesSpace } from "./shortcuts";
 import { IconButton } from "./ui";
 import { useOverlays } from "./useFlags";
@@ -70,6 +74,8 @@ export const PART_MIME = "application/x-mcusim-part";
 
 const MIN_K = 0.1;
 const MAX_K = 6;
+/** "Fit to view": screen pixels clear around the circuit, and the largest zoom it picks. */
+const FIT = { margin: 28, maxK: 1.5 } as const;
 /** Screen pixels a pointer may travel and still count as a tap. */
 const TAP_SLOP = 4;
 /** World distance within which the cursor jumps to a pin or wire end. */
@@ -108,6 +114,8 @@ interface Props {
   onPlaced(): void;
   /** Probe tool: a net or part was tapped. */
   onProbe(key: ProbeKey): void;
+  /** Markers of the probed signals (scope channels and logic channels). */
+  markers?: ProbeMarker[];
   /** Space pressed and released without dragging the canvas (play / pause). */
   onSpaceTap?(): void;
 }
@@ -143,6 +151,11 @@ export function EditorCanvas(p: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [cursor, setCursor] = useState<Pt | null>(null);
+  /**
+   * The part, wire or note under a hovering mouse or pen (`p:`, `w:` or `n:` and its id), drawn
+   * red like a selection. Set only when it changes, so a move re-renders just the two items.
+   */
+  const [hover, setHover] = useState<string | null>(null);
   const [wireStart, setWireStart] = useState<Pt | null>(null);
   const [gesture, setGesture] = useState<Gesture>({ mode: "none" });
   const pointers = useRef(new Map<number, Pt>());
@@ -189,8 +202,17 @@ export function EditorCanvas(p: Props) {
     const el = svg.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    // What is drawn: parts with their text, wires and notes. A plain symbol's strokes reach
+    // past its pins (a ground's bars), so its pins count padded.
+    const reach = (q: Part): Pt[] =>
+      bodyCorners(q).length
+        ? []
+        : [q.at, ...pinPositions(q)].flatMap(([x, y]): Pt[] => [
+            [x - SYMBOL_REACH, y - SYMBOL_REACH],
+            [x + SYMBOL_REACH, y + SYMBOL_REACH],
+          ]);
     const pts = [
-      ...p.doc.parts.flatMap((q) => [q.at, ...pinPositions(q), ...bodyCorners(q)]),
+      ...p.doc.parts.flatMap((q) => [...drawnCorners(q), ...reach(q)]),
       ...p.doc.wires.flatMap((w) => [w.a, w.b]),
       ...(p.doc.notes ?? []).flatMap(noteBounds),
     ];
@@ -205,7 +227,7 @@ export function EditorCanvas(p: Props) {
       return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
     });
     const insets = chromeInsets(r.width, r.height, chrome);
-    setView(fitView(bounds, r.width, r.height, insets, { pad: 100, minK: MIN_K, maxK: MAX_K }));
+    setView(fitView(bounds, r.width, r.height, insets, { margin: FIT.margin, minK: MIN_K, maxK: FIT.maxK }));
   }, [p.doc]);
 
   // Fit whenever a different document is opened (`p.opened` changes); edits keep the user's view.
@@ -295,25 +317,34 @@ export function EditorCanvas(p: Props) {
     return best ?? snapPt(world);
   };
 
-  /** Part, wire or note under a point. Parts win over wires, wires over notes. */
+  /** Part, wire or note under a point, by the rule in `pick` (shared by click and hover). */
   const hit = (clientX: number, clientY: number, at: Pt): Selection => {
-    const ids = document
-      .elementsFromPoint(clientX, clientY)
-      .map((e) => e.closest("[data-part]")?.getAttribute("data-part"))
-      .filter((id): id is string => !!id);
-    // While running, a part that can be operated wins over neighbours' padded hit areas.
-    const operable = p.running
-      ? ids.find((id) => {
-          const part = p.doc.parts.find((q) => q.id === id);
-          return part && PARTS[part.kind].interactive;
-        })
-      : undefined;
-    const id = operable ?? ids[0];
-    if (id) return { parts: [id], wires: [] };
-    const w = p.doc.wires.find((w) => distToSegment(at, w.a, w.b) <= 6 / view.k);
-    if (w) return { parts: [], wires: [w.id] };
-    const n = noteAt(p.doc.notes, at, 6 / view.k);
-    return n ? onlyNote(n.id) : NOTHING;
+    const under: PartUnder[] = [];
+    for (const e of document.elementsFromPoint(clientX, clientY)) {
+      const id = e.closest("[data-part]")?.getAttribute("data-part");
+      // Groups are listed as ancestors of what was hit; only shapes say where the pointer is.
+      if (!id || e.tagName === "g") continue;
+      const body = !e.hasAttribute(HIT_PAD);
+      const seen = under.find((u) => u.id === id);
+      if (!seen) under.push({ id, body });
+      else seen.body ||= body;
+    }
+    return pick({
+      under,
+      parts: p.doc.parts,
+      running: p.running,
+      k: view.k,
+      wireAt: (tol) => {
+        let best: string | undefined;
+        let bestD = tol;
+        for (const w of p.doc.wires) {
+          const d = distToSegment(at, w.a, w.b);
+          if (d <= bestD) [best, bestD] = [w.id, d];
+        }
+        return best;
+      },
+      noteAt: (tol) => noteAt(p.doc.notes, at, tol)?.id,
+    });
   };
 
   /** What the probe tool measures at a point: a two-pin part's current, else the net there. */
@@ -341,7 +372,12 @@ export function EditorCanvas(p: Props) {
     ];
     const inside = (q: Pt) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
     return {
-      parts: p.doc.parts.filter((q) => [q.at, ...pinPositions(q)].every(inside)).map((q) => q.id),
+      // A net label only with its name inside too.
+      parts: p.doc.parts
+        .filter((q) =>
+          [q.at, ...pinPositions(q), ...(q.kind === "label" ? bodyCorners(q) : [])].every(inside),
+        )
+        .map((q) => q.id),
       wires: p.doc.wires.filter((w) => inside(w.a) && inside(w.b)).map((w) => w.id),
       notes: notesInBox(p.doc.notes, a, b),
     };
@@ -443,6 +479,11 @@ export function EditorCanvas(p: Props) {
     // Keep the old point while the snapped cursor stays put: no re-render per pixel.
     const at = snapCursor(world);
     setCursor((c) => (c && c[0] === at[0] && c[1] === at[1] ? c : at));
+    if (pointers.current.size === 0) {
+      const next =
+        e.pointerType === "touch" ? null : hoverKey(hit(e.clientX, e.clientY, world), p.doc.parts, p.running);
+      setHover((h) => (h === next ? h : next));
+    }
     const prev = pointers.current.get(e.pointerId);
     if (!prev) return;
     pointers.current.set(e.pointerId, s);
@@ -601,6 +642,10 @@ export function EditorCanvas(p: Props) {
         }
       : null;
   const box = gesture.mode === "box" && moving ? gesture : null;
+  const hovered = hoverShows({ tool: p.tool, placing: !!p.placing, gesture: gesture.mode, spaceHeld })
+    ? hover
+    : null;
+  const markedNotes = [...(sel.notes ?? []), ...(hovered?.startsWith("n:") ? [hovered.slice(2)] : [])];
 
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -616,7 +661,10 @@ export function EditorCanvas(p: Props) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onPointerLeave={() => setCursor(null)}
+        onPointerLeave={() => {
+          setCursor(null);
+          setHover(null);
+        }}
         onContextMenu={(e) => e.preventDefault()}
         onDragOver={(e) => e.dataTransfer.types.includes(PART_MIME) && e.preventDefault()}
         onDrop={onDrop}
@@ -642,26 +690,13 @@ export function EditorCanvas(p: Props) {
         {grid && <rect width="100%" height="100%" fill="url(#grid)" opacity={grid.opacity} />}
 
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          <NotesLayer notes={draft ? [...notes, draft] : notes} />
+          <NotesLayer notes={draft ? [...notes, draft] : notes} marked={markedNotes} />
           {p.doc.wires.map((w) => {
-            const selected = sel.wires.includes(w.id);
+            const selected = sel.wires.includes(w.id) || hovered === `w:${w.id}`;
             const [a, b] = [shift(w.a, dragWires.has(w.id)), shift(w.b, dragWires.has(w.id))];
             const tint =
               showVolts && !selected ? voltTint(voltageOf(p.conn.netAt.get(key(w.a)) ?? "")) : null;
-            return (
-              <line
-                key={w.id}
-                data-wire={w.id}
-                x1={a[0]}
-                y1={a[1]}
-                x2={b[0]}
-                y2={b[1]}
-                stroke={selected ? "var(--accent)" : "var(--wire)"}
-                style={tint ? { stroke: tint } : undefined}
-                strokeWidth={selected ? 2.5 : 1.5}
-                strokeLinecap="round"
-              />
-            );
+            return <WireLine key={w.id} id={w.id} a={a} b={b} marked={selected} tint={tint} />;
           })}
           {flows && <CurrentFlow flows={flows} />}
           {!drag &&
@@ -678,9 +713,12 @@ export function EditorCanvas(p: Props) {
                 reading: p.readings ? (p.readings[q.id] ?? null) : undefined,
               }}
               loose={p.conn.loose[q.id]}
-              className={sel.parts.includes(q.id) ? "text-accent" : "text-[var(--part)]"}
+              // Selected or hovered: the whole part (net labels too) in --selected.
+              selected={sel.parts.includes(q.id) || hovered === `p:${q.id}`}
+              className="text-[var(--part)]"
             />
           ))}
+          {p.markers && <ProbeMarkers markers={p.markers} k={view.k} />}
           <NoteSelection notes={notes.filter((n) => sel.notes?.includes(n.id))} k={view.k} />
           {wireStart && cursor && (
             <polyline

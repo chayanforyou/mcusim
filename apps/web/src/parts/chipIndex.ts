@@ -120,6 +120,9 @@ const KIND_FAMILY: Partial<Record<PartKind, ChipFamily>> = {
   esp01: "ESP",
   esp01s: "ESP",
   esp32devkit: "ESP",
+  stm32f103c8: "STM32",
+  esp12f: "ESP",
+  esp32wroom: "ESP",
 };
 
 /** IC model families: one entry per preset. */

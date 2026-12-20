@@ -64,23 +64,23 @@ function leg(ch: string, x: number, y: number, high: boolean, side: "a" | "b"): 
     {
       kind: "resistor",
       id: `RP_${ch}`,
-      at: [x, y + 80],
+      at: [x, y + 120],
       nets: [`pwm_${ch}`, "0"],
       params: { ohms: 6.8e3 },
       rot: 1,
     },
-    { kind: "tlp250", id: OPTO[ch], at: [x + 160, y], nets: [`led_${ch}`, "0", vcc, `drv_${ch}`, ref] },
+    { kind: "tlp250", id: OPTO[ch], at: [x + 240, y], nets: [`led_${ch}`, "0", vcc, `drv_${ch}`, ref] },
     {
       kind: "resistor",
       id: `RG_${ch}`,
-      at: [x + 320, y],
+      at: [x + 480, y],
       nets: [`drv_${ch}`, `g_${ch}`],
       params: { ohms: 10 },
     },
     {
       kind: "nmos",
       id: `Q_${ch}`,
-      at: [x + 440, y],
+      at: [x + 700, y],
       model: "IRF3205",
       nets: high ? ["vbat", `g_${ch}`, out] : [out, `g_${ch}`, "0"],
     },
@@ -89,9 +89,9 @@ function leg(ch: string, x: number, y: number, high: boolean, side: "a" | "b"): 
 
 export function ipsExample(): Schematic {
   const nets = DSPIC30F2010_PACKAGE.map((p) => (p.nc ? "" : (CONTROLLER[p.name] ?? "")));
-  return build("IPS inverter (dsPIC30F2010)", [
+  const places: Place[] = [
     { kind: "dspic30f2010", id: "U1", at: [0, 0], nets, params: { clock: 24.576e6 } },
-    { kind: "lcd", id: "LCD1", model: "1602", at: [-200, -620], nets: LCD_PINS.map((n) => LCD[n] ?? "") },
+    { kind: "lcd", id: "LCD1", model: "1602", at: [-400, -300], nets: LCD_PINS.map((n) => LCD[n] ?? "") },
     { kind: "dcVoltage", id: "VDD", at: [-400, 0], nets: ["vdd", "0"], params: { volts: 5 } },
     { kind: "dcVoltage", id: "VBAT", at: [-400, 160], nets: ["vbat", "0"], params: { volts: 12 } },
     { kind: "dcVoltage", id: "VG", at: [-400, 320], nets: ["vg", "0"], params: { volts: 15 } },
@@ -100,7 +100,7 @@ export function ipsExample(): Schematic {
     // AC channels (mains in, AC out, CT) idle at mid-scale.
     ...["an0", "an1", "an2"].flatMap((n, k): Place[] => [
       { kind: "resistor", id: `RH${k}`, at: [-700, 80 * k], nets: ["vdd", n], params: { ohms: 10e3 } },
-      { kind: "resistor", id: `RL${k}`, at: [-580, 80 * k], nets: [n, "0"], params: { ohms: 10e3 } },
+      { kind: "resistor", id: `RL${k}`, at: [-520, 80 * k], nets: [n, "0"], params: { ohms: 10e3 } },
     ]),
     {
       kind: "potentiometer",
@@ -110,7 +110,7 @@ export function ipsExample(): Schematic {
       params: { ohms: 10e3, position: 0.942 },
     },
     { kind: "resistor", id: "RNTC", at: [-700, 400], nets: ["vdd", "an4"], params: { ohms: 10e3 } },
-    { kind: "resistor", id: "RT", at: [-580, 400], nets: ["an4", "0"], params: { ohms: 22e3 } },
+    { kind: "resistor", id: "RT", at: [-520, 400], nets: ["an4", "0"], params: { ohms: 22e3 } },
     {
       kind: "potentiometer",
       id: "RV_SW",
@@ -118,17 +118,19 @@ export function ipsExample(): Schematic {
       nets: ["vdd", "an5", "0"],
       params: { ohms: 10e3, position: 0.12 },
     },
-    ...leg("ah", 400, -200, true, "a"),
+    ...leg("ah", 400, -240, true, "a"),
     ...leg("al", 400, 0, false, "a"),
-    ...leg("bh", 400, 200, true, "b"),
-    ...leg("bl", 400, 400, false, "b"),
+    ...leg("bh", 400, 240, true, "b"),
+    ...leg("bl", 400, 480, false, "b"),
     {
       kind: "resistor",
       id: "RLOAD",
-      at: [1000, 100],
+      at: [1260, 100],
       nets: ["out_a", "out_b"],
       params: { ohms: 10 },
       rot: 1,
     },
-  ]);
+  ];
+  // The four gate-drive PWM lines open on the logic analyzer.
+  return { ...build("IPS inverter (dsPIC30F2010)", places), logic: ["pwm_ah", "pwm_al", "pwm_bh", "pwm_bl"] };
 }

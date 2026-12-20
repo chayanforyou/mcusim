@@ -1,12 +1,23 @@
 /**
- * Feedback text and where it may go. Pure: nothing here sends anything; the dialog only copies
- * the text or hands it to the user's mail client or a form page they submit themselves.
+ * Feedback as a GitHub issue. Pure: nothing here sends anything. The dialog opens GitHub's
+ * new-issue page with the title, body and label filled in; the user reviews it and submits there.
  */
+import { NEW_ISSUE_URL } from "./project";
+
+export const FEEDBACK_KINDS = [
+  { id: "bug", label: "Bug", hint: "Something is wrong", ghLabel: "bug" },
+  { id: "idea", label: "Idea", hint: "A feature or change", ghLabel: "enhancement" },
+  { id: "question", label: "Question", hint: "How do I…?", ghLabel: "question" },
+  { id: "other", label: "Other", hint: "Anything else", ghLabel: "" },
+] as const;
+
+export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]["id"];
 
 export interface FeedbackInput {
+  kind: FeedbackKind;
+  /** May be blank: the message's first line stands in. */
+  title: string;
   message: string;
-  /** How to reach the sender (optional). */
-  contact: string;
   /** Web app version. */
   app: string;
   /** Engine version or state. */
@@ -14,45 +25,57 @@ export interface FeedbackInput {
   userAgent: string;
 }
 
-/** Where feedback goes, from the `NEXT_PUBLIC_FEEDBACK_URL` setting. */
-export type FeedbackTarget =
-  | { kind: "none" }
-  /** A `mailto:` address (may carry its own query). */
-  | { kind: "mail"; url: string }
-  /** An https page with a form the user fills in. */
-  | { kind: "form"; url: string };
+/** Longest URL we hand to the browser; GitHub and browsers accept a little more. */
+export const MAX_URL = 7000;
+/** Longest issue title (before the kind prefix). */
+const TITLE_MAX = 120;
+export const CUT_NOTE = "(The message was cut to fit the link; please paste the rest here.)";
 
-export const FEEDBACK_SUBJECT = "mcusim feedback";
+const kindOf = (id: FeedbackKind) => FEEDBACK_KINDS.find((k) => k.id === id)!;
+/** The first `n` characters of `s`, never splitting a character made of two UTF-16 units. */
+const head = (s: string, n: number) => Array.from(s).slice(0, n).join("");
 
-/** The message followed by what helps to reproduce it. */
-export function feedbackText(f: FeedbackInput): string {
+/** `[Kind] title`; a blank title takes the message's first non-empty line. */
+export function issueTitle(f: Pick<FeedbackInput, "kind" | "title" | "message">): string {
+  const own = f.title.trim() || f.message.trim().split("\n")[0].trim();
+  const chars = Array.from(own);
+  const short = chars.length > TITLE_MAX ? `${head(own, TITLE_MAX - 1)}…` : own;
+  return `[${kindOf(f.kind).label}] ${short}`.trim();
+}
+
+/** The message, then what helps to reproduce it. */
+export function issueBody(f: FeedbackInput, cut = false): string {
   return [
     f.message.trim(),
+    ...(cut ? ["", CUT_NOTE] : []),
     "",
     "---",
-    `Contact: ${f.contact.trim() || "(none)"}`,
     `App: mcusim web ${f.app}`,
     `Engine: ${f.engine}`,
     `Browser: ${f.userAgent}`,
   ].join("\n");
 }
 
-/** Read the setting: only `mailto:` and `https:` are used; anything else counts as unset. */
-export function feedbackTarget(setting: string | undefined): FeedbackTarget {
-  const v = setting?.trim();
-  if (!v) return { kind: "none" };
-  if (/^mailto:[^\s]+$/i.test(v)) return { kind: "mail", url: v };
-  try {
-    const u = new URL(v);
-    if (u.protocol === "https:") return { kind: "form", url: u.href };
-  } catch {
-    // Not a URL: unset.
-  }
-  return { kind: "none" };
-}
+const build = (f: FeedbackInput, cut: boolean) => {
+  const q = new URLSearchParams({ title: issueTitle(f), body: issueBody(f, cut) });
+  const label = kindOf(f.kind).ghLabel;
+  if (label) q.set("labels", label);
+  return `${NEW_ISSUE_URL}?${q.toString()}`;
+};
 
-/** `base` (a mailto: URL) with the subject and body added; line breaks as CRLF (RFC 6068). */
-export function mailtoUrl(base: string, subject: string, body: string): string {
-  const enc = (s: string) => encodeURIComponent(s.replace(/\r?\n/g, "\r\n"));
-  return `${base}${base.includes("?") ? "&" : "?"}subject=${enc(subject)}&body=${enc(body)}`;
+/**
+ * GitHub's new-issue page with everything filled in. A message too long for `max` URL
+ * characters is cut at a character boundary (the longest prefix that fits) and says so.
+ */
+export function issueUrl(f: FeedbackInput, max = MAX_URL): string {
+  const full = build(f, false);
+  if (full.length <= max) return full;
+  const chars = Array.from(f.message.trim());
+  let [lo, hi] = [0, chars.length];
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (build({ ...f, message: chars.slice(0, mid).join("") }, true).length <= max) lo = mid;
+    else hi = mid - 1;
+  }
+  return build({ ...f, message: chars.slice(0, lo).join("") }, true);
 }

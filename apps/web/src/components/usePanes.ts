@@ -12,12 +12,13 @@ const subscribeWide = (cb: () => void) => {
   return () => m.removeEventListener("change", cb);
 };
 
-export type Pane = "palette" | "properties";
-const SHOWN: Record<Pane, boolean> = { palette: true, properties: true };
+export type Pane = "properties";
+const SHOWN: Record<Pane, boolean> = { properties: true };
 
 /**
- * Side panels shown beside the canvas on wide screens, remembered across visits. On narrow
- * screens the panels are drawers instead (the Workbench's `drawer` state).
+ * The properties panel beside the canvas on wide screens can be hidden, remembered across
+ * visits; the palette is always shown there. On narrow screens both are drawers instead (the
+ * Workbench's `drawer` state).
  */
 export function usePanes() {
   const wide = useSyncExternalStore(subscribeWide, isWide, () => true);

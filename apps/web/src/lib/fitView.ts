@@ -54,23 +54,25 @@ export function chromeInsets(width: number, height: number, rects: Rect[], maxSh
 }
 
 export interface FitOptions {
-  /** World units of margin around the bounds. */
-  pad: number;
+  /** Screen pixels kept free around the bounds, inside the free area. */
+  margin: number;
   minK: number;
+  /** Largest zoom a fit picks (a tiny circuit is not blown up past it). */
   maxK: number;
 }
 
 /**
  * The view that centres world `bounds` [x0, y0, x1, y1] in the free area of a
- * `width` × `height` canvas, never zoomed past 100 % (a small circuit opens at
- * its natural size). No bounds: 100 %, the origin at the free area's centre.
+ * `width` × `height` canvas, so the bounds reach the free area's limiting side
+ * less `margin` pixels, zoomed no further than `maxK`. No bounds: 100 %, the
+ * origin at the free area's centre.
  */
 export function fitView(
   bounds: [number, number, number, number] | null,
   width: number,
   height: number,
   insets: Insets,
-  { pad, minK, maxK }: FitOptions,
+  { margin, minK, maxK }: FitOptions,
 ): View {
   let { top, right, bottom, left } = insets;
   // Chrome that leaves no room is ignored rather than producing a negative area.
@@ -80,6 +82,9 @@ export function fitView(
   const [cx, cy] = [left + w / 2, top + h / 2];
   if (!bounds) return { k: 1, x: cx, y: cy };
   const [x0, y0, x1, y1] = bounds;
-  const k = Math.min(maxK, Math.max(minK, Math.min(w / (x1 - x0 + 2 * pad), h / (y1 - y0 + 2 * pad), 1)));
+  // A margin wider than the room left is dropped rather than turning the zoom negative.
+  const room = (size: number) => (size > 2 * margin ? size - 2 * margin : size);
+  const fits = Math.min(room(w) / Math.max(x1 - x0, 1), room(h) / Math.max(y1 - y0, 1));
+  const k = Math.min(maxK, Math.max(minK, fits));
   return { k, x: cx - ((x0 + x1) / 2) * k, y: cy - ((y0 + y1) / 2) * k };
 }

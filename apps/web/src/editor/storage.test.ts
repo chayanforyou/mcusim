@@ -56,14 +56,62 @@ describe("parseSchematic", () => {
     for (const bad of [0, -1, Infinity, NaN, "fast", null]) expect(sim(bad), String(bad)).toBeUndefined();
   });
 
+  it("keeps the probes and logic channels a document opens with, dropping bad entries", () => {
+    const s = parseSchematic({ ...base(), probes: ["R1.2", "x", "i:R1", "x", "", 5], logic: ["x"] });
+    expect(s.probes).toEqual(["R1.2", "x", "i:R1"]);
+    expect(s.logic).toEqual(["x"]);
+    expect(parseSchematic(JSON.stringify(withGeometry(s)))).toEqual(s);
+    for (const bad of [[], "x", null, { a: 1 }, [1, ""]])
+      expect(parseSchematic({ ...base(), probes: bad }).probes).toBeUndefined();
+  });
+
+  it("keeps the dock's scope and logic settings, dropping bad entries", () => {
+    const scopeSettings = {
+      channels: { A: { div: 0.5, offset: -1, ac: true }, C: { ac: true } },
+      trigger: { channel: "C", rising: false, level: 2.5 },
+    };
+    const logicSettings = {
+      thresholds: { low: 0.8, high: 2 },
+      decoder: { name: "SPI", inputs: [0, 2, -1, 1], spiMode: 3 },
+    };
+    const s = parseSchematic({ ...base(), scopeSettings, logicSettings });
+    expect(s.scopeSettings).toEqual(scopeSettings);
+    expect(s.logicSettings).toEqual(logicSettings);
+    expect(parseSchematic(JSON.stringify(withGeometry(s)))).toEqual(s);
+    const junk = parseSchematic({
+      ...base(),
+      scopeSettings: {
+        channels: { A: { div: -1, ac: "yes" }, E: { div: 1 } },
+        trigger: { channel: "E", level: 1 },
+      },
+      logicSettings: { thresholds: { low: 3, high: 1 }, decoder: { name: "CAN", inputs: [] } },
+    });
+    expect(junk.scopeSettings).toBeUndefined();
+    expect(junk.logicSettings).toBeUndefined();
+    // A decoder's missing or bad inputs are "none".
+    expect(
+      parseSchematic({ ...base(), logicSettings: { decoder: { name: "I2C", inputs: [1.5] } } }).logicSettings,
+    ).toEqual({ decoder: { name: "I2C", inputs: [-1, -1] } });
+  });
+
   // Wrong types anywhere must give a validation error, never a TypeError,
   // and whatever is accepted must be safe to use.
   it("survives wrong types in every field", () => {
     const junk: unknown[] = [null, undefined, 5, NaN, "", "x", true, [], {}, [1], [1, "a"], { a: 1 }];
     const cases: ((s: ReturnType<typeof base>, v: unknown) => void)[] = [
-      ...["version", "name", "parts", "wires", "spice", "panels", "sim"].map(
-        (k) => (s: object, v: unknown) => Object.assign(s, { [k]: v }),
-      ),
+      ...[
+        "version",
+        "name",
+        "parts",
+        "wires",
+        "spice",
+        "panels",
+        "sim",
+        "probes",
+        "logic",
+        "scopeSettings",
+        "logicSettings",
+      ].map((k) => (s: object, v: unknown) => Object.assign(s, { [k]: v })),
       (s, v) => (s.parts[0] = v as never),
       (s, v) => (s.wires[0] = v as never),
       ...["id", "kind", "at", "rot", "params", "text", "model", "ports"].flatMap((k) =>

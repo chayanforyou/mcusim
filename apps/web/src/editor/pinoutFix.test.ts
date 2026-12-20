@@ -11,6 +11,8 @@
  * ESP-01 and a turned ESP-01S on their 2×4 headers: stubs to labels on TX,
  * RX, VCC and EN, a label and a ground on pins, IO0 wired to a ground.
  * `max7219-dout.v5` is a generic and an FC-16 module with a stub on DOUT.
+ * `max7219-default.v8` is a revision-8 module without the wiring setting
+ * (FC-16 then), wired on its right-hand input header.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -18,6 +20,7 @@ import { EXAMPLES } from "@/examples";
 import { pinNamesOf } from "@/parts/registry";
 import { key, type Pt } from "./geometry";
 import type { Part, Schematic } from "./model";
+import { isLegacyKind } from "./legacyInstruments";
 import { connectivity, pinPositions } from "./netlist";
 import { oldPinPlaces } from "./pinoutFix";
 import { BOARD_KINDS } from "@/parts/symbols";
@@ -253,9 +256,27 @@ describe("files saved at pin-layout revision 4", () => {
     expect(back.parts.find((p) => p.id === "DS1")!.params.wiring).toBe(0);
   });
 
-  it("max7219-wiring: a current-revision part without the setting is an FC-16 module", () => {
+  it("max7219-wiring: a current-revision part without the setting is a generic module", () => {
     const raw = { ...file("max7219-wiring", 4), geometry: GEOMETRY };
-    expect(parseSchematic(raw).parts.find((p) => p.id === "DS1")!.params.wiring).toBe(1);
+    expect(parseSchematic(raw).parts.find((p) => p.id === "DS1")!.params.wiring).toBe(0);
+  });
+});
+
+describe("files saved at pin-layout revision 8", () => {
+  it("max7219-default: a part without the wiring setting stays FC-16, with its wires and nets", () => {
+    const raw = file("max7219-default", 8);
+    expect(raw.parts[0].params.wiring).toBeUndefined();
+    const s = parseSchematic(raw);
+    expect(s.parts.find((p) => p.id === "DS1")!.params.wiring).toBe(1);
+    const nets = connectivity(s).nets;
+    const label = (text: string) => nets[s.parts.find((p) => p.text === text)!.id][0];
+    // VCC GND DIN CS CLK on the labels, as wired on the FC-16 input header (right); DOUT open.
+    expect(nets.DS1.slice(0, 5)).toEqual(["5v", "gnd", "din", "load", "clk"].map(label));
+    expect(s.wires).toEqual(raw.wires);
+    expect(s.parts.map((p) => p.at)).toEqual(raw.parts.map((p) => p.at));
+    // Saved again, the explicit value survives the next load.
+    const back = parseSchematic(JSON.parse(JSON.stringify(withGeometry(s))));
+    expect(back.parts.find((p) => p.id === "DS1")!.params.wiring).toBe(1);
   });
 });
 
@@ -304,11 +325,13 @@ describe("files saved at pin-layout revision 5", () => {
         readFileSync(new URL(`../../e2e/fixtures/${id}.mcusim.json`, import.meta.url), "utf8"),
       );
       expect(raw.geometry).toBeUndefined();
-      const ids = new Set(raw.parts.map((p) => p.id));
       const s = parseSchematic(raw);
+      // The removed logic analyser part (uno-i2c, uno-spi) and its labels are not compared.
+      const ids = new Set(s.parts.map((p) => p.id));
+      const known = { ...raw, parts: raw.parts.filter((p) => !isLegacyKind(p.kind)) };
       const boards = raw.parts.filter((p) => BOARD_KINDS.includes(p.kind));
       expect(boards.length).toBeGreaterThan(0);
-      const before = boardNets(raw, new Map(boards.map((u) => [u.id, oldPinPlaces(u, 1)!])), ids);
+      const before = boardNets(known, new Map(boards.map((u) => [u.id, oldPinPlaces(u, 1)!])), ids);
       const after = boardNets(s, new Map(boards.map((u) => [u.id, pinPositions(u)])), ids);
       expect(after).toEqual(before);
       expect(connectivity(s).warnings).toEqual([]);

@@ -23,6 +23,8 @@ export class Sketch {
   private wires: Wire[] = [];
   private notes: Note[] = [];
   private sim?: SimSettings;
+  private probeRefs: string[] = [];
+  private logicRefs: string[] = [];
   private grounds = 0;
   private labels = 0;
 
@@ -139,6 +141,21 @@ export class Sketch {
     return this;
   }
 
+  /**
+   * Signals the scope shows when the example opens: pins ("U1.out"), net-label names ("out") or
+   * "i:<part id>" for a current (see `editor/probes.ts`).
+   */
+  probes(...refs: string[]): this {
+    this.probeRefs.push(...refs);
+    return this;
+  }
+
+  /** Nets the logic analyzer shows when the example opens (pins or net-label names). */
+  logic(...refs: string[]): this {
+    this.logicRefs.push(...refs);
+    return this;
+  }
+
   done(): Schematic {
     return {
       version: 1,
@@ -147,6 +164,8 @@ export class Sketch {
       wires: this.wires,
       ...(this.notes.length ? { notes: this.notes } : {}),
       ...(this.sim ? { sim: this.sim } : {}),
+      ...(this.probeRefs.length ? { probes: this.probeRefs } : {}),
+      ...(this.logicRefs.length ? { logic: this.logicRefs } : {}),
     };
   }
 }

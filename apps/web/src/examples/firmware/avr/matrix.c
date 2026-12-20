@@ -2,12 +2,13 @@
  * a second the program reads hours, minutes and seconds from a DS3231 over
  * I2C and draws "hh:mm" with a 5x7 font; the colon is lit in even seconds.
  *
- * An FC-16 module (four MAX7219 8x8 matrices; MD_MAX72XX's FC16_HW type)
- * on the SPI (DIN D11, CLK D13, LOAD/CS D10), held as on its FC-16 page:
- * DIN on the right, so the chip nearest the Uno is the rightmost matrix.
- * Each chip takes a 16-bit word (register, value); the word sent first ends
- * in the chip farthest from the Uno, the leftmost matrix. Registers 1-8 are
- * the matrix rows, top first, bit 7 the leftmost dot. */
+ * A generic 4-in-1 module (four MAX7219 8x8 matrices, LedControl order) on
+ * the SPI (DIN D11, CLK D13, LOAD/CS D10): DIN on the left, so the chip
+ * nearest the Uno is the leftmost matrix. Each chip takes a 16-bit word
+ * (register, value); the word sent first ends in the chip farthest from the
+ * Uno, the rightmost matrix. Registers 1-8 are the matrix rows, top first,
+ * bit 7 the leftmost dot. (An FC-16 module, DIN on the right, needs the
+ * words in the opposite order: see `send`.) */
 #include "lib.h"
 
 #define DS3231 0x68
@@ -24,11 +25,12 @@ static const __flash uint8_t FONT[10][5] = {
 /* Columns of the picture, left to right, bit 0 the top row. */
 static uint8_t cols[8 * MODULES];
 
-/* Send (reg, value[m]) to every chip, value[0] to the leftmost matrix: it
- * goes first, to the far end of the chain. */
+/* Send (reg, value[m]) to every chip, value[0] to the leftmost matrix: the
+ * rightmost matrix's word goes first, to the far end of the chain (on an
+ * FC-16 module, value[m] in order instead). */
 static void send(uint8_t reg, const uint8_t *value) {
     PORTB &= ~0x04;
-    for (uint8_t m = 0; m < MODULES; m++) {
+    for (uint8_t m = MODULES; m-- > 0;) {
         spi_xfer(reg);
         spi_xfer(value[m]);
     }

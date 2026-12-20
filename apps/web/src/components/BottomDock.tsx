@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { APP_VERSION, engineSummary } from "@/lib/project";
 import { DockEmpty } from "./DockEmpty";
 import { FeedbackDialog } from "./FeedbackDialog";
 import { defaultLayout, useDesktop } from "./instruments/useInstruments";
@@ -64,9 +65,6 @@ export interface InstrumentTab {
   openOnRun: boolean;
   onOpenOnRun?(on: boolean): void;
 }
-
-/** The web app's version, set from package.json at build time (next.config). */
-const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "dev";
 
 const tabClass =
   "flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm whitespace-nowrap focus-visible:outline-2 focus-visible:outline-accent";
@@ -154,12 +152,7 @@ export function BottomDock(p: {
       p.serial
     );
 
-  const engineText =
-    p.engine.state === "ready"
-      ? p.engine.version
-      : p.engine.state === "loading"
-        ? "loading"
-        : `failed: ${p.engine.message}`;
+  const engineText = engineSummary(p.engine);
   const held = viewState?.held ?? false;
   const actions = {
     follow: () => view.current?.setHeld(false),

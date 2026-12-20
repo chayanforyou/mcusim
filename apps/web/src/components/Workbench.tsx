@@ -6,6 +6,7 @@ import { GRID, type Pt } from "@/editor/geometry";
 import { emptySchematic, isEmpty, NOTHING, type Selection } from "@/editor/model";
 import { partCurrents } from "@/editor/flow";
 import { connectivity, GROUND_NET } from "@/editor/netlist";
+import { probeKeys, probeMarkers } from "@/editor/probes";
 import { copy, paste, type Clip } from "@/editor/ops";
 import { samePick, turned, withLastTurn } from "@/editor/placing";
 import { downloadSchematic, parseSchematic } from "@/editor/storage";
@@ -17,6 +18,10 @@ import { clampMessage } from "@/engine/clamp";
 import { autoWindow } from "@/engine/live";
 import { keyTip, matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { BottomDock, type DockTab, type Warning } from "./BottomDock";
+import { openingTab } from "./dockTab";
+import { logicDecoder, scopeTrigger, withChannelSettings } from "./dockSettings";
+import { LogicDecoderBar, ScopeSettingsBar } from "./DockSettingsBars";
+import { LOGIC_FULL, SCOPE_FULL, toggleChannel, toggleTrace } from "./probeChannels";
 import { RotateHint } from "./RotateHint";
 import { EditorCanvas, type ProbeKey, type Tool } from "./EditorCanvas";
 import { NoteTools } from "./NoteTools";
@@ -26,8 +31,9 @@ import { logicSupply } from "./logic/analyzer";
 import { SerialMonitor } from "./SerialMonitor";
 import { browserOwns, TEXT_OUTPUT_ATTR } from "./shortcuts";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { AboutDialog } from "./AboutDialog";
 import { shortcutsBlocked, useMac } from "./useKeys";
-import { MAX_TRACES, Scope, type Trace } from "./scope/Scope";
+import { CHANNELS, MAX_TRACES, Scope, type Trace } from "./scope/Scope";
 import { ExamplesDialog } from "./ExamplesDialog";
 import { PartsPalette } from "./PartsPalette";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -175,53 +181,92 @@ export function Workbench() {
       setText,
       nets: conn.nets,
       buffer: live.buffer,
-      span,
     },
     setLayout,
   );
 
   const [channels, setChannels] = useState<string[]>([]);
-  const toggleChannel = useCallback(
-    (net: string) =>
-      setChannels((cs) =>
-        cs.includes(net) ? cs.filter((c) => c !== net) : cs.length < MAX_CHANNELS ? [...cs, net] : cs,
-      ),
-    [],
+  /** Why the latest probe was refused (every channel in use), shown with the warnings. */
+  const [probeFull, setProbeFull] = useState<string | null>(null);
+  const toggleLogic = useCallback(
+    (net: string) => {
+      const next = toggleChannel(channels, net);
+      setChannels(next.channels);
+      setProbeFull(next.full ? LOGIC_FULL : null);
+    },
+    [channels],
   );
   /**
-   * Probe tool: add the signal to the scope, or remove it if already there.
-   * While the logic analyzer is showing, a net goes to it instead.
+   * Probe tool: add the signal to the scope on its first free channel, or remove it if already
+   * there. While the logic analyzer is showing, a net goes to it instead.
    */
   const probe = useCallback(
     (key: ProbeKey) => {
       if (dockTab === "logic") {
-        if (key.startsWith("v:")) toggleChannel(key.slice(2));
+        if (key.startsWith("v:")) toggleLogic(key.slice(2));
         return;
       }
-      setTraces((ts) => {
-        if (ts.some((t) => t.key === key)) return ts.filter((t) => t.key !== key);
-        const used = new Set(ts.map((t) => t.slot));
-        const slot = [...Array(MAX_TRACES).keys()].find((s) => !used.has(s));
-        return slot === undefined ? ts : [...ts, { key, slot }];
-      });
+      const next = toggleTrace(traces, key);
+      setTraces(next.traces);
+      setProbeFull(next.full ? SCOPE_FULL : null);
       setDockTab("scope");
     },
-    [dockTab, toggleChannel],
+    [dockTab, toggleLogic, traces],
   );
+  // A different document opened: the scope and logic analyzer show the signals it names (none
+  // otherwise), and the dock shows where they are (`openingTab`).
+  const shownFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (!loaded || shownFor.current === opened) return;
+    shownFor.current = opened;
+    const keys = probeKeys(doc, conn.nets, doc.probes).slice(0, MAX_TRACES);
+    const logicNets = probeKeys(doc, conn.nets, doc.logic).flatMap((k) =>
+      k.startsWith("v:") ? [k.slice(2)] : [],
+    );
+    setTraces(keys.map((key, slot) => ({ key, slot })));
+    setChannels(logicNets.slice(0, MAX_CHANNELS));
+    setProbeFull(null);
+    setDockTab(
+      (tab) =>
+        openingTab(keys.length > 0, logicNets.length > 0) ?? (tab.startsWith("inst:") ? "warnings" : tab),
+    );
+  }, [loaded, opened, doc, conn.nets]);
   const closeScopeWindow = useCallback(() => setScopeWindow(null), []);
+  const markers = useMemo(
+    () => probeMarkers(shown, conn, traces, channels, CHANNELS),
+    [shown, conn, traces, channels],
+  );
   const nets = useMemo(
     () => [...new Set(Object.values(conn.nets).flat())].filter((n) => n !== GROUND_NET).sort(),
     [conn.nets],
   );
+  const shownChannels = useMemo(() => channels.filter((c) => nets.includes(c)), [channels, nets]);
+  const { logicSettings, scopeSettings } = doc;
+  const decode = useMemo(
+    () => logicDecoder(logicSettings, shownChannels.length),
+    [logicSettings, shownChannels.length],
+  );
   const logic = (
     <LogicAnalyzer
       buffer={live.buffer}
-      channels={channels.filter((c) => nets.includes(c))}
+      channels={shownChannels}
       nets={nets}
       span={span}
       supply={logicSupply(doc.parts)}
-      onAdd={toggleChannel}
-      onRemove={toggleChannel}
+      thresholds={logicSettings?.thresholds}
+      onThresholds={(thresholds) =>
+        edit({ type: "setLogicSettings", settings: { ...logicSettings, thresholds } })
+      }
+      decode={decode}
+      settings={
+        <LogicDecoderBar
+          settings={logicSettings}
+          channels={shownChannels}
+          onChange={(settings) => edit({ type: "setLogicSettings", settings })}
+        />
+      }
+      onAdd={toggleLogic}
+      onRemove={toggleLogic}
       onClear={() => setChannels([])}
     />
   );
@@ -242,11 +287,19 @@ export function Workbench() {
       onClear={live.clearSerial}
     />
   );
+  const shownTraces = useMemo(() => withChannelSettings(traces, scopeSettings), [traces, scopeSettings]);
   const scope = (
     <Scope
       buffer={live.buffer}
-      traces={traces}
+      traces={shownTraces}
       span={span}
+      trigger={scopeTrigger(shownTraces, scopeSettings)}
+      settings={
+        <ScopeSettingsBar
+          settings={scopeSettings}
+          onChange={(settings) => edit({ type: "setScopeSettings", settings })}
+        />
+      }
       onRemove={(key) => setTraces((ts) => ts.filter((t) => t.key !== key))}
       onClear={() => setTraces([])}
       onPopOut={
@@ -332,6 +385,7 @@ export function Workbench() {
   const runPause = () => (running ? live.togglePause() : ready && setRunning(true));
   const fileInput = useRef<HTMLInputElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   // Keyboard shortcuts (table in lib/shortcuts). Zoom, fit and Space belong to the canvas.
   const keyActions = useRef<Partial<Record<ShortcutId, () => void>>>({});
@@ -343,7 +397,6 @@ export function Workbench() {
     const palette = (then: (el: HTMLElement) => void, selector: string) => () => {
       // On small screens the palette is a closed drawer: open it before focusing inside.
       setDrawer("palette");
-      panes.set("palette", true);
       requestAnimationFrame(() => {
         const el = document.querySelector<HTMLElement>(selector);
         if (el) then(el);
@@ -475,10 +528,18 @@ export function Workbench() {
       ? [{ source: "scope", message: "The browser blocked the scope window; allow pop-ups for this site." }]
       : []),
     ...(runError ? [{ source: "run", message: runError }] : []),
+    ...(probeFull ? [{ source: "probe", message: probeFull }] : []),
     ...conn.warnings.map((message) => ({ source: "netlist", message })),
     ...live.clamped.map((c) => ({ source: "run", message: clampMessage(c) })),
     ...(lib?.warnings ?? []).map((message) => ({ source: "spice", message })),
   ];
+  // A run that has warnings brings the Warnings tab forward, so a problem is never hidden.
+  const runWarnings = running ? warnings.length : 0;
+  const seenWarnings = useRef(0);
+  useEffect(() => {
+    if (runWarnings > seenWarnings.current) setDockTab("warnings");
+    seenWarnings.current = runWarnings;
+  }, [runWarnings]);
 
   // On small screens and phones in landscape the side panels become drawers over the canvas.
   const side =
@@ -537,6 +598,7 @@ export function Workbench() {
         onSave={() => downloadSchematic(doc)}
         onLibrary={() => setLibraryOpen(true)}
         onShare={() => setShareOpen(true)}
+        onAbout={() => setAboutOpen(true)}
         canExport={doc.parts.length + doc.wires.length + (doc.notes?.length ?? 0) > 0}
         onExport={(f) =>
           exportSchematic(f, doc.name).catch((e) =>
@@ -548,14 +610,14 @@ export function Workbench() {
         onToggleRun={toggleRun}
         onToggleTheme={theme.toggle}
         // Wide screens show or hide the side panels; narrow ones open them as drawers.
-        paletteOpen={panes.wide ? panes.shown.palette : drawer === "palette"}
+        paletteOpen={drawer === "palette"}
         propertiesOpen={panes.wide ? panes.shown.properties : drawer === "properties"}
-        onTogglePalette={() => (panes.wide ? panes.toggle("palette") : toggleDrawer("palette"))}
+        onTogglePalette={() => toggleDrawer("palette")}
         onToggleProperties={() => (panes.wide ? panes.toggle("properties") : toggleDrawer("properties"))}
       />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <aside
-          className={`${side} left-0 border-r border-line wide:w-60 ${drawer === "palette" ? "" : "-translate-x-full compact:invisible"} ${panes.shown.palette ? "" : "wide:hidden"}`}
+          className={`${side} left-0 border-r border-line wide:w-60 ${drawer === "palette" ? "" : "-translate-x-full compact:invisible"}`}
         >
           <PartsPalette placing={placing} onPick={pick} />
         </aside>
@@ -581,6 +643,7 @@ export function Workbench() {
               setTool("select");
             }}
             onProbe={probe}
+            markers={markers}
             onSpaceTap={runPause}
           />
           {/* Only while selecting: any other tool needs the whole canvas for its clicks. */}
@@ -638,6 +701,7 @@ export function Workbench() {
         )}
       </div>
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {aboutOpen && <AboutDialog engine={engine.status} onClose={() => setAboutOpen(false)} />}
       {shareOpen && <ShareDialog doc={doc} onClose={() => setShareOpen(false)} />}
       {examplesOpen && (
         <ExamplesDialog

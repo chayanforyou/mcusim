@@ -17,13 +17,13 @@ function fromZero(s: Schematic, tstop: number, tstep: number): TranResult {
 /** Voltage at the + pin of voltmeter `id` (its − pin is grounded). */
 const meter = (s: Schematic, id: string) => solve(s).nodeVoltages[net(s, id, 1)];
 
-/** Output peak over input peak of a sine through `s` at `freq` (scope A is the output). */
+/** Output peak over input peak of a sine through `s` at `freq` (the op amp's output). */
 function gainAt(s: Schematic, freq: number): number {
   const t = edit(s, { FG1: { freq } });
   // Measure after the filter's own ringing (time constant Q / (π f0) ≈ 0.2 ms) has died away.
   const t0 = Math.max(6 / freq, 4e-3);
   const r = run(t, t0 + 4 / freq, 1 / freq / 200);
-  return amplitude(after(r, net(t, "OSC1", 1), t0)) / amplitude(after(r, "in", t0));
+  return amplitude(after(r, net(t, "U1", "out"), t0)) / amplitude(after(r, "in", t0));
 }
 
 simulates("Op amps", {
@@ -57,7 +57,7 @@ simulates("Op amps", {
   "opamp-non-inverting": () => {
     const s = example("opamp-non-inverting");
     const r = run(s, 4e-3, 2e-6);
-    const [vin, vout] = [after(r, "in", 2e-3), after(r, net(s, "OSC1", 1), 2e-3)];
+    const [vin, vout] = [after(r, "in", 2e-3), after(r, net(s, "U1", "out"), 2e-3)];
     // Gain 1 + 47k / 10k on a 0.5 V peak, in phase.
     expect(amplitude(vout)).toBeCloseTo(0.5 * 5.7, 2);
     expect(vout[vin.indexOf(Math.max(...vin))]).toBeCloseTo(2.85, 1);
@@ -73,7 +73,7 @@ simulates("Op amps", {
 
   "summing-amplifier": () => {
     const s = example("summing-amplifier");
-    const out = after(run(s, 6e-3, 2e-6), net(s, "OSC1", 1), 2e-3);
+    const out = after(run(s, 6e-3, 2e-6), net(s, "U1", "out"), 2e-3);
     // −10k · (2 V / 10k + 1 V sin / 20k): −2 V with a 0.5 V swing.
     expect(mean(out)).toBeCloseTo(-2, 2);
     expect(amplitude(out)).toBeCloseTo(0.5, 2);
@@ -88,7 +88,7 @@ simulates("Op amps", {
 
   "opamp-integrator": () => {
     const s = example("opamp-integrator");
-    const out = net(s, "OSC1", 1);
+    const out = net(s, "U1", "out");
     const r = fromZero(s, 22e-3, 5e-6);
     // 1 V / (10k · 100 nF) = 1 V/ms down while the input is high (20 to 21 ms)
     // and up while it is low: 1 V per half period. Within 1 %, the room the 1 MΩ
@@ -133,7 +133,7 @@ simulates("Op amps", {
   "precision-rectifier": () => {
     const s = example("precision-rectifier");
     const r = run(s, 4e-3, 1e-6);
-    const [vin, vout] = [after(r, "in", 1e-3), after(r, net(s, "OSC1", 1), 1e-3)];
+    const [vin, vout] = [after(r, "in", 1e-3), after(r, net(s, "D2", "cathode"), 1e-3)];
     // Out = −in for negative inputs, 0 otherwise, with no diode drop lost.
     expect(vout[vin.indexOf(Math.min(...vin))]).toBeCloseTo(0.3, 2);
     expect(vout[vin.indexOf(Math.max(...vin))]).toBeCloseTo(0, 2);

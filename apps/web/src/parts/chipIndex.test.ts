@@ -103,7 +103,8 @@ describe("chip search", () => {
     expect(first("atmega328")).toBe("ATmega328P");
     expect(first("PIC16F628")).toBe("PIC16F628");
     expect(first("pic16f628a")).toBe("PIC16F628A");
-    expect(first("f103")).toBe("STM32 Blue Pill");
+    // The bare chip's name holds the type number; its board follows.
+    expect(names("f103").slice(0, 2)).toEqual(["STM32F103C8", "STM32 Blue Pill"]);
     expect(first("7805")).toBe("7805");
   });
 

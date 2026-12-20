@@ -3,33 +3,33 @@
  * Add an example here and its simulation check in `tests/basics.sim.test.ts`.
  */
 import type { Example } from "./types";
-import { Sketch, type PartOptions } from "./build";
+import { Sketch, type At, type PartOptions } from "./build";
 import type { PartKind } from "@/parts/registry";
 
 /** A part for `column`: id, kind and options. */
 type Spec = [string, PartKind, PartOptions?];
 
 /**
- * A vertical branch at `x` between the top rail (y 120) and the bottom rail
- * (y 400): `upper` stands at y 200, `lower` at y 320, both pin 1 up.
+ * A vertical branch at `x` hanging from the top rail (y 120): `upper` stands at y 200, `lower`
+ * at y 320, both pin 1 up; the foot of `lower` is grounded.
  */
 function column(s: Sketch, x: number, [uid, ukind, uo]: Spec, [lid, lkind, lo]: Spec): Sketch {
   return s
     .add(uid, ukind, [x, 200], { rot: 1, ...uo })
     .add(lid, lkind, [x, 320], { rot: 1, ...lo })
     .wire(`${uid}.2`, `${lid}.1`)
-    .wire(`${lid}.2`, [x, 400]);
+    .ground(`${lid}.2`);
 }
 
-/** Top rail from `from` over the branches at `xs`, bottom rail from the source's − pin under them. */
-function rails(s: Sketch, from: string, xs: number[], tops: string[], minus = "V1.2"): Sketch {
+/** The top rail (y 120) from `from` over the branches at `xs`, down into their `tops`. */
+function rail(s: Sketch, from: At, xs: number[], tops: string[]): Sketch {
   xs.forEach((x, k) => s.wire(k ? [xs[k - 1], 120] : from, [x, 120], tops[k]));
-  return s.wire(minus, [100, 400], ...xs.map((x): [number, number] => [x, 400]));
+  return s;
 }
 
-/** A source at [100, 200] with a series string along the top rail (y 120). */
+/** A source at [100, 200], its − pin grounded, feeding a series string along the top rail (y 120). */
 function loop(name: string, kind: PartKind, volts: number, id = "V1"): Sketch {
-  return new Sketch(name).add(id, kind, [100, 200], { params: { volts } });
+  return new Sketch(name).add(id, kind, [100, 200], { params: { volts } }).ground(`${id}.2`);
 }
 
 export const BASICS: Example[] = [
@@ -42,6 +42,10 @@ export const BASICS: Example[] = [
     keywords: "ohm resistor ratio dc voltmeter",
     level: "basic",
     tags: ["resistor", "divider", "dc"],
+    caption: [
+      "R1 and R2 split the 9 V: the tap sits at 9 V × R2 / (R1 + R2), about 5.4 V.",
+      "Change R1 or R2 and watch VM1 follow.",
+    ],
     build: () =>
       new Sketch("voltage-divider.mcusim")
         .add("V1", "dcVoltage", [100, 200], { params: { volts: 9 } })
@@ -51,10 +55,11 @@ export const BASICS: Example[] = [
         .wire("V1.1", [100, 120], "R1.1")
         .wire("R1.2", [300, 120], "R2.1")
         .wire([300, 120], [420, 120], "VM1.1")
-        .wire("V1.2", [100, 280], [300, 280], [420, 280], "VM1.2")
-        .wire("R2.2", [300, 280])
-        .ground([200, 280])
-        .label([360, 120], "out")
+        .ground("V1.2")
+        .ground("R2.2")
+        .ground("VM1.2")
+        .label([360, 120], "out", 3)
+        .probes("out")
         .done(),
   },
   {
@@ -66,9 +71,12 @@ export const BASICS: Example[] = [
     keywords: "led brightness current limit rheostat dimmer ammeter",
     level: "basic",
     tags: ["led", "dimmer", "current"],
+    caption: [
+      "R1 limits the LED current and RV1 adds up to 1 kΩ more.",
+      "Drag RV1's slider while it runs: AM1 and the LED's brightness follow.",
+    ],
     build: () =>
-      new Sketch("led-potentiometer.mcusim")
-        .add("V1", "dcVoltage", [100, 200], { params: { volts: 5 } })
+      loop("led-potentiometer.mcusim", "dcVoltage", 5)
         .add("R1", "resistor", [220, 120], { params: { ohms: 220 } })
         .add("RV1", "potentiometer", [340, 120], { params: { ohms: 1e3, position: 0.3 } })
         .add("AM1", "ammeter", [460, 120])
@@ -78,8 +86,8 @@ export const BASICS: Example[] = [
         .wire("RV1.wiper", [380, 80], "RV1.end 2")
         .wire("RV1.end 2", "AM1.1")
         .wire("AM1.2", [560, 120], "D1.anode")
-        .wire("V1.2", [100, 280], [560, 280], "D1.cathode")
-        .ground([300, 280])
+        .ground("D1.cathode")
+        .probes("i:D1")
         .done(),
   },
   {
@@ -91,6 +99,10 @@ export const BASICS: Example[] = [
     keywords: "flash pulse square wave on off timing",
     level: "basic",
     tags: ["led", "pulse", "blink"],
+    caption: [
+      "V1 switches between 0 V and 5 V once a second: the LED is on for half of it.",
+      "Shorten V1's period to blink faster.",
+    ],
     build: () =>
       new Sketch("led-blink.mcusim")
         .add("V1", "pulseVoltage", [100, 200], {
@@ -100,8 +112,11 @@ export const BASICS: Example[] = [
         .add("D1", "led", [340, 200], { rot: 1, model: "Red" })
         .wire("V1.1", [100, 120], "R1.1")
         .wire("R1.2", [340, 120], "D1.anode")
-        .wire("V1.2", [100, 280], [340, 280], "D1.cathode")
-        .ground([220, 280])
+        .ground("V1.2")
+        .ground("D1.cathode")
+        .label([100, 120], "in", 2)
+        .label([300, 120], "led", 3)
+        .probes("in", "led")
         .done(),
   },
   {
@@ -113,6 +128,10 @@ export const BASICS: Example[] = [
     keywords: "voltage current resistance ammeter voltmeter v=ir",
     level: "basic",
     tags: ["ohm", "resistor", "meter"],
+    caption: [
+      "AM1 reads the current through R1 and VM1 the voltage across it.",
+      "V / I gives R: change V1 or R1 and check that the ratio holds.",
+    ],
     build: () =>
       loop("ohms-law.mcusim", "dcVoltage", 12)
         .add("AM1", "ammeter", [220, 120])
@@ -121,9 +140,10 @@ export const BASICS: Example[] = [
         .wire("V1.1", [100, 120], "AM1.1")
         .wire("AM1.2", [340, 120], "R1.1")
         .wire([340, 120], [460, 120], "VM1.1")
-        .wire("V1.2", [100, 280], [340, 280], [460, 280], "VM1.2")
-        .wire("R1.2", [340, 280])
-        .ground([220, 280])
+        .ground("R1.2")
+        .ground("VM1.2")
+        .label([400, 120], "v", 3)
+        .probes("v", "i:R1")
         .done(),
   },
   {
@@ -135,6 +155,10 @@ export const BASICS: Example[] = [
     keywords: "series total resistance voltage drop kirchhoff voltage law kvl",
     level: "basic",
     tags: ["resistor", "series", "kvl"],
+    caption: [
+      "One current flows through R1, R2 and R3; each takes a share of the 9 V.",
+      "The bigger the resistor, the more its voltmeter reads.",
+    ],
     build: () => {
       const s = loop("series-resistors.mcusim", "dcVoltage", 9)
         .add("AM1", "ammeter", [220, 120])
@@ -147,7 +171,13 @@ export const BASICS: Example[] = [
           .wire(`VM${k + 1}.1`, `R${k + 1}.1`)
           .wire(`VM${k + 1}.2`, `R${k + 1}.2`);
       });
-      return s.wire("R3.2", [620, 280]).wire("V1.2", [100, 280], [620, 280]).ground([220, 280]).done();
+      return s
+        .wire("R3.2", [620, 160])
+        .ground([620, 160])
+        .label([400, 120], "a", 1)
+        .label([520, 120], "b", 1)
+        .probes("a", "b")
+        .done();
     },
   },
   {
@@ -159,6 +189,10 @@ export const BASICS: Example[] = [
     keywords: "parallel branch current total resistance ammeter",
     level: "basic",
     tags: ["resistor", "parallel", "current"],
+    caption: [
+      "Each branch takes V / R from the same 6 V; AM4 reads the sum of the three.",
+      "Change one resistor: only its own branch current changes.",
+    ],
     build: () => {
       const s = loop("parallel-resistors.mcusim", "dcVoltage", 6).add("AM4", "ammeter", [220, 120]);
       const xs = [340, 460, 580];
@@ -170,8 +204,9 @@ export const BASICS: Example[] = [
           [`R${k + 1}`, "resistor", { params: { ohms: [1e3, 2.2e3, 4.7e3][k] } }],
         ),
       );
-      return rails(s.wire("V1.1", [100, 120], "AM4.1"), "AM4.2", xs, ["AM1.1", "AM2.1", "AM3.1"])
-        .ground([220, 400])
+      return rail(s.wire("V1.1", [100, 120], "AM4.1"), "AM4.2", xs, ["AM1.1", "AM2.1", "AM3.1"])
+        .label([300, 120], "v", 3)
+        .probes("v")
         .done();
     },
   },
@@ -184,6 +219,10 @@ export const BASICS: Example[] = [
     keywords: "kcl node junction current split sum ammeter",
     level: "basic",
     tags: ["kcl", "current", "node"],
+    caption: [
+      "R1's current splits at node x into R2 and R3.",
+      "AM2 and AM3 always add up to AM1, whatever the resistors.",
+    ],
     build: () => {
       const s = loop("kirchhoff-current-law.mcusim", "dcVoltage", 12)
         .add("AM1", "ammeter", [220, 120])
@@ -199,7 +238,7 @@ export const BASICS: Example[] = [
           [`R${k + 2}`, "resistor", { params: { ohms: [2.2e3, 3.3e3][k] } }],
         ),
       );
-      return rails(s, "R1.2", xs, ["AM2.1", "AM3.1"]).label([420, 120], "x", 3).ground([220, 400]).done();
+      return rail(s, "R1.2", xs, ["AM2.1", "AM3.1"]).label([420, 120], "x", 3).probes("x").done();
     },
   },
   {
@@ -211,6 +250,10 @@ export const BASICS: Example[] = [
     keywords: "superposition linear two sources node voltage voltmeter",
     level: "intermediate",
     tags: ["two-source", "theorem", "node"],
+    caption: [
+      "V1 and V2 both feed node x through R1 and R2.",
+      "Read x with V2 at 0 V, then with V1 at 0 V: the two add up to x with both on.",
+    ],
     build: () =>
       loop("superposition.mcusim", "dcVoltage", 9)
         .add("R1", "resistor", [220, 120], { params: { ohms: 1e3 } })
@@ -223,11 +266,11 @@ export const BASICS: Example[] = [
         .wire([300, 120], [400, 120], "VM1.1")
         .wire([400, 120], "R2.1")
         .wire("R2.2", [620, 120], "V2.1")
-        .wire("V1.2", [100, 280], [300, 280], [400, 280], [620, 280], "V2.2")
-        .wire("R3.2", [300, 280])
-        .wire("VM1.2", [400, 280])
+        .ground("R3.2")
+        .ground("VM1.2")
+        .ground("V2.2")
         .label([340, 120], "x", 3)
-        .ground([200, 280])
+        .probes("x")
         .done(),
   },
   {
@@ -239,6 +282,10 @@ export const BASICS: Example[] = [
     keywords: "led current limiting resistor forward voltage calculate",
     level: "basic",
     tags: ["led", "resistor", "current"],
+    caption: [
+      "R1 sets the LED current: (5 V − 2 V) / 220 Ω, about 13 mA.",
+      "AM1 reads the current and VM1 the LED's own 2 V.",
+    ],
     build: () =>
       loop("led-resistor.mcusim", "dcVoltage", 5)
         .add("R1", "resistor", [220, 120], { params: { ohms: 220 } })
@@ -249,9 +296,10 @@ export const BASICS: Example[] = [
         .wire("R1.2", "AM1.1")
         .wire("AM1.2", [460, 120], "D1.anode")
         .wire([460, 120], [580, 120], "VM1.1")
-        .wire("V1.2", [100, 280], [460, 280], [580, 280], "VM1.2")
-        .wire("D1.cathode", [460, 280])
-        .ground([220, 280])
+        .ground("D1.cathode")
+        .ground("VM1.2")
+        .label([520, 120], "led", 3)
+        .probes("led")
         .done(),
   },
   {
@@ -263,6 +311,10 @@ export const BASICS: Example[] = [
     keywords: "toggle on off open closed circuit battery",
     level: "basic",
     tags: ["switch", "led", "battery"],
+    caption: [
+      "Click SW1 to close it: current flows through R1 and the LED lights.",
+      "Open it again and the loop is broken.",
+    ],
     build: () =>
       loop("switch-led.mcusim", "battery", 6, "BAT1")
         .add("SW1", "switch", [220, 120])
@@ -271,8 +323,9 @@ export const BASICS: Example[] = [
         .wire("BAT1.1", [100, 120], "SW1.1")
         .wire("SW1.2", "R1.1")
         .wire("R1.2", [460, 120], "D1.anode")
-        .wire("BAT1.2", [100, 280], [460, 280], "D1.cathode")
-        .ground([280, 280])
+        .ground("D1.cathode")
+        .label([420, 120], "led", 3)
+        .probes("led")
         .done(),
   },
   {
@@ -284,6 +337,10 @@ export const BASICS: Example[] = [
     keywords: "led string chain forward voltage same current",
     level: "basic",
     tags: ["led", "series", "current"],
+    caption: [
+      "The three LEDs share one current; their drops add up and R1 takes the rest.",
+      "Turn V1 down to 6 V and all three dim together.",
+    ],
     build: () =>
       loop("leds-in-series.mcusim", "dcVoltage", 12)
         .add("R1", "resistor", [220, 120], { params: { ohms: 390 } })
@@ -294,8 +351,9 @@ export const BASICS: Example[] = [
         .wire("R1.2", "D1.anode")
         .wire("D1.cathode", "D2.anode")
         .wire("D2.cathode", [580, 120], "D3.anode")
-        .wire("V1.2", [100, 280], [580, 280], "D3.cathode")
-        .ground([340, 280])
+        .ground("D3.cathode")
+        .label([280, 120], "leds", 1)
+        .probes("leds")
         .done(),
   },
   {
@@ -307,18 +365,25 @@ export const BASICS: Example[] = [
     keywords: "led parallel branch forward voltage red green blue resistor each",
     level: "basic",
     tags: ["led", "parallel", "current"],
+    caption: [
+      "Each LED has its own resistor, so each gets its own current.",
+      "Blue drops the most voltage, so it gets the least current.",
+    ],
     build: () => {
       const s = loop("leds-in-parallel.mcusim", "dcVoltage", 5);
       const xs = [240, 360, 480];
+      const nets = ["red", "green", "blue"];
       ["Red", "Green", "Blue"].forEach((model, k) =>
         column(
           s,
           xs[k],
           [`R${k + 1}`, "resistor", { params: { ohms: 220 } }],
           [`D${k + 1}`, "led", { model }],
-        ),
+        ).label([xs[k], 260], nets[k]),
       );
-      return rails(s, "V1.1", xs, ["R1.1", "R2.1", "R3.1"]).ground([170, 400]).done();
+      return rail(s.wire("V1.1", [100, 120]), [100, 120], xs, ["R1.1", "R2.1", "R3.1"])
+        .probes(...nets)
+        .done();
     },
   },
   {
@@ -330,16 +395,20 @@ export const BASICS: Example[] = [
     keywords: "pot wiper variable divider slider knob voltmeter",
     level: "basic",
     tags: ["pot", "divider", "dc"],
+    caption: [
+      "RV1 is a divider with a moving tap.",
+      "Drag its slider: VM1 sweeps from 10 V with the wiper at the top down to 0 V.",
+    ],
     build: () =>
       loop("potentiometer-divider.mcusim", "dcVoltage", 10)
         .add("RV1", "potentiometer", [300, 200], { rot: 1, params: { ohms: 10e3, position: 0.5 } })
         .add("VM1", "voltmeter", [460, 240], { rot: 1 })
         .wire("V1.1", [100, 120], [300, 120], "RV1.end 1")
         .wire("RV1.wiper", [460, 200], "VM1.1")
-        .wire("V1.2", [100, 320], [300, 320], [460, 320], "VM1.2")
-        .wire("RV1.end 2", [300, 320])
+        .ground("RV1.end 2")
+        .ground("VM1.2")
         .label([400, 200], "wiper", 3)
-        .ground([200, 320])
+        .probes("wiper")
         .done(),
   },
   {
@@ -351,22 +420,23 @@ export const BASICS: Example[] = [
     keywords: "alternating direct current sine mains oscilloscope average peak",
     level: "basic",
     tags: ["ac", "dc", "scope"],
+    caption: [
+      "V1 gives a steady 5 V; V2 a 50 Hz sine that swings to ±5 V.",
+      "On the scope DC is a flat line and AC averages to zero.",
+    ],
     build: () =>
       loop("ac-and-dc.mcusim", "dcVoltage", 5)
         .add("R1", "resistor", [220, 200], { rot: 1 })
         .add("V2", "sineVoltage", [340, 200], { params: { amplitude: 5, freq: 50 } })
         .add("R2", "resistor", [460, 200], { rot: 1 })
-        .add("OSC1", "scope", [640, 200])
         .wire("V1.1", [100, 120], [220, 120], "R1.1")
         .wire("V2.1", [340, 120], [460, 120], "R2.1")
-        .wire("V1.2", [100, 340], [220, 340], [340, 340], [460, 340], [640, 340], "OSC1.REF")
-        .wire("R1.2", [220, 340])
-        .wire("V2.2", [340, 340])
-        .wire("R2.2", [460, 340])
+        .ground("R1.2")
+        .ground("V2.2")
+        .ground("R2.2")
         .label([160, 120], "dc", 3)
         .label([400, 120], "ac", 3)
-        .bus(["OSC1.A", "OSC1.B"], ["dc", "ac"])
-        .ground([280, 340])
+        .probes("dc", "ac")
         .settings({ window: 40e-3 })
         .done(),
   },
@@ -379,14 +449,19 @@ export const BASICS: Example[] = [
     keywords: "fuse overcurrent short circuit blow protect overload",
     level: "basic",
     tags: ["fuse", "protection", "led"],
+    caption: [
+      "F1 passes the LED's 10 mA. Close SW1 to load the supply with 22 Ω:",
+      "the fuse blows, the LED goes out and stays out when SW1 opens again.",
+    ],
     build: () => {
       const s = loop("fuse-protection.mcusim", "dcVoltage", 12).add("F1", "fuse", [220, 120], {
         params: { amps: 0.2 },
       });
       column(s, 340, ["R1", "resistor", { params: { ohms: 1e3 } }], ["D1", "led", { model: "Red" }]);
       column(s, 460, ["SW1", "switch"], ["R2", "resistor", { params: { ohms: 22 } }]);
-      return rails(s.wire("V1.1", [100, 120], "F1.1"), "F1.2", [340, 460], ["R1.1", "SW1.1"])
-        .ground([220, 400])
+      return rail(s.wire("V1.1", [100, 120], "F1.1"), "F1.2", [340, 460], ["R1.1", "SW1.1"])
+        .label([300, 120], "load", 3)
+        .probes("load")
         .done();
     },
   },
@@ -399,14 +474,19 @@ export const BASICS: Example[] = [
     keywords: "battery cell first circuit loop led resistor",
     level: "basic",
     tags: ["battery", "led", "loop"],
+    caption: [
+      "The simplest working circuit: BAT1 drives about 15 mA through R1 and the LED.",
+      "Lower R1's value and watch the current climb.",
+    ],
     build: () =>
       loop("battery-led.mcusim", "battery", 9, "BAT1")
         .add("R1", "resistor", [220, 120], { params: { ohms: 470 } })
         .add("D1", "led", [340, 200], { rot: 1, model: "Red" })
         .wire("BAT1.1", [100, 120], "R1.1")
         .wire("R1.2", [340, 120], "D1.anode")
-        .wire("BAT1.2", [100, 280], [340, 280], "D1.cathode")
-        .ground([220, 280])
+        .ground("D1.cathode")
+        .label([300, 120], "led", 3)
+        .probes("led")
         .done(),
   },
 ];

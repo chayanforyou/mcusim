@@ -22,7 +22,7 @@ simulates("Timers", {
 
   "opamp-relaxation-oscillator": () => {
     const s = example("opamp-relaxation-oscillator");
-    const out = net(s, "OSC1", 1);
+    const out = net(s, "U1", "out");
     const r = run(s, 20e-3, 1e-6);
     // T = 2 RC ln((1 + β) / (1 − β)) with β = 1/2: 2 RC ln 3. The output needs
     // about 1.6 µs to slew across, so the capacitor runs up to 3 % past the
@@ -97,7 +97,7 @@ simulates("Timers", {
     // (The discharge through B1 adds well under 1 %.)
     expect(Math.abs(period(rises(r, "cap", (vp + vv) / 2, 0.05)) / t - 1)).toBeLessThan(0.02);
     // B1 sees a pulse at each discharge.
-    expect(Math.max(...after(r, net(s, "OSC1", 2), 0.05))).toBeGreaterThan(1);
+    expect(Math.max(...after(r, net(s, "Q1", "B1"), 0.05))).toBeGreaterThan(1);
   },
 
   "two-gate-oscillator": () => {

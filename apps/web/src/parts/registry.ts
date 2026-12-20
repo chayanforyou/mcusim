@@ -19,6 +19,12 @@ import {
   DSPIC30F2010_PINS,
   DSPIC30F4013_PACKAGE,
   DSPIC30F4013_PINS,
+  ESP12F_PACKAGE,
+  ESP32_PORTS,
+  ESP32_WROOM_PACKAGE,
+  ESP8266_PORTS,
+  STM32F103C8_PACKAGE,
+  STM32F103C8_PINS,
   boxPins,
   dipPins,
   dipX,
@@ -30,7 +36,6 @@ import {
   type ChipPin,
 } from "./chips";
 import { darlington, opto, ssr, uln } from "./discrete";
-import { DECODER_PARAMS } from "./decoderParams";
 import { patternGen } from "./pattern";
 import { max7219 } from "./max7219";
 import { tft } from "./tft";
@@ -139,6 +144,9 @@ export type PartKind =
   | "d1mini"
   | "esp01"
   | "esp01s"
+  | "stm32f103c8"
+  | "esp12f"
+  | "esp32wroom"
   | "atmega328p"
   | "dspic30f2010"
   | "dspic30f4013"
@@ -149,8 +157,6 @@ export type PartKind =
   | "ammeter"
   | "funcGen"
   | "freqCounter"
-  | "scope"
-  | "logicAnalyzer"
   | "darlington"
   | "uln"
   | "opto"
@@ -219,11 +225,13 @@ export interface ParamDef {
   /** Offer these values in a list instead of a text field. */
   choices?: { value: number; label: string }[];
   /**
-   * A parameter added at pin-layout `revision` (storage.ts `GEOMETRY`) whose
-   * default changes what older parts did: files saved before it lack the
-   * parameter and get `value` (the old behaviour) instead of the default.
+   * A parameter added, or whose default changed, at pin-layout `revision`
+   * (storage.ts `GEOMETRY`) in a way that changes what older parts did: a
+   * part of a file saved before it that lacks the parameter gets `value`
+   * (the old behaviour) instead of the default. Several entries, by rising
+   * revision: the first whose revision the file predates applies.
    */
-  before?: { revision: number; value: number };
+  before?: { revision: number; value: number }[];
 }
 
 /** A free-text parameter stored in `part.text` (e.g. PWL points). */
@@ -1095,6 +1103,23 @@ const STM32_VDD: ParamDef = {
 const HSE: ParamDef = { key: "clock", name: "Crystal (HSE)", unit: "Hz", default: 8e6, positive: true };
 
 /**
+ * The STM32 `logic` element, shared by the boards and the bare chip: `pins`
+ * are the nets of the engine's pins (`stm32PinNames` order), 5 V tolerant
+ * where the chip's pin is FT (`stm32Tolerant`).
+ */
+const stm32Logic = (p: Part, chip: string, fw: Firmware, pins: string[], power?: PowerPins): ElementSpec => ({
+  kind: "logic",
+  id: p.id,
+  chip,
+  pins,
+  model: { VDD: p.params.vcc, HSE: p.params.clock },
+  firmware: firmwareOf(p, fw, chip),
+  ...(power ? { power } : {}),
+  tolerant: stm32PinNames(chip).map((s) => stm32Tolerant(chip, s)),
+});
+const stm32Summary = (chip: string) => (p: Part) => (p.text?.trim() ? chip : `${chip} · no program`);
+
+/**
  * An STM32 board: header pins wired to the MCU, 3.3 V on the 3.3 pins (the
  * VDD parameter), 5 V on the 5V pins (USB power), the on-board PC13 LED
  * (to 3.3 V through 1 kΩ, assumed), GND pins on the circuit's ground. Pins
@@ -1122,7 +1147,7 @@ function stm32Board(
     pins: board.pins.map((q) => q.at),
     pinNames: board.pins.map((q) => q.name),
     params: [{ ...HSE, default: hse }, STM32_VDD],
-    summary: (p) => (p.text?.trim() ? board.chip : `${board.chip} · no program`),
+    summary: stm32Summary(board.chip),
     toElements: (p, nets, { open }) => {
       const out: ElementSpec[] = [];
       const first = new Map<string, string>();
@@ -1138,16 +1163,15 @@ function stm32Board(
       if (!first.has("PC13")) first.set("PC13", `${p.id}:PC13`);
       if (!first.has("3V3")) first.set("3V3", `${p.id}:3V3n`);
       const reset = first.get("RESET");
-      out.push({
-        kind: "logic",
-        id: p.id,
-        chip: board.chip,
-        pins: engine.map((s) => first.get(s) ?? ""),
-        model: { VDD: p.params.vcc, HSE: p.params.clock },
-        firmware: firmwareOf(p, fw, board.chip),
-        ...(reset === undefined ? {} : { power: { reset } }),
-        tolerant: engine.map((s) => stm32Tolerant(board.chip, s)),
-      });
+      out.push(
+        stm32Logic(
+          p,
+          board.chip,
+          fw,
+          engine.map((s) => first.get(s) ?? ""),
+          reset === undefined ? undefined : { reset },
+        ),
+      );
       if (reset !== undefined) out.push(boardReset(p, reset, first.get("3V3")!));
       out.push(boardLed(`${p.id}:L`, first.get("3V3")!, first.get("PC13")!, p.params.vcc), {
         kind: "voltageSource",
@@ -1203,6 +1227,18 @@ interface EspChip {
 const ESP8266_CHIP: EspChip = { chip: "ESP8266", pins: ESP8266_PINS, pullDowns: [15], ledsToGround: false };
 const ESP32_CHIP: EspChip = { chip: "ESP32", pins: ESP32_PINS, pullDowns: [], ledsToGround: true };
 
+/** The ESP8266 / ESP32 `logic` element, shared by the boards and the modules: `pins` in `c.pins` order. */
+const espLogic = (p: Part, c: EspChip, pins: string[], power?: PowerPins): ElementSpec => ({
+  kind: "logic",
+  id: p.id,
+  chip: c.chip,
+  pins,
+  model: { VDD: p.params.vcc },
+  firmware: firmwareOf(p, ESP_FLASH, c.chip),
+  ...(power ? { power } : {}),
+});
+const espSummary = (c: EspChip) => (p: Part) => (p.text?.trim() ? c.chip : `${c.chip} · no program`);
+
 /**
  * An ESP8266 or ESP32 board: header pins wired to the chip's GPIOs, 3.3 V on
  * the 3V3 pins, 5 V on a 5V pin (USB power), the strapping resistors (10 kΩ
@@ -1245,7 +1281,7 @@ function espBoard(
     pins: board.pins.map((q) => q.at),
     pinNames: board.pins.map((q) => q.name),
     params: [STM32_VDD],
-    summary: (p) => (p.text?.trim() ? c.chip : `${c.chip} · no program`),
+    summary: espSummary(c),
     toElements: (p, nets, { open }) => {
       const out: ElementSpec[] = [];
       const first = new Map<string, string>();
@@ -1277,22 +1313,19 @@ function espBoard(
           { kind: "resistor", id: `${p.id}:RA0`, a: net("A0"), b: tout, ohms: 220e3 },
           { kind: "resistor", id: `${p.id}:RA1`, a: tout, b: "0", ohms: 100e3 },
         );
-      out.push({
-        kind: "logic",
-        id: p.id,
-        chip: c.chip,
-        pins: c.pins.map((s) => (s === "A0" ? (divider ? tout : "") : (first.get(s) ?? ""))),
-        model: { VDD: p.params.vcc },
-        firmware: firmwareOf(p, ESP_FLASH, c.chip),
-        ...(reset === undefined && enable === undefined
-          ? {}
-          : {
-              power: {
+      out.push(
+        espLogic(
+          p,
+          c,
+          c.pins.map((s) => (s === "A0" ? (divider ? tout : "") : (first.get(s) ?? ""))),
+          reset === undefined && enable === undefined
+            ? undefined
+            : {
                 ...(reset === undefined ? {} : { reset }),
                 ...(enable === undefined ? {} : { enable }),
               },
-            }),
-      });
+        ),
+      );
       if (reset !== undefined) out.push(boardReset(p, reset, v33));
       const ren = boardPullUps(p).enable ?? 0;
       if (enable !== undefined && ren > 0)
@@ -1355,6 +1388,75 @@ function espBoard(
   };
 }
 
+/**
+ * A bare STM32 chip drawn as its package (`STM32F103C8_PACKAGE`), on the
+ * STM32 boards' engine element (`stm32Logic`): same program files, HSE and
+ * VDD settings. Supply, NRST and OSC_IN / OSC_OUT act as on the ATmega and
+ * PIC packages (`mcuPackage.ts`; a crystal across OSC_IN / OSC_OUT sets the
+ * HSE). VBAT, VDDA / VSSA and BOOT0 are not modelled (10 MΩ leakage when
+ * wired); it always boots from flash.
+ */
+function stm32Chip(
+  kind: PartKind,
+  chip: string,
+  ports: ChipPin[],
+  pkg: ChipPin[],
+  hse: number,
+  flashKb: number,
+): PartDef {
+  const fw = stm32Flash(flashKb);
+  const { extras, power, ...shape } = mcuBox(
+    () => ports,
+    () => pkg,
+    PACKAGE_MODELS.stm32,
+    () => oscPins(functionsOf(pkg), ["OSC_IN", "OSC_OUT"]),
+  );
+  return {
+    kind,
+    firmware: fw,
+    label: chip,
+    prefix: "U",
+    ...shape,
+    params: [{ ...HSE, default: hse }, STM32_VDD],
+    summary: stm32Summary(chip),
+    toElements: (p, nets, { open }) => [
+      stm32Logic(p, chip, fw, portNets(p, ports, nets, open), power(p, nets, open).power),
+      ...extras(p, nets, open),
+    ],
+  };
+}
+
+/**
+ * An ESP8266 or ESP32 module drawn by its pads (`pkg`), on the ESP boards'
+ * engine element (`espLogic`): same program files and VDD setting; flash and
+ * crystal are inside. Its ADC pad is the chip's A0 directly (0–1 V, no
+ * divider). Supply, reset (RST; ESP32: EN) and enable (ESP8266: CH_PD) pins
+ * act as on the ATmega and PIC packages (`mcuPackage.ts`), with no pull-ups:
+ * wire them as the module's datasheet asks. No strapping resistors or LED
+ * (assumed: the ESP-12F's blue LED on GPIO2 is not modelled); the flash pads
+ * are not modelled (10 MΩ leakage when wired).
+ */
+function espModule(kind: PartKind, label: string, c: EspChip, ports: ChipPin[], pkg: ChipPin[]): PartDef {
+  const { extras, power, ...shape } = mcuBox(
+    () => ports,
+    () => pkg,
+    c === ESP32_CHIP ? PACKAGE_MODELS.esp32 : PACKAGE_MODELS.esp8266,
+  );
+  return {
+    kind,
+    firmware: ESP_FLASH,
+    label,
+    prefix: "U",
+    ...shape,
+    params: [STM32_VDD],
+    summary: espSummary(c),
+    toElements: (p, nets, { open }) => [
+      espLogic(p, c, portNets(p, ports, nets, open), power(p, nets, open).power),
+      ...extras(p, nets, open),
+    ],
+  };
+}
+
 /** Segment pins of a 7-segment display, in order. */
 export const SEGMENTS = ["a", "b", "c", "d", "e", "f", "g", "dp"];
 /** LED matrix size (rows = anodes, columns = cathodes). */
@@ -1389,57 +1491,6 @@ const V: Pt[] = [
   [0, 40],
 ];
 
-/** Oscilloscope channels, in pin order; `REF` (pin 4) is the common reference. */
-export const SCOPE_CHANNELS = ["A", "B", "C", "D"] as const;
-/** Volts per division offered for a scope channel (0 = auto). */
-export const VOLT_DIVS = [0, 1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];
-const SCOPE_PINS: Pt[] = [...SCOPE_CHANNELS.map((_, k): Pt => [-80, -60 + 40 * k]), [0, 100]];
-const scopeParams: ParamDef[] = [
-  ...SCOPE_CHANNELS.flatMap((c): ParamDef[] => [
-    {
-      key: `div${c}`,
-      name: `${c}: volts/div`,
-      unit: "",
-      default: 0,
-      choices: VOLT_DIVS.map((v) => ({ value: v, label: v ? `${formatSI(v, "V")}/div` : "Auto" })),
-    },
-    { key: `offset${c}`, name: `${c}: offset`, unit: "V", default: 0 },
-    {
-      key: `ac${c}`,
-      name: `${c}: coupling`,
-      unit: "",
-      default: 0,
-      choices: [
-        { value: 0, label: "DC" },
-        { value: 1, label: "AC" },
-      ],
-    },
-  ]),
-  {
-    key: "trigSource",
-    name: "Trigger source",
-    unit: "",
-    default: 1,
-    choices: [
-      { value: 0, label: "Off (free run)" },
-      ...SCOPE_CHANNELS.map((c, k) => ({ value: k + 1, label: c })),
-    ],
-  },
-  {
-    key: "trigEdge",
-    name: "Trigger edge",
-    unit: "",
-    default: 0,
-    choices: [
-      { value: 0, label: "Rising" },
-      { value: 1, label: "Falling" },
-    ],
-  },
-  { key: "trigLevel", name: "Trigger level", unit: "V", default: 0 },
-];
-/** Logic analyser inputs. */
-export const LOGIC_PINS = ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"];
-
 /** Meter settings shared by the voltmeter and ammeter. */
 const METER_PARAMS: ParamDef[] = [
   {
@@ -1458,33 +1509,6 @@ const METER_PARAMS: ParamDef[] = [
 const meterSummary = () => "";
 
 export const PARTS: Record<PartKind, PartDef> = {
-  scope: {
-    kind: "scope",
-    label: "Oscilloscope",
-    prefix: "OSC",
-    pins: SCOPE_PINS,
-    pinNames: [...SCOPE_CHANNELS, "REF"],
-    openPins: true,
-    params: scopeParams,
-    summary: () => "",
-    // Ideal probes: they read node voltages and load nothing.
-    toElements: () => [],
-  },
-  logicAnalyzer: {
-    kind: "logicAnalyzer",
-    label: "Logic analyser",
-    prefix: "LA",
-    pins: LOGIC_PINS.map((_, k): Pt => [-60, -70 + 20 * k]),
-    pinNames: LOGIC_PINS,
-    openPins: true,
-    params: [
-      { key: "low", name: "Low below", unit: "V", default: 1.5 },
-      { key: "high", name: "High above", unit: "V", default: 3.5 },
-      ...DECODER_PARAMS,
-    ],
-    summary: () => "",
-    toElements: () => [],
-  },
   freqCounter: {
     kind: "freqCounter",
     label: "Frequency counter",
@@ -2044,6 +2068,9 @@ export const PARTS: Record<PartKind, PartDef> = {
   // GPIO3 (U0RXD) is held high by the USB-UART bridge's idle TX, modelled
   // as a 10 kΩ pull-up (assumed).
   esp32devkit: espBoard("esp32devkit", "ESP32 DevKit V1", "DEVK", ESP32_DEVKIT, [2], [0, 3], ESP32_CHIP),
+  stm32f103c8: stm32Chip("stm32f103c8", "STM32F103C8", STM32F103C8_PINS, STM32F103C8_PACKAGE, 8e6, 64),
+  esp12f: espModule("esp12f", "ESP-12F", ESP8266_CHIP, ESP8266_PORTS, ESP12F_PACKAGE),
+  esp32wroom: espModule("esp32wroom", "ESP32-WROOM-32", ESP32_CHIP, ESP32_PORTS, ESP32_WROOM_PACKAGE),
   atmega328p: {
     kind: "atmega328p",
     firmware: FW_328P,
@@ -2417,8 +2444,6 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
     items: [
       { name: "Voltmeter", kind: "voltmeter", keywords: "volt voltage" },
       { name: "Ammeter", kind: "ammeter", keywords: "amp current" },
-      { name: "Oscilloscope", kind: "scope", keywords: "scope oscilloscope trace waveform" },
-      { name: "Logic analyser", kind: "logicAnalyzer", keywords: "logic analyzer digital timing" },
       { name: "Pattern generator", kind: "patternGen", keywords: "digital word sequence bits stimulus" },
       { name: "Virtual terminal", kind: "terminal", keywords: "uart serial rs232 console tx rx baud" },
       { name: "Wattmeter", kind: "wattmeter", keywords: "power watt va power factor energy" },
@@ -2774,6 +2799,24 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         description: "ESP32 dual-core Wi-Fi and Bluetooth development board",
       },
       {
+        name: "STM32F103C8",
+        kind: "stm32f103c8",
+        keywords: "stm32 stm32f103 lqfp48 cortex-m3 arm chip",
+        description: "32-bit Cortex-M3 microcontroller, LQFP-48 (the Blue Pill's chip)",
+      },
+      {
+        name: "ESP-12F",
+        kind: "esp12f",
+        keywords: "esp8266 esp-12e esp12 ai-thinker xtensa wifi module chip",
+        description: "ESP8266 Wi-Fi module with flash and crystal (NodeMCU's module)",
+      },
+      {
+        name: "ESP32-WROOM-32",
+        kind: "esp32wroom",
+        keywords: "esp32 wroom esp-wroom-32 xtensa lx6 wifi bluetooth module chip",
+        description: "ESP32 Wi-Fi and Bluetooth module with flash and crystal (the DevKit's module)",
+      },
+      {
         name: "ATmega328P",
         kind: "atmega328p",
         keywords: "avr chip",
@@ -2842,8 +2885,6 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         model: "PIC16F887",
         keywords: "microchip pic 40-pin adc pwm usart eeprom",
       },
-      { name: "STM32F103 / F401", phase: 10 },
-      { name: "ESP8266 / ESP32", phase: 11 },
     ],
   },
   {

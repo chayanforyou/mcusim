@@ -6,7 +6,8 @@
  * Conventions this relies on (from `EditorCanvas`): the drawing sits in top-level `<g>`
  * layers carrying the pan/zoom transform; editing and live overlays are marked
  * `data-export="skip"` (a few older ones are matched by their own markers below); selected
- * parts are `text-accent` and selected wires are `[data-wire]` lines.
+ * and hovered parts, wires and notes carry the `marked` class, and selected wires are
+ * `[data-wire]` lines.
  */
 import { type ExportFormat, MIME, exportFileName } from "./files";
 import { type Box, EXPORT_MARGIN, padBox, rasterScale, unionBoxes } from "./geometry";
@@ -55,6 +56,7 @@ function standaloneSvg(canvas: SVGSVGElement): { svg: SVGSVGElement; box: Box } 
   for (const part of svg.querySelectorAll("[data-part]")) {
     part.classList.replace("text-accent", "text-[var(--part)]");
   }
+  svg.querySelectorAll(".marked").forEach((e) => e.classList.remove("marked"));
   for (const wire of svg.querySelectorAll("[data-wire]")) {
     wire.removeAttribute("style"); // the live voltage tint
     wire.setAttribute("stroke", "var(--wire)");

@@ -10,7 +10,7 @@ import { terminalLine, terminalTx } from "@/parts/terminal";
 import { digitize } from "../logic/analyzer";
 import { ENDINGS, toBytes } from "../SerialMonitor";
 import { IconButton } from "../ui";
-import { wiredNets } from "./ScopePanels";
+import { wiredNets } from "./wiredNets";
 
 /** Received bytes kept per terminal. */
 const KEEP = 64 * 1024;

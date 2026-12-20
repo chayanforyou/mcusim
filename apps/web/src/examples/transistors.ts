@@ -2,9 +2,25 @@
  * BJTs, MOSFETs, JFETs and thyristors as switches and amplifiers.
  * Add an example here and its simulation check in `tests/transistors.sim.test.ts`.
  */
+import type { Pt } from "@/editor/geometry";
 import type { PartKind } from "@/parts/registry";
 import type { Example } from "./types";
 import { Sketch } from "./build";
+
+/** The supply rail's height in every example here. */
+const RAIL = 100;
+
+/** V1 at the left with the supply rail along the top through `taps`, left to right. */
+function supplied(file: string, volts: number, ...taps: Pt[]): Sketch {
+  return new Sketch(file)
+    .add("V1", "dcVoltage", [160, 260], { params: { volts } })
+    .wire("V1.1", [160, RAIL], ...taps)
+    .ground("V1.2");
+}
+
+/** Wires each pin straight up to the supply rail. */
+const toRail = (s: Sketch, ...pins: string[]) =>
+  pins.reduce((t, pin) => t.wire(pin, [t.pin(pin)[0], RAIL]), s);
 
 interface LowSide {
   volts: number;
@@ -18,36 +34,28 @@ interface LowSide {
 }
 
 /**
- * A low-side switch: S1 from "vcc" through R1 into Q1's base or gate, R2
- * pulling it down, and an LED with R3 from "vcc" into the collector or drain.
+ * A low-side switch: S1 from the rail through R1 into Q1's base or gate, R2
+ * pulling it down, and an LED with R3 from the rail into the collector or drain.
  */
 function lowSide(file: string, d: LowSide): Sketch {
-  const s = new Sketch(file)
-    .add("V1", "dcVoltage", [80, 260], { params: { volts: d.volts } })
-    .add("S1", d.input, [200, 340])
-    .add("R1", "resistor", [300, 340], { params: { ohms: d.rIn } })
-    .add("Q1", d.q[0], [400, 340], { model: d.q[1] })
-    .add("R3", "resistor", [420, 140], { rot: 1, params: { ohms: d.rLed } })
-    .add("LED1", "led", [420, 240], { rot: 1, model: d.led })
-    .label("V1.1", "vcc")
-    .ground("V1.2")
-    .label("S1.1", "vcc")
-    .wire("S1.2", "R1.1")
+  const s = supplied(file, d.volts, [260, RAIL], [500, RAIL])
+    .add("S1", d.input, [260, 220], { rot: 1 })
+    .add("R1", "resistor", [340, 360], { params: { ohms: d.rIn } })
+    .add("Q1", d.q[0], [480, 360], { model: d.q[1] })
+    .add("R3", "resistor", [500, 160], { rot: 1, params: { ohms: d.rLed } })
+    .add("LED1", "led", [500, 260], { rot: 1, model: d.led })
+    .wire("S1.2", [260, 360], "R1.1")
     .wire("R1.2", "Q1.2")
     .ground("Q1.3")
-    .label("R3.1", "vcc")
     .wire("R3.2", "LED1.anode")
     .wire("LED1.cathode", "Q1.1");
+  toRail(s, "S1.1", "R3.1");
   if (d.pull)
-    s.add("R2", "resistor", [340, 420], { rot: 1, params: { ohms: d.pull } })
-      .wire("R1.2", "R2.1")
+    s.add("R2", "resistor", [400, 420], { rot: 1, params: { ohms: d.pull } })
+      .wire([400, 360], "R2.1")
       .ground("R2.2");
-  return s;
+  return s.probes("Q1.2", "Q1.1");
 }
-
-/** A scope on the right whose channels A and B show nets `a` and `b`. */
-const scope = (s: Sketch, at: [number, number], a: string, b: string) =>
-  s.add("OSC1", "scope", at).label("OSC1.A", a).label("OSC1.B", b).ground("OSC1.REF");
 
 export const TRANSISTORS: Example[] = [
   {
@@ -59,6 +67,10 @@ export const TRANSISTORS: Example[] = [
     keywords: "npn bjt transistor switch low side led driver base resistor saturation",
     level: "basic",
     tags: ["bjt", "switch", "led"],
+    caption: [
+      "A small base current through R1 lets Q1 sink the LED's much larger current.",
+      "Open S1 and R2 holds the base at 0 V.",
+    ],
     build: () =>
       lowSide("npn-led-driver.mcusim", {
         volts: 5,
@@ -79,28 +91,26 @@ export const TRANSISTORS: Example[] = [
     keywords: "pnp bjt transistor high side switch source load 2n3906 led",
     level: "basic",
     tags: ["bjt", "pnp", "switch"],
-    build: () =>
-      new Sketch("pnp-high-side-switch.mcusim")
-        .add("V1", "dcVoltage", [80, 300], { params: { volts: 5 } })
-        .add("Q1", "pnp", [300, 240], { rot: 2, model: "2N3906" })
-        .add("R2", "resistor", [360, 160], { rot: 1, params: { ohms: 47e3 } })
-        .add("R1", "resistor", [400, 240], { params: { ohms: 10e3 } })
-        .add("S1", "switch", [520, 240])
-        .add("R3", "resistor", [280, 360], { rot: 1, params: { ohms: 330 } })
-        .add("LED1", "led", [280, 480], { rot: 1, model: "Green" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("Q1.emitter", "vcc")
-        .label("R2.1", "vcc")
-        .wire("Q1.base", "R1.1")
-        .wire("R2.2", "R1.1")
-        .wire("R1.2", "S1.1")
-        .wire("S1.2", [600, 240])
-        .ground([600, 240])
+    caption: [
+      "S1 pulls Q1's base low through R1 and the PNP feeds the LED from the rail.",
+      "Open S1 and R2 lifts the base to the emitter: Q1 turns off.",
+    ],
+    build: () => {
+      const s = supplied("pnp-high-side-switch.mcusim", 5, [300, RAIL], [400, RAIL])
+        .add("Q1", "pnp", [320, 200], { rot: 2, model: "2N3906" })
+        .add("R2", "resistor", [400, 160], { rot: 1, params: { ohms: 47e3 } })
+        .add("R1", "resistor", [480, 200], { params: { ohms: 10e3 } })
+        .add("S1", "switch", [560, 260], { rot: 1 })
+        .add("R3", "resistor", [300, 300], { rot: 1, params: { ohms: 330 } })
+        .add("LED1", "led", [300, 400], { rot: 1, model: "Green" })
+        .wire("Q1.base", "R2.2", "R1.1")
+        .wire("R1.2", [560, 200], "S1.1")
+        .ground("S1.2")
         .wire("Q1.collector", "R3.1")
         .wire("R3.2", "LED1.anode")
-        .ground("LED1.cathode")
-        .done(),
+        .ground("LED1.cathode");
+      return toRail(s, "Q1.emitter", "R2.1").probes("Q1.base", "Q1.collector").done();
+    },
   },
   {
     id: "common-emitter",
@@ -111,39 +121,35 @@ export const TRANSISTORS: Example[] = [
     keywords: "bjt transistor npn gain bias coupling capacitor small signal oscilloscope",
     level: "intermediate",
     tags: ["bjt", "amplifier", "bias"],
-    build: () =>
-      new Sketch("common-emitter.mcusim")
-        .add("V1", "dcVoltage", [80, 240], { params: { volts: 12 } })
-        .add("R1", "resistor", [380, 160], { rot: 1, params: { ohms: 47e3 } })
-        .add("RC", "resistor", [480, 160], { rot: 1, params: { ohms: 4.7e3 } })
-        .add("Q1", "npn", [460, 260], { model: "2N3904" })
-        .add("R2", "resistor", [380, 340], { rot: 1, params: { ohms: 10e3 } })
-        .add("RE", "resistor", [480, 340], { rot: 1, params: { ohms: 1e3 } })
-        .add("C1", "capacitor", [320, 260], { params: { farads: 1e-6 } })
-        .add("FG1", "funcGen", [160, 340], { params: { freq: 1e3, amplitude: 0.1 } })
-        .add("C2", "capacitor", [560, 200], { params: { farads: 1e-6 } })
-        .add("RL", "resistor", [640, 300], { rot: 1, params: { ohms: 100e3 } })
-        .add("OSC1", "scope", [800, 280])
-        .wire("V1.1", [80, 120], "R1.1")
-        .wire("R1.1", "RC.1")
-        .wire("RC.2", "Q1.collector")
-        .wire("R1.2", [380, 260], "Q1.base")
-        .wire([380, 260], "R2.1")
-        .wire("C1.2", [380, 260])
-        .wire("FG1.out", [160, 260], "C1.1")
-        .wire("RC.2", "C2.1")
-        .wire("C2.2", [640, 200], "RL.1")
-        .wire("V1.2", [80, 420], [160, 420], [380, 420], [480, 420], [640, 420], "RL.2")
-        .wire("FG1.com", [160, 420])
-        .wire("R2.2", [380, 420])
-        .wire("RE.2", [480, 420])
-        .ground([320, 420])
-        .label([160, 260], "in")
-        .label([640, 200], "out")
-        .label("OSC1.A", "in")
-        .label("OSC1.B", "out")
-        .ground("OSC1.REF")
-        .done(),
+    caption: [
+      "R1 and R2 bias the base; RC / RE sets a gain of about 4.5.",
+      "The output is bigger than the input and upside down.",
+    ],
+    build: () => {
+      const s = supplied("common-emitter.mcusim", 12, [420, RAIL], [520, RAIL])
+        .add("FG1", "funcGen", [260, 340], { params: { freq: 1e3, amplitude: 0.1 } })
+        .add("C1", "capacitor", [340, 260], { params: { farads: 1e-6 } })
+        .add("R1", "resistor", [420, 180], { rot: 1, params: { ohms: 47e3 } })
+        .add("R2", "resistor", [420, 340], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q1", "npn", [500, 260], { model: "2N3904" })
+        .add("RC", "resistor", [520, 160], { rot: 1, params: { ohms: 4.7e3 } })
+        .add("RE", "resistor", [520, 360], { rot: 1, params: { ohms: 1e3 } })
+        .add("C2", "capacitor", [620, 220], { params: { farads: 1e-6 } })
+        .add("RL", "resistor", [700, 300], { rot: 1, params: { ohms: 100e3 } })
+        .wire("FG1.out", [260, 260], "C1.1")
+        .ground("FG1.com")
+        .wire("C1.2", [420, 260], "Q1.base")
+        .wire("R1.2", [420, 260], "R2.1")
+        .ground("R2.2")
+        .wire("RC.2", "Q1.collector", "C2.1")
+        .wire("Q1.emitter", "RE.1")
+        .ground("RE.2")
+        .wire("C2.2", [700, 220], "RL.1")
+        .ground("RL.2")
+        .label([260, 260], "in", 3)
+        .label([700, 220], "out", 3);
+      return toRail(s, "R1.1", "RC.1").probes("in", "out").done();
+    },
   },
   {
     id: "emitter-follower",
@@ -154,40 +160,34 @@ export const TRANSISTORS: Example[] = [
     keywords: "emitter follower common collector buffer bjt unity gain impedance",
     level: "intermediate",
     tags: ["bjt", "buffer", "amplifier"],
-    build: () =>
-      scope(
-        new Sketch("emitter-follower.mcusim")
-          .add("V1", "dcVoltage", [80, 240], { params: { volts: 12 } })
-          .add("R1", "resistor", [380, 160], { rot: 1, params: { ohms: 10e3 } })
-          .add("Q1", "npn", [460, 260], { model: "2N3904" })
-          .add("R2", "resistor", [380, 340], { rot: 1, params: { ohms: 10e3 } })
-          .add("RE", "resistor", [480, 360], { rot: 1, params: { ohms: 1e3 } })
-          .add("C1", "capacitor", [320, 260], { params: { farads: 10e-6 } })
-          .add("FG1", "funcGen", [160, 340], { params: { freq: 1e3, amplitude: 1 } })
-          .add("C2", "capacitor", [560, 300], { params: { farads: 10e-6 } })
-          .add("RL", "resistor", [640, 380], { rot: 1, params: { ohms: 1e3 } })
-          .wire("V1.1", [80, 120], "R1.1")
-          .wire("R1.1", [480, 120], "Q1.collector")
-          .wire("R1.2", [380, 260], "Q1.base")
-          .wire([380, 260], "R2.1")
-          .wire("C1.2", [380, 260])
-          .wire("FG1.out", [160, 260], "C1.1")
-          .wire("Q1.emitter", "C2.1")
-          .wire("Q1.emitter", "RE.1")
-          .wire("C2.2", [640, 300], "RL.1")
-          .wire("V1.2", [80, 440], [160, 440], [380, 440], [480, 440], [640, 440], "RL.2")
-          .wire("FG1.com", [160, 440])
-          .wire("R2.2", [380, 440])
-          .wire("RE.2", [480, 440])
-          .ground([320, 440])
-          .label([160, 260], "in", 3)
-          .label([640, 300], "out", 3),
-        [840, 300],
-        "in",
-        "out",
-      )
-        .settings({ window: 3e-3 })
-        .done(),
+    caption: [
+      "The emitter follows the base 0.65 V lower: gain just under 1, in phase.",
+      "Q1 supplies the current, so the 1 kΩ load hardly loads the source.",
+    ],
+    build: () => {
+      const s = supplied("emitter-follower.mcusim", 12, [420, RAIL], [520, RAIL])
+        .add("FG1", "funcGen", [260, 340], { params: { freq: 1e3, amplitude: 1 } })
+        .add("C1", "capacitor", [340, 260], { params: { farads: 10e-6 } })
+        .add("R1", "resistor", [420, 180], { rot: 1, params: { ohms: 10e3 } })
+        .add("R2", "resistor", [420, 340], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q1", "npn", [500, 260], { model: "2N3904" })
+        .add("RE", "resistor", [520, 380], { rot: 1, params: { ohms: 1e3 } })
+        .add("C2", "capacitor", [620, 300], { params: { farads: 10e-6 } })
+        .add("RL", "resistor", [700, 380], { rot: 1, params: { ohms: 1e3 } })
+        .wire("FG1.out", [260, 260], "C1.1")
+        .ground("FG1.com")
+        .wire("C1.2", [420, 260], "Q1.base")
+        .wire("R1.2", [420, 260], "R2.1")
+        .ground("R2.2")
+        .wire("Q1.emitter", "RE.1")
+        .ground("RE.2")
+        .wire("Q1.emitter", "C2.1")
+        .wire("C2.2", [700, 300], "RL.1")
+        .ground("RL.2")
+        .label([260, 260], "in", 3)
+        .label([700, 300], "out", 3);
+      return toRail(s, "R1.1", "Q1.collector").probes("in", "out").settings({ window: 3e-3 }).done();
+    },
   },
   {
     id: "darlington-touch-switch",
@@ -198,6 +198,10 @@ export const TRANSISTORS: Example[] = [
     keywords: "darlington touch switch bc517 high gain sensor finger skin resistance",
     level: "intermediate",
     tags: ["darlington", "bjt", "touch"],
+    caption: [
+      "Hold S1: a few µA through the 1 MΩ skin are enough for the Darlington's huge gain.",
+      "R2 keeps the base low when nobody touches.",
+    ],
     build: () =>
       lowSide("darlington-touch-switch.mcusim", {
         volts: 9,
@@ -208,7 +212,7 @@ export const TRANSISTORS: Example[] = [
         led: "Yellow",
         rLed: 470,
       })
-        .note([120, 500], "S1 + R1: a finger on the touch plate", { size: 14, color: "grey" })
+        .note([180, 520], "S1 + R1: a finger on the touch plate", { size: 14, color: "grey" })
         .done(),
   },
   {
@@ -220,29 +224,29 @@ export const TRANSISTORS: Example[] = [
     keywords: "current mirror matched transistors current source early effect bjt",
     level: "advanced",
     tags: ["bjt", "current-src", "mirror"],
-    build: () =>
-      new Sketch("current-mirror.mcusim")
-        .add("V1", "dcVoltage", [80, 280], { params: { volts: 12 } })
-        .add("R1", "resistor", [240, 180], { rot: 1, params: { ohms: 10e3 } })
-        .add("AM1", "ammeter", [240, 300], { rot: 1 })
-        .add("Q1", "npn", [220, 420], { model: "2N3904" })
-        .add("RV1", "potentiometer", [440, 180], { rot: 1 })
-        .add("AM2", "ammeter", [440, 300], { rot: 1 })
-        .add("Q2", "npn", [420, 420], { model: "2N3904" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("R1.1", "vcc")
+    caption: [
+      "R1 sets the current in Q1; the matched Q2 copies it into RV1.",
+      "Turn RV1 and AM2 barely moves.",
+    ],
+    build: () => {
+      const s = supplied("current-mirror.mcusim", 12, [280, RAIL], [480, RAIL])
+        .add("R1", "resistor", [280, 180], { rot: 1, params: { ohms: 10e3 } })
+        .add("AM1", "ammeter", [280, 280], { rot: 1 })
+        .add("Q1", "npn", [260, 400], { model: "2N3904" })
+        .add("RV1", "potentiometer", [480, 180], { rot: 1 })
+        .add("AM2", "ammeter", [480, 300], { rot: 1 })
+        .add("Q2", "npn", [460, 400], { model: "2N3904" })
         .wire("R1.2", "AM1.1")
-        .wire("AM1.2", [240, 360], "Q1.collector")
-        .wire("Q1.base", [180, 360], [240, 360])
-        .wire([240, 360], [300, 360], [300, 420], "Q2.base")
+        .wire("AM1.2", [280, 340], "Q1.collector")
+        .wire("Q1.base", [220, 340], [280, 340])
+        .wire([280, 340], [360, 340], [360, 400], "Q2.base")
         .ground("Q1.emitter")
-        .label("RV1.end 1", "vcc")
-        .wire("RV1.end 2", [440, 240], "AM2.1")
-        .wire("RV1.wiper", [480, 240], [440, 240])
+        .wire("RV1.end 2", [480, 240], "AM2.1")
+        .wire("RV1.wiper", [520, 240], [480, 240])
         .wire("AM2.2", "Q2.collector")
-        .ground("Q2.emitter")
-        .done(),
+        .ground("Q2.emitter");
+      return toRail(s, "R1.1", "RV1.end 1").probes("i:AM1", "i:AM2").done();
+    },
   },
   {
     id: "constant-current-led",
@@ -253,31 +257,31 @@ export const TRANSISTORS: Example[] = [
     keywords: "constant current source led driver two transistor regulator sense resistor",
     level: "advanced",
     tags: ["bjt", "current-src", "led"],
-    build: () =>
-      new Sketch("constant-current-led.mcusim")
-        .add("V1", "dcVoltage", [80, 300], { params: { volts: 12 } })
+    caption: [
+      "When R4 drops one VBE, Q2 turns on and pulls Q1's base down.",
+      "That holds the LEDs at about 20 mA, whatever V1 is.",
+    ],
+    build: () => {
+      const s = supplied("constant-current-led.mcusim", 12, [300, RAIL], [440, RAIL])
         .add("R1", "resistor", [300, 180], { rot: 1, params: { ohms: 10e3 } })
-        .add("LED1", "led", [420, 100], { rot: 1, model: "Red" })
-        .add("LED2", "led", [420, 200], { rot: 1, model: "Red" })
-        .add("LED3", "led", [420, 300], { rot: 1, model: "Red" })
-        .add("Q1", "npn", [400, 400], { model: "2N2222A" })
-        .add("R4", "resistor", [420, 520], { rot: 1, params: { ohms: 33 } })
-        .add("Q2", "npn", [280, 500], { model: "2N3904" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("R1.1", "vcc")
-        .label("LED1.anode", "vcc")
+        .add("LED1", "led", [440, 180], { rot: 1, model: "Red" })
+        .add("LED2", "led", [440, 280], { rot: 1, model: "Red" })
+        .add("LED3", "led", [440, 380], { rot: 1, model: "Red" })
+        .add("Q1", "npn", [420, 480], { model: "2N2222A" })
+        .add("R4", "resistor", [440, 600], { rot: 1, params: { ohms: 33 } })
+        .add("Q2", "npn", [280, 580], { model: "2N3904" })
         .wire("LED1.cathode", "LED2.anode")
         .wire("LED2.cathode", "LED3.anode")
         .wire("LED3.cathode", "Q1.collector")
-        .wire("R1.2", [300, 400], "Q1.base")
-        .wire("Q2.collector", [300, 400])
-        .wire("Q1.emitter", [420, 460], "R4.1")
-        .label([420, 460], "sense", 0)
+        .wire("R1.2", [300, 480], "Q1.base")
+        .wire("Q2.collector", [300, 480])
+        .wire("Q1.emitter", [440, 540], "R4.1")
+        .label([440, 540], "sense", 0)
         .label("Q2.base", "sense")
         .ground("Q2.emitter")
-        .ground("R4.2")
-        .done(),
+        .ground("R4.2");
+      return toRail(s, "R1.1", "LED1.anode").probes("sense", "i:LED1").done();
+    },
   },
   {
     id: "mosfet-switch",
@@ -288,6 +292,10 @@ export const TRANSISTORS: Example[] = [
     keywords: "mosfet n channel switch gate threshold 2n7000 low side led",
     level: "basic",
     tags: ["mosfet", "switch", "led"],
+    caption: [
+      "S1 puts 5 V on the gate; the gate draws no current, so R1 drops nothing.",
+      "Open S1 and R2 discharges the gate.",
+    ],
     build: () =>
       lowSide("mosfet-switch.mcusim", {
         volts: 5,
@@ -308,35 +316,33 @@ export const TRANSISTORS: Example[] = [
     keywords: "p channel mosfet high side switch level shift irf9540n logic 12 v",
     level: "intermediate",
     tags: ["mosfet", "high-side", "switch"],
-    build: () =>
-      new Sketch("p-mosfet-high-side.mcusim")
-        .add("V1", "dcVoltage", [80, 300], { params: { volts: 12 } })
-        .add("V2", "dcVoltage", [180, 300], { params: { volts: 5 } })
-        .add("M1", "pmos", [300, 240], { rot: 2, model: "IRF9540N" })
-        .add("R2", "resistor", [360, 160], { rot: 1, params: { ohms: 10e3 } })
-        .add("S1", "switch", [420, 340])
-        .add("R1", "resistor", [520, 340], { params: { ohms: 10e3 } })
-        .add("Q1", "npn", [620, 340], { model: "2N3904" })
-        .add("R3", "resistor", [280, 360], { rot: 1, params: { ohms: 680 } })
-        .add("LED1", "led", [280, 480], { rot: 1, model: "White" })
-        .label("V1.1", "12v")
-        .ground("V1.2")
-        .label("V2.1", "5v")
+    caption: [
+      "The 5 V signal from S1 turns Q1 on, which pulls M1's gate down from 12 V.",
+      "M1 then connects the LED to the 12 V rail.",
+    ],
+    build: () => {
+      const s = supplied("p-mosfet-high-side.mcusim", 12, [300, RAIL], [400, RAIL])
+        .add("M1", "pmos", [320, 200], { rot: 2, model: "IRF9540N" })
+        .add("R2", "resistor", [400, 160], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q1", "npn", [680, 300], { model: "2N3904" })
+        .add("V2", "dcVoltage", [420, 400], { params: { volts: 5 } })
+        .add("S1", "switch", [460, 300])
+        .add("R1", "resistor", [560, 300], { params: { ohms: 10e3 } })
+        .add("R3", "resistor", [300, 300], { rot: 1, params: { ohms: 680 } })
+        .add("LED1", "led", [300, 400], { rot: 1, model: "White" })
+        .wire("M1.gate", "R2.2", [700, 200], "Q1.collector")
+        .wire("V2.1", "S1.1")
         .ground("V2.2")
-        .label("M1.source", "12v")
-        .label("R2.1", "12v")
-        .wire("M1.gate", [360, 240], [640, 240], "Q1.collector")
-        .wire([360, 240], "R2.2")
-        .label("S1.1", "5v")
         .wire("S1.2", "R1.1")
         .wire("R1.2", "Q1.base")
         .ground("Q1.emitter")
         .wire("M1.drain", "R3.1")
         .wire("R3.2", "LED1.anode")
         .ground("LED1.cathode")
-        .label([500, 240], "gate", 3)
-        .label([280, 300], "out", 0)
-        .done(),
+        .label([560, 200], "gate", 3)
+        .label([300, 250], "out", 2);
+      return toRail(s, "M1.source", "R2.1").probes("gate", "out").done();
+    },
   },
   {
     id: "jfet-current-limiter",
@@ -347,22 +353,23 @@ export const TRANSISTORS: Example[] = [
     keywords: "jfet current limiter regulator diode constant current 2n5457 self bias",
     level: "advanced",
     tags: ["jfet", "current-src", "led"],
-    build: () =>
-      new Sketch("jfet-current-limiter.mcusim")
-        .add("V1", "dcVoltage", [80, 260], { params: { volts: 12 } })
-        .add("AM1", "ammeter", [300, 80], { rot: 1 })
-        .add("J1", "njf", [280, 200], { model: "2N5457" })
-        .add("R1", "resistor", [300, 300], { rot: 1, params: { ohms: 100 } })
-        .add("LED1", "led", [300, 440], { rot: 1, model: "Green" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("AM1.1", "vcc")
+    caption: [
+      "R1 between source and gate biases J1 so it passes about 1.6 mA.",
+      "Change V1 from 9 V to 24 V: AM1 hardly moves.",
+    ],
+    build: () => {
+      const s = supplied("jfet-current-limiter.mcusim", 12, [320, RAIL])
+        .add("AM1", "ammeter", [320, 160], { rot: 1 })
+        .add("J1", "njf", [300, 240], { model: "2N5457" })
+        .add("R1", "resistor", [320, 340], { rot: 1, params: { ohms: 100 } })
+        .add("LED1", "led", [320, 460], { rot: 1, model: "Green" })
         .wire("AM1.2", "J1.drain")
         .wire("J1.source", "R1.1")
-        .wire("J1.gate", [240, 360], [300, 360])
-        .wire("R1.2", [300, 360], "LED1.anode")
-        .ground("LED1.cathode")
-        .done(),
+        .wire("J1.gate", [260, 400], [320, 400])
+        .wire("R1.2", [320, 400], "LED1.anode")
+        .ground("LED1.cathode");
+      return toRail(s, "AM1.1").probes("i:AM1").done();
+    },
   },
   {
     id: "transistor-not-gate",
@@ -373,32 +380,32 @@ export const TRANSISTORS: Example[] = [
     keywords: "not gate inverter rtl resistor transistor logic npn truth table",
     level: "basic",
     tags: ["logic", "bjt", "inverter"],
-    build: () =>
-      new Sketch("transistor-not-gate.mcusim")
-        .add("V1", "dcVoltage", [80, 260])
-        .add("S1", "switch", [200, 300])
-        .add("R2", "resistor", [260, 380], { rot: 1, params: { ohms: 10e3 } })
-        .add("R1", "resistor", [320, 300], { params: { ohms: 10e3 } })
-        .add("Q1", "npn", [420, 300], { model: "2N3904" })
-        .add("RC", "resistor", [440, 180], { rot: 1, params: { ohms: 1e3 } })
-        .add("R3", "resistor", [540, 300], { rot: 1, params: { ohms: 2.2e3 } })
-        .add("LED1", "led", [540, 420], { rot: 1, model: "Red" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("S1.1", "vcc")
-        .wire("S1.2", [260, 300], "R1.1")
-        .wire([260, 300], "R2.1")
+    caption: [
+      "Input a low: Q1 is off and RC pulls y high. Input a high: Q1 pulls y to 0.1 V.",
+      "The LED shows y.",
+    ],
+    build: () => {
+      const s = supplied("transistor-not-gate.mcusim", 5, [260, RAIL], [480, RAIL])
+        .add("S1", "switch", [260, 200], { rot: 1 })
+        .add("R2", "resistor", [260, 360], { rot: 1, params: { ohms: 10e3 } })
+        .add("R1", "resistor", [340, 300], { params: { ohms: 10e3 } })
+        .add("Q1", "npn", [460, 300], { model: "2N3904" })
+        .add("RC", "resistor", [480, 160], { rot: 1, params: { ohms: 1e3 } })
+        .add("R3", "resistor", [600, 300], { rot: 1, params: { ohms: 2.2e3 } })
+        .add("LED1", "led", [600, 400], { rot: 1, model: "Red" })
+        .wire("S1.2", "R2.1")
+        .wire([260, 300], "R1.1")
         .ground("R2.2")
         .wire("R1.2", "Q1.base")
         .ground("Q1.emitter")
-        .label("RC.1", "vcc")
-        .wire("RC.2", [440, 240], "Q1.collector")
-        .wire([440, 240], [540, 240], "R3.1")
+        .wire("RC.2", "Q1.collector")
+        .wire([480, 240], [600, 240], "R3.1")
         .wire("R3.2", "LED1.anode")
         .ground("LED1.cathode")
-        .label([260, 300], "a", 3)
-        .label([500, 240], "y", 3)
-        .done(),
+        .label([260, 300], "a", 2)
+        .label([560, 240], "y", 3);
+      return toRail(s, "S1.1", "RC.1").logic("a", "y").done();
+    },
   },
   {
     id: "igbt-power-switch",
@@ -409,32 +416,27 @@ export const TRANSISTORS: Example[] = [
     keywords: "igbt power switch gate drive pwm fga25n120 inverter collector emitter",
     level: "advanced",
     tags: ["igbt", "power", "switch"],
-    build: () =>
-      scope(
-        new Sketch("igbt-power-switch.mcusim")
-          .add("V1", "dcVoltage", [80, 240], { params: { volts: 48 } })
-          .add("RL", "resistor", [400, 160], { rot: 1, params: { ohms: 10 } })
-          .add("Q1", "igbt", [380, 280], { model: "FGA25N120" })
-          .add("V2", "pulseVoltage", [180, 360], {
-            params: { v1: 0, v2: 15, period: 1e-3, width: 0.5e-3 },
-          })
-          .add("RG", "resistor", [260, 280], { params: { ohms: 22 } })
-          .label("V1.1", "vcc")
-          .ground("V1.2")
-          .label("RL.1", "vcc")
-          .wire("RL.2", [400, 220], "Q1.collector")
-          .ground("Q1.emitter")
-          .wire("V2.1", [180, 280], "RG.1")
-          .wire("RG.2", "Q1.gate")
-          .ground("V2.2")
-          .label([180, 280], "drive", 3)
-          .label([400, 220], "collector", 0),
-        [640, 300],
-        "drive",
-        "collector",
-      )
-        .settings({ window: 3e-3 })
-        .done(),
+    caption: [
+      "The 15 V pulse on the gate turns Q1 on and off 1000 times a second.",
+      "On, 4.7 A flows through RL; off, the collector rises to 48 V.",
+    ],
+    build: () => {
+      const s = supplied("igbt-power-switch.mcusim", 48, [440, RAIL])
+        .add("V2", "pulseVoltage", [260, 360], {
+          params: { v1: 0, v2: 15, period: 1e-3, width: 0.5e-3 },
+        })
+        .add("RG", "resistor", [320, 280], { params: { ohms: 22 } })
+        .add("Q1", "igbt", [420, 280], { model: "FGA25N120" })
+        .add("RL", "resistor", [440, 160], { rot: 1, params: { ohms: 10 } })
+        .wire("V2.1", [260, 280], "RG.1")
+        .ground("V2.2")
+        .wire("RG.2", "Q1.gate")
+        .wire("RL.2", "Q1.collector")
+        .ground("Q1.emitter")
+        .label([260, 280], "drive", 3)
+        .label([440, 220], "collector", 0);
+      return toRail(s, "RL.1").probes("drive", "collector").settings({ window: 3e-3 }).done();
+    },
   },
   {
     id: "scr-latch",
@@ -445,32 +447,32 @@ export const TRANSISTORS: Example[] = [
     keywords: "scr thyristor latch holding current gate trigger bt151 reset",
     level: "advanced",
     tags: ["scr", "thyristor", "latch"],
-    build: () =>
-      new Sketch("scr-latch.mcusim")
-        .add("V1", "dcVoltage", [80, 260], { params: { volts: 12 } })
-        .add("R1", "resistor", [400, 140], { rot: 1, params: { ohms: 470 } })
-        .add("LED1", "led", [400, 240], { rot: 1, model: "Red" })
-        .add("Q1", "scr", [400, 360], { rot: 1, model: "BT151-500R" })
-        .add("S1", "pushButton", [180, 380])
-        .add("R2", "resistor", [280, 380], { params: { ohms: 1e3 } })
-        .add("R3", "resistor", [340, 460], { rot: 1, params: { ohms: 1e3 } })
-        .add("S2", "pushButton", [500, 360], { rot: 1 })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("R1.1", "vcc")
+    caption: [
+      "Tap S1 and the SCR latches: the LED stays on after you let go.",
+      "Tap S2 to take its current away and it drops out.",
+    ],
+    build: () => {
+      const s = supplied("scr-latch.mcusim", 12, [260, RAIL], [460, RAIL])
+        .add("S1", "pushButton", [260, 200], { rot: 1 })
+        .add("R2", "resistor", [340, 400], { params: { ohms: 1e3 } })
+        .add("R3", "resistor", [380, 460], { rot: 1, params: { ohms: 1e3 } })
+        .add("R1", "resistor", [460, 160], { rot: 1, params: { ohms: 470 } })
+        .add("LED1", "led", [460, 260], { rot: 1, model: "Red" })
+        .add("Q1", "scr", [460, 380], { rot: 1, model: "BT151-500R" })
+        .add("S2", "pushButton", [580, 380], { rot: 1 })
+        .wire("S1.2", [260, 400], "R2.1")
+        .wire("R2.2", "Q1.gate")
+        .wire("R2.2", "R3.1")
+        .ground("R3.2")
         .wire("R1.2", "LED1.anode")
-        .wire("LED1.cathode", [400, 300], "Q1.anode")
-        .wire([400, 300], [500, 300], "S2.1")
+        .wire("LED1.cathode", "Q1.anode")
+        .wire([460, 320], [580, 320], "S2.1")
         .ground("S2.2")
         .ground("Q1.cathode")
-        .label("S1.1", "vcc")
-        .wire("S1.2", "R2.1")
-        .wire("R2.2", [340, 380], "Q1.gate")
-        .wire([340, 380], "R3.1")
-        .ground("R3.2")
-        .note([140, 420], "S1 fires", { size: 14, color: "grey" })
-        .note([520, 400], "S2 resets", { size: 14, color: "grey" })
-        .done(),
+        .note([180, 200], "S1 fires", { size: 14, color: "grey" })
+        .note([600, 400], "S2 resets", { size: 14, color: "grey" });
+      return toRail(s, "S1.1", "R1.1").probes("Q1.anode", "i:LED1").done();
+    },
   },
   {
     id: "relay-driver",
@@ -481,39 +483,42 @@ export const TRANSISTORS: Example[] = [
     keywords: "relay coil bjt switch flyback freewheeling diode npn transistor contact",
     level: "intermediate",
     tags: ["relay", "bjt", "flyback"],
-    build: () =>
-      new Sketch("relay-driver.mcusim")
-        .add("V1", "dcVoltage", [80, 240], { params: { volts: 5 } })
-        .add("S1", "switch", [200, 340], { params: { closed: 1 } })
-        .add("R1", "resistor", [300, 340], { params: { ohms: 1e3 } })
-        .add("R2", "resistor", [340, 420], { rot: 1, params: { ohms: 10e3 } })
-        .add("Q1", "npn", [400, 340], { model: "2N2222A" })
-        .add("K1", "relay", [460, 200])
-        .add("D1", "diode", [340, 200], { rot: 3, model: "1N4148" })
-        .add("R3", "resistor", [640, 120], { params: { ohms: 220 } })
-        .add("D2", "led", [720, 200], { rot: 1, model: "Green" })
-        .add("R4", "resistor", [640, 60], { params: { ohms: 220 } })
-        .add("D3", "led", [800, 140], { rot: 1, model: "Red" })
-        .label("V1.1", "vcc")
-        .ground("V1.2")
-        .label("S1.1", "vcc")
-        .wire("S1.2", "R1.1")
+    caption: [
+      "S1 turns Q1 on, the coil pulls in and the contact moves from red (NC) to green (NO).",
+      "D1 catches the coil's kick when Q1 turns off.",
+    ],
+    // The relay is turned half a turn so its common contact faces the rail and its contacts hang
+    // down to the LEDs; the coil is not polarised, so coil 2 takes the supply.
+    build: () => {
+      const s = supplied("relay-driver.mcusim", 5, [280, RAIL], [500, RAIL], [600, RAIL])
+        .add("S1", "switch", [280, 220], { rot: 1, params: { closed: 1 } })
+        .add("R1", "resistor", [460, 460], { params: { ohms: 1e3 } })
+        .add("R2", "resistor", [520, 520], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q1", "npn", [580, 460], { model: "2N2222A" })
+        .add("K1", "relay", [560, 160], { rot: 2 })
+        .add("D1", "diode", [680, 160], { rot: 3, model: "1N4148" })
+        .add("R3", "resistor", [400, 260], { rot: 1, params: { ohms: 220 } })
+        .add("D2", "led", [400, 360], { rot: 1, model: "Green" })
+        .add("R4", "resistor", [520, 260], { rot: 1, params: { ohms: 220 } })
+        .add("D3", "led", [520, 360], { rot: 1, model: "Red" })
+        .wire("S1.2", [280, 460], "R1.1")
         .wire("R1.2", "Q1.base")
-        .wire("R1.2", "R2.1")
+        .wire("R2.1", [520, 460])
         .ground("R2.2")
         .ground("Q1.emitter")
-        .wire("K1.coil 2", "Q1.collector")
-        .wire("D1.cathode", "K1.coil 1")
-        .wire("D1.anode", "K1.coil 2")
-        .label("D1.cathode", "vcc", 3)
-        .label("K1.common", "vcc", 1)
-        .wire("K1.NO", [540, 120], "R3.1")
-        .wire("R3.2", [720, 120], "D2.anode")
+        .wire("K1.coil 1", "Q1.collector")
+        .wire("D1.anode", "K1.coil 1")
+        .wire("K1.NO", [480, 220], [400, 220], "R3.1")
+        .wire("R3.2", "D2.anode")
         .ground("D2.cathode")
-        .wire("K1.NC", [500, 60], "R4.1")
-        .wire("R4.2", [800, 60], "D3.anode")
-        .ground("D3.cathode")
-        .done(),
+        .wire("K1.NC", "R4.1")
+        .wire("R4.2", "D3.anode")
+        .ground("D3.cathode");
+      return toRail(s, "S1.1", "K1.common", "K1.coil 2")
+        .wire("D1.cathode", [680, RAIL], [600, RAIL])
+        .probes("Q1.collector")
+        .done();
+    },
   },
   {
     id: "astable-multivibrator",
@@ -524,11 +529,19 @@ export const TRANSISTORS: Example[] = [
     keywords: "astable multivibrator flasher oscillator two transistor led blink cross coupled",
     level: "intermediate",
     tags: ["oscillator", "bjt", "led"],
+    caption: [
+      "When one transistor turns on, its capacitor kicks the other's base below 0 V.",
+      "That base recovers through 47 kΩ, so the LEDs take turns.",
+    ],
     build: () => {
-      const s = new Sketch("astable-multivibrator.mcusim")
-        .add("V1", "dcVoltage", [80, 300], { params: { volts: 9 } })
-        .label("V1.1", "vcc")
-        .ground("V1.2");
+      const s = supplied(
+        "astable-multivibrator.mcusim",
+        9,
+        [320, RAIL],
+        [420, RAIL],
+        [600, RAIL],
+        [700, RAIL],
+      );
       // One side per transistor: collector LED, base resistor, and the capacitor from the other side.
       for (const { n, x, led } of [
         { n: 1, x: 420, led: "Red" },
@@ -540,20 +553,20 @@ export const TRANSISTORS: Example[] = [
           .add(q, "npn", [x - 20, 400], { model: "2N3904" })
           .add(rb, "resistor", [x - 100, 240], { rot: 1, params: { ohms: 47e3 } })
           .add(c, "capacitor", [x - 160, 340], { params: { farads: 10e-6 } })
-          .label(`R${n}.1`, "vcc")
-          .label(`${rb}.1`, "vcc")
           .wire(`R${n}.2`, `LED${n}.anode`)
           .wire(`LED${n}.cathode`, [x, 340], `${q}.collector`)
           .wire(`${rb}.2`, [x - 100, 340], [x - 100, 400], `${q}.base`)
           .wire(`${c}.2`, [x - 100, 340])
           .ground(`${q}.emitter`);
+        toRail(s, `R${n}.1`, `${rb}.1`);
       }
       return s
         .wire([420, 340], "C2.1")
-        .label("C1.1", "c2")
+        .label("C1.1", "c2", 2)
         .wire([700, 340], [760, 340])
         .label([760, 340], "c2")
-        .settings({ start: "zero", speed: 1 })
+        .probes("Q1.collector", "Q2.collector")
+        .settings({ start: "zero", speed: 1, window: 3 })
         .done();
     },
   },

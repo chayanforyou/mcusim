@@ -4,7 +4,21 @@
  */
 import { PARTS, type PartKind } from "@/parts/registry";
 import type { Pt } from "./geometry";
-import type { PanelLayout, Part, Schematic, SimSettings, Wire } from "./model";
+import {
+  DECODERS,
+  SCOPE_CHANNELS,
+  type ChannelSettings,
+  type DecoderName,
+  type LogicSettings,
+  type PanelLayout,
+  type Part,
+  type Schematic,
+  type ScopeChannel,
+  type ScopeSettings,
+  type SimSettings,
+  type Wire,
+} from "./model";
+import { dropInstruments, isLegacyKind, legacyInstrument, type LegacyInstrument } from "./legacyInstruments";
 import { parseNote } from "./notes";
 import { fixPinouts } from "./pinoutFix";
 
@@ -37,8 +51,11 @@ const freshId = (v: unknown, seen: Set<string>): v is string =>
  * 8: microcontroller packages (ATmega328P, PIC, dsPIC) widened so their pin
  * names fit at full size; pins moved outward on their rows, carried over by
  * name the same way.
+ * 9: the MAX7219 "Module wiring" default became generic (DIN on the left); a
+ * part of a revision 5–8 document without the setting stays FC-16, written
+ * out explicitly on load (`ParamDef.before`); no pins move.
  */
-export const GEOMETRY = 8;
+export const GEOMETRY = 9;
 
 /** `s` as it is written to a file, the autosave or a share link. */
 export const withGeometry = (s: Schematic): Schematic => ({ ...s, geometry: GEOMETRY });
@@ -54,20 +71,27 @@ export function parseSchematic(input: string | unknown): Schematic {
   const geometry = v.geometry ?? 1;
   const oldLayout = geometry < 2;
   const ids = new Set<string>();
-  const parts = v.parts.map((p: Partial<Part>, i): Part => {
+  // Oscilloscope and logic analyser parts were removed: they become stored probes.
+  const instruments: LegacyInstrument[] = [];
+  const parts = v.parts.flatMap((p: Partial<Part>, i): Part[] => {
     const where = `part ${i + 1}`;
     if (!isObj(p)) throw new Error(`${where}: not an object`);
     if (!freshId(p.id, ids)) throw new Error(`${where}: missing or duplicate id`);
-    if (typeof p.kind !== "string" || !Object.hasOwn(PARTS, p.kind)) {
+    if (typeof p.kind !== "string" || !(Object.hasOwn(PARTS, p.kind) || isLegacyKind(p.kind))) {
       throw new Error(`${where}: unknown kind ${String(p.kind)}`);
     }
     if (!isPt(p.at) || ![0, 1, 2, 3].includes(p.rot as number)) throw new Error(`${where}: bad position`);
+    if (isLegacyKind(p.kind)) {
+      ids.delete(p.id as string);
+      instruments.push(legacyInstrument(p.kind, p.at, p.rot!, p.params));
+      return [];
+    }
     if (p.params != null && !isObj(p.params)) throw new Error(`${where}: bad parameters`);
     const params = { ...(p.params ?? {}) };
     // A parameter added after the file was saved takes its default, or the
     // old behaviour's value where the default would change the part.
     for (const d of PARTS[p.kind as PartKind].params)
-      params[d.key] ??= d.before && geometry < d.before.revision ? d.before.value : d.default;
+      params[d.key] ??= d.before?.find((b) => geometry < b.revision)?.value ?? d.default;
     for (const [k, value] of Object.entries(params)) {
       if (!isNum(value)) throw new Error(`${where}: parameter ${k} must be a number`);
     }
@@ -84,17 +108,19 @@ export function parseSchematic(input: string | unknown): Schematic {
     if (textError) throw new Error(`${where}: ${textError}`);
     if (p.pinout !== undefined && p.pinout !== "ports") throw new Error(`${where}: bad pinout`);
     const portsLayout = p.pinout === "ports" || (oldLayout && PARTS[p.kind as PartKind].portsLayout);
-    return {
-      id: p.id,
-      kind: p.kind,
-      at: p.at,
-      rot: p.rot!,
-      params,
-      ...(p.text ? { text: p.text } : {}),
-      ...(model !== undefined ? { model } : {}),
-      ...(ports ? { ports } : {}),
-      ...(portsLayout ? { pinout: "ports" as const } : {}),
-    };
+    return [
+      {
+        id: p.id,
+        kind: p.kind,
+        at: p.at,
+        rot: p.rot!,
+        params,
+        ...(p.text ? { text: p.text } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(ports ? { ports } : {}),
+        ...(portsLayout ? { pinout: "ports" as const } : {}),
+      },
+    ];
   });
   const wireIds = new Set<string>();
   const wires = v.wires.map((w: Partial<Wire>, i): Wire => {
@@ -105,6 +131,10 @@ export function parseSchematic(input: string | unknown): Schematic {
   if (v.spice !== undefined && typeof v.spice !== "string") throw new Error("bad SPICE library text");
   const panels = parsePanels(v.panels, ids);
   const sim = parseSim(v.sim);
+  const probes = parseRefs(v.probes);
+  const logic = parseRefs(v.logic);
+  const scopeSettings = parseScopeSettings(v.scopeSettings);
+  const logicSettings = parseLogicSettings(v.logicSettings);
   if (v.notes !== undefined && !Array.isArray(v.notes)) throw new Error("bad notes");
   const noteIds = new Set<string>();
   const notes = (v.notes ?? []).map((n, i) => {
@@ -113,16 +143,79 @@ export function parseSchematic(input: string | unknown): Schematic {
     return note;
   });
   const fixed = geometry < GEOMETRY ? fixPinouts(parts, wires, notes, geometry) : { parts, wires, notes };
-  return {
-    version: 1,
-    name: v.name,
-    parts: fixed.parts,
-    wires: fixed.wires,
-    ...(v.spice ? { spice: v.spice } : {}),
-    ...(panels ? { panels } : {}),
-    ...(fixed.notes.length ? { notes: fixed.notes } : {}),
-    ...(sim ? { sim } : {}),
-  };
+  return dropInstruments(
+    {
+      version: 1,
+      name: v.name,
+      parts: fixed.parts,
+      wires: fixed.wires,
+      ...(v.spice ? { spice: v.spice } : {}),
+      ...(panels ? { panels } : {}),
+      ...(fixed.notes.length ? { notes: fixed.notes } : {}),
+      ...(sim ? { sim } : {}),
+      ...(probes ? { probes } : {}),
+      ...(logic ? { logic } : {}),
+      ...(scopeSettings ? { scopeSettings } : {}),
+      ...(logicSettings ? { logicSettings } : {}),
+    },
+    instruments,
+  );
+}
+
+/** Probe references (pins, net names, "i:<id>"); malformed entries are dropped (only a view). */
+function parseRefs(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((r): r is string => typeof r === "string" && r.trim() !== ""))];
+  return out.length ? out : undefined;
+}
+
+/** Dock scope settings; malformed entries are dropped (only a view). */
+function parseScopeSettings(v: unknown): ScopeSettings | undefined {
+  if (!isObj(v)) return undefined;
+  const out: ScopeSettings = {};
+  if (isObj(v.channels)) {
+    const channels: NonNullable<ScopeSettings["channels"]> = {};
+    for (const c of SCOPE_CHANNELS) {
+      const ch = v.channels[c];
+      if (!isObj(ch)) continue;
+      const s: ChannelSettings = {};
+      if (isNum(ch.div) && ch.div > 0) s.div = ch.div;
+      if (isNum(ch.offset) && ch.offset !== 0) s.offset = ch.offset;
+      if (ch.ac === true) s.ac = true;
+      if (Object.keys(s).length) channels[c] = s;
+    }
+    if (Object.keys(channels).length) out.channels = channels;
+  }
+  const t = v.trigger;
+  if (isObj(t) && SCOPE_CHANNELS.includes(t.channel as ScopeChannel) && isNum(t.level)) {
+    out.trigger = { channel: t.channel as ScopeChannel, rising: t.rising !== false, level: t.level };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Dock logic analyzer settings; malformed entries are dropped (only a view). */
+function parseLogicSettings(v: unknown): LogicSettings | undefined {
+  if (!isObj(v)) return undefined;
+  const out: LogicSettings = {};
+  const th = v.thresholds;
+  if (isObj(th) && isNum(th.low) && isNum(th.high) && th.low <= th.high) {
+    out.thresholds = { low: th.low, high: th.high };
+  }
+  const d = v.decoder;
+  if (isObj(d) && typeof d.name === "string" && Object.hasOwn(DECODERS, d.name) && Array.isArray(d.inputs)) {
+    const name = d.name as DecoderName;
+    const inputs = DECODERS[name].map((_, k) => {
+      const n = (d.inputs as unknown[])[k];
+      return isNum(n) && Number.isInteger(n) && n >= 0 ? n : -1;
+    });
+    out.decoder = {
+      name,
+      inputs,
+      ...(isNum(d.baud) && d.baud > 0 ? { baud: d.baud } : {}),
+      ...([0, 1, 2, 3].includes(d.spiMode as number) ? { spiMode: d.spiMode as number } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Simulation settings; a malformed one is dropped (the run then picks it from the circuit). */

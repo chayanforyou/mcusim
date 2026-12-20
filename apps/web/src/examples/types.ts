@@ -60,5 +60,15 @@ export interface Example {
    * only for interactive examples whose action the drawing does not make obvious.
    */
   hint?: string;
+  /**
+   * One or two short lines under the circuit on the canvas: what it does or what to try, in
+   * plain words (at most `CAPTION_MAX` characters each).
+   */
+  caption?: string[];
+  /**
+   * Why this example keeps supply net labels (vcc, vee, …) where the house style joins supply
+   * pins by rail wires: boards and chips with many supply pins, or rails that would cross.
+   */
+  supplyLabels?: string;
   build(): Schematic;
 }

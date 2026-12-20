@@ -7,12 +7,6 @@ import { describe, expect, it } from "vitest";
 import { circuit, partCurrentsAt, R, V, type Spec } from "./fixtures";
 import { defaultParams, PARTS, pinOffsets, type PartKind } from "./registry";
 
-/**
- * Parts whose pin currents are meaningless: they put no element in the
- * netlist (the scope and logic analyser parts only name nets to record).
- */
-const NO_ELEMENTS = new Set<PartKind>(["scope", "logicAnalyzer"]);
-
 /** Element fields that name a net but carry no current (controlling inputs). */
 const SENSING = new Set(["id", "kind", "cpos", "cneg", "expr"]);
 
@@ -30,7 +24,6 @@ describe("pin currents", () => {
       };
       const nets = pinOffsets(p).map((_, k) => `n${k}`);
       const els = def.toElements(p, nets, { model: {}, lib: null, open: [] });
-      if (NO_ELEMENTS.has(kind)) return els.length > 0;
       // Without `pinCurrents` only the element with the part's id is read, so no other may touch a pin.
       const onPin = (v: unknown) =>
         nets.includes(v as string) || (Array.isArray(v) && v.some((x) => nets.includes(x)));

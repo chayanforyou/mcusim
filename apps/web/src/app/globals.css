@@ -30,13 +30,16 @@
   /* Brand: ONE value, `--brand`, set from `BRAND` in src/lib/brand.ts. Change it there to
      rebrand; no other brand hex exists. Derived here (and lifted for dark below):
      --accent      selection, focus rings, active tools and tabs, primary buttons, logo,
-                   scope and logic accents
+                   scope and logic accents; on light themes the brand darkened a touch
+                   (97%) so white text on it reaches 4.5:1 (the brand itself: 4.42:1,
+                   the mix #066cf0: 4.76:1)
      --accent-ink  small accent text: the brand darkened to 4.5:1 on every light surface
      --accent-fg   text and icons on an --accent fill: white suits a mid-dark brand; a very
                    light brand needs a dark one here.
-     The mix amounts are tuned for the copper brand; recheck contrast for a brand of a very
-     different lightness. */
-  --accent: var(--brand);
+     The mix amounts are tuned for the blue brand (accent-ink #045ac9: 4.98:1 on
+     --chrome, 6.06:1 on --surface); recheck contrast for a brand of a very different
+     lightness. Pin leads do not follow the brand (see --pin-lead). */
+  --accent: color-mix(in oklch, var(--brand) 97%, black);
   --accent-fg: #ffffff;
   --accent-ink: color-mix(in oklch, var(--brand) 85%, black);
   --go: #17803d; /* Run button */
@@ -48,21 +51,28 @@
   --part: #1f2430; /* part outlines and net flags */
   --faint: #8b929d; /* display window frames inside part bodies */
   --pin: #ef4744; /* pin end markers */
-  /* Pin leads and loose-pin rings of chips, modules, displays and boards: the brand copper
-     darkened (#71350c for the copper brand: 9.1:1 on --surface, 2.0:1 against --accent). */
-  --pin-lead: color-mix(in oklch, var(--brand) 70%, black);
+  /* Pin leads and loose-pin rings of chips, modules, displays and boards: dark copper (the
+     owner's choice), fixed, not the brand: the old copper brand #b85a1b mixed 70% with
+     black in oklch, as it resolved (9.1:1 on --surface). */
+  --pin-lead: #71350c;
+  /* A selected or hovered canvas item, drawn whole in this red (`.marked` below), apart from the brand:
+     5.18:1 on --surface, 4.93:1 on --panel (chip bodies), 5.42:1 on --raised. */
+  --selected: #d11a1a;
   --copper: #b45309; /* warm copper: a note colour apart from the blues */
   /* Live wires: tint by voltage sign, dots for current. */
   --volt-pos: #d9363e;
   --volt-neg: #2f6fd6;
   --flow: #d89b00;
-  /* Scope traces, in the order probes are added. */
-  --trace-0: #c2410c;
+  /* Scope channels A to D (then spares), each also its probe marker's colour; none red, which
+     is the selection's. */
+  --trace-0: #b45309;
   --trace-1: #0e7490;
   --trace-2: #7c3aed;
   --trace-3: #15803d;
   --trace-4: #be185d;
   --trace-5: #a16207;
+  /* Logic analyzer channels and their square probe markers. */
+  --probe-logic: #0f766e;
 }
 
 .dark {
@@ -73,7 +83,8 @@
   --line: #2a323c;
   --fg: #e7e3da;
   --muted: #8c929a;
-  /* The brand lifted towards white for 4.5:1 on the dark surfaces, with dark ink on it. */
+  /* The brand lifted towards white for 4.5:1 on the dark surfaces, with dark ink on it
+     (#5798ff: 6.47:1 on --surface, 5.53:1 on --raised; ink #000921 on it 6.92:1). */
   --accent: color-mix(in oklch, var(--brand) 75%, white);
   --accent-fg: color-mix(in oklch, var(--brand) 25%, black);
   --accent-ink: var(--accent);
@@ -86,9 +97,11 @@
   --part: #d4d8de;
   --faint: #7d848d;
   --pin: #f87171;
-  /* Lifted for the dark canvas (#c16b39: 4.8:1 on --surface), darker and more saturated
-     than the dark --accent (#cd845c). */
-  --pin-lead: color-mix(in oklch, var(--brand) 90%, white);
+  /* Dark copper lifted for the dark canvas (4.8:1 on --surface), fixed: the old copper
+     brand #b85a1b mixed 90% with white in oklch, as it resolved. */
+  --pin-lead: #c16b39;
+  /* 6.04:1 on --surface, 5.66:1 on --panel, 5.17:1 on --raised. */
+  --selected: #ff5a5a;
   --copper: #f59e5b;
   --volt-pos: #ff6b6b;
   --volt-neg: #5b9cff;
@@ -99,6 +112,23 @@
   --trace-3: #4ade80;
   --trace-4: #f472b6;
   --trace-5: #facc15;
+  --probe-logic: #2dd4bf;
+}
+
+/* A selected or hovered canvas item (part, net label, wire, note; `MARKED` in parts/symbols.tsx):
+   every stroke and text it draws in --selected, by pointing the colours its elements read
+   (currentColor, --part, --pin-lead, --pin, --muted, --faint, --wire; notes `--note-ink`, unset
+   otherwise so a note falls back to its own colour) at it. Body fills (--panel, --surface) and
+   state colours (LED glow, lit dots, screens) keep theirs. The export removes the class. */
+.marked {
+  color: var(--selected);
+  --part: var(--selected);
+  --pin-lead: var(--selected);
+  --pin: var(--selected);
+  --muted: var(--selected);
+  --faint: var(--selected);
+  --wire: var(--selected);
+  --note-ink: var(--selected);
 }
 
 /* Difficulty badges in the examples dialog: text on a pale tint of the same hue. */
@@ -121,6 +151,7 @@
 
 @theme inline {
   --color-surface: var(--surface);
+  --color-probe-logic: var(--probe-logic);
   --color-panel: var(--panel);
   --color-chrome: var(--chrome);
   --color-raised: var(--raised);

@@ -11,8 +11,15 @@ describe("brand colour", () => {
 
   it("is the only brand value: the accent tokens derive from --brand", () => {
     expect(css).not.toContain(BRAND);
-    expect(css).toMatch(/--accent: var\(--brand\)/);
+    expect(css).toMatch(/--accent: color-mix\([^)]*var\(--brand\)/);
     expect(css).toMatch(/--accent-ink: color-mix\([^)]*var\(--brand\)/);
+  });
+
+  it("is the owner's theme colour; pin leads stay dark copper, apart from the brand", () => {
+    expect(BRAND.toLowerCase()).toBe("#0771fa");
+    expect(css).toMatch(/--pin-lead: #71350c;/);
+    expect(css).toMatch(/--pin-lead: #c16b39;/);
+    expect(css).not.toMatch(/--pin-lead:[^;]*--brand/);
   });
 
   it("colours the favicon", () => {

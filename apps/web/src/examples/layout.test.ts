@@ -1,6 +1,6 @@
 /**
- * Example layouts keep every text readable: no part's id or value, and no
- * text note (the example's title included), overlaps another text, a wire,
+ * Example layouts keep every text readable: no part's id or value, no net label's
+ * name and no text note (the example's title included) overlaps another text, a wire,
  * a net-label flag or another part's drawing (pin rings and leads included).
  * Text extents are the `GLYPH` estimate of `outline.tsx`, not measured from a
  * rendered page; touching is allowed (`SLACK`).
@@ -10,8 +10,13 @@ import type { Schematic } from "@/editor/model";
 import { textBox as noteBox } from "@/editor/notes";
 import { crosses, hits, inkOf, shapeHits, shrink, type Shape } from "@/parts/ink";
 import type { Box } from "@/parts/outline";
+import { netFlag } from "@/parts/netFlag";
 import { designatorAt, designatorBoxes } from "@/parts/symbols";
+import { connectivity, pinPositions } from "@/editor/netlist";
+import { markerBox, probeKeys, probeMarkers } from "@/editor/probes";
+import { CHANNELS, MAX_TRACES } from "@/components/scope/Scope";
 import { EXAMPLES } from "./index";
+import { TITLE } from "./title";
 
 const SLACK = 0.5;
 
@@ -35,6 +40,10 @@ export function layoutClashes(s: Schematic): string[] {
           }))
         : [];
     }),
+    // A net label's name, outside its flag.
+    ...s.parts.flatMap((p) =>
+      p.kind === "label" ? [{ name: `${p.id} "${p.text}"`, owner: p.id, box: netFlag(p).text.box }] : [],
+    ),
     ...(s.notes ?? []).flatMap((n) => {
       if (n.kind !== "text") return [];
       const [[x0, y0], [x1, y1]] = noteBox(n);
@@ -55,11 +64,65 @@ export function layoutClashes(s: Schematic): string[] {
       if (shapes.some((sh) => shapeHits(sh, box))) out.add(`${t.name} / ${id}`);
     }
   }
+  // Probe markers (as the document opens) stay clear of every text and of each other.
+  const markers = openingMarkers(s).map((m) => ({ name: `marker ${m.label}`, box: markerBox(m.at) }));
+  for (const [i, m] of markers.entries()) {
+    for (const t of [...texts, ...markers.slice(i + 1)])
+      if (hits(m.box, t.box)) out.add(`${m.name} / ${t.name}`);
+  }
   return [...out];
+}
+
+/** The scope and logic markers a document shows when it opens (`Workbench`). */
+export function openingMarkers(s: Schematic) {
+  const conn = connectivity(s);
+  const scope = probeKeys(s, conn.nets, s.probes).slice(0, MAX_TRACES);
+  const logic = probeKeys(s, conn.nets, s.logic).map((k) => k.slice(2));
+  return probeMarkers(
+    s,
+    conn,
+    scope.map((key, slot) => ({ key, slot })),
+    logic,
+    CHANNELS,
+  );
 }
 
 describe.each(EXAMPLES.map((e) => [e.id, e] as const))("example %s", (_, e) => {
   it("keeps every text clear of other texts, wires and drawings", () => {
     expect(layoutClashes(e.build())).toEqual([]);
+  });
+});
+
+/**
+ * The house schematic style: supplies reach their pins by wires (no supply net labels, unless
+ * the example says why in `supplyLabels`), the title is a large note above the circuit and one
+ * or two caption lines sit under it, all left-aligned with the circuit.
+ */
+const SUPPLY = /^(vcc|vdd|vee|vss|v\+|v-)$/i;
+
+describe.each(EXAMPLES.map((e) => [e.id, e] as const))("style %s", (_id, e) => {
+  const s = e.build();
+  const notes = (s.notes ?? []).filter((n) => n.kind === "text");
+  const title = notes.find((n) => n.id === "title")!;
+  const caption = notes.filter((n) => n.id.startsWith("caption"));
+
+  it("takes its supply by wires, not by net labels", () => {
+    const labels = s.parts.filter((p) => p.kind === "label" && SUPPLY.test(p.text ?? "")).map((p) => p.text);
+    if (!e.supplyLabels) expect(labels).toEqual([]);
+  });
+
+  it("has a title of size 24 and one or two caption lines under the circuit, left-aligned", () => {
+    expect(title.size).toBe(24);
+    expect(TITLE.size).toBe(24);
+    expect(caption.length).toBeGreaterThanOrEqual(1);
+    expect(caption.length).toBeLessThanOrEqual(2);
+    const bottom = Math.max(
+      ...s.parts.flatMap(pinPositions).map((q) => q[1]),
+      ...s.wires.flatMap((w) => [w.a[1], w.b[1]]),
+    );
+    for (const n of caption) {
+      expect(n.kind === "text" && n.at[1]).toBeGreaterThan(bottom);
+      expect(n.kind === "text" && n.at[0]).toBe(title.kind === "text" && title.at[0]);
+    }
   });
 });

@@ -6,11 +6,13 @@
  * Behaviour, in the engine (`packagePower`, the `logic` element's `power`):
  * - A wired reset pin holds the chip in reset while it reads low: the
  *   program stops and every port pin floats; released, the program starts
- *   again from the reset vector.
+ *   again from the reset vector. A wired enable pin (ESP8266 CH_PD) turns
+ *   the chip off, held in reset, while it reads low.
  * - With VDD and VSS both wired, the chip runs from them: outputs swing
  *   between their voltages and input thresholds scale with VDD − VSS.
  *   Below the family's minimum supply (AVR 1.8 V, PIC12F/16F 2.0 V,
- *   dsPIC30F 2.5 V, from the datasheets' operating ranges; their use as
+ *   dsPIC30F 2.5 V, from the datasheets' operating ranges; STM32 2.0 V,
+ *   ESP8266 2.5 V, ESP32 2.3 V, as the engine models them; their use as
  *   brown-out levels and the 0.1 V hysteresis are assumed) the chip is
  *   held in reset. A port pin sources its current from VDD and sinks it
  *   to VSS; input resistance and clamps return to VSS too (assumed), so
@@ -28,17 +30,19 @@
  *   capacitors or a crystal still has a DC level.
  *
  * - A crystal joining the two oscillator pins (AVR XTAL1/XTAL2, PIC and
- *   dsPIC OSC1/OSC2) sets the chip's clock from its series resonance,
+ *   dsPIC OSC1/OSC2, STM32 OSC_IN/OSC_OUT) sets the chip's clock from its series resonance,
  *   1/(2π√(LmCm)), in place of the part's frequency setting (the engine
  *   finds it when it builds the circuit, `crystal_across`; the inspector
  *   shows it, `crystalClock`). AVR and PIC run at the crystal frequency
  *   (assumed crystal-oscillator fuses, no CKDIV8). The dsPIC's FCY is the
  *   crystal × the PLL multiplier of the firmware's FOSC word ÷ 4 (erased:
  *   EC w/PLL 16x); a FOSC word that selects no primary oscillator keeps the
- *   FCY setting. Without a crystal, the setting is used.
+ *   FCY setting. The STM32's crystal is its HSE, which the program's RCC
+ *   set-up multiplies. Without a crystal, the setting is used.
  * - Boards carry their crystal on the board: their clock is a part setting
  *   (STM32 boards: HSE, which the program's RCC set-up multiplies; ESP8266
- *   and ESP32 modules: the crystal is inside the module, no pins).
+ *   and ESP32 modules, as boards or as the ESP-12F and ESP32-WROOM-32
+ *   parts: the crystal is inside the module, no pins).
  *
  * Not modelled: oscillator pins stay electrically quiet: no clock signal
  * appears on them, a crystal on them does not oscillate, and the load
@@ -68,25 +72,40 @@ export interface PackageModel {
  *   PIC16F887 is lower, 0.9 mA, DS40001291H).
  * - dsPIC30F at the default FCY of 24.576 MIPS: 79 mA, interpolated between
  *   66 mA at 20 MIPS and 95 mA at 30 MIPS (DS70118J Table 22-5, typ).
+ *
+ * Assumed, from memory (not checked against the datasheets):
+ * - STM32F103: NRST pull-up RPU 30/40/50 kΩ min/typ/max, 40 kΩ used (as the
+ *   F401's, DS9716, see `BOARD_PULL_UPS`); run current 36 mA typ at 72 MHz,
+ *   all peripherals on (DS5319).
+ * - ESP8266 (ESP-12F): no pull-up on RST or CH_PD in the chip or module;
+ *   15 mA in modem-sleep (CPU running, radio off; ESP8266EX datasheet).
+ * - ESP32 (ESP32-WROOM-32): no pull-up on EN (CHIP_PU); 50 mA, about the
+ *   middle of the 30–68 mA modem-sleep range at 240 MHz (ESP32 datasheet).
  */
 export const PACKAGE_MODELS = {
   avr: { resetPullUp: 40e3, run: 10e-3 },
   pic: { resetPullUp: 0, run: 1.6e-3 },
   dspic: { resetPullUp: 0, run: 79e-3 },
+  stm32: { resetPullUp: 40e3, run: 36e-3 },
+  esp8266: { resetPullUp: 0, run: 15e-3 },
+  esp32: { resetPullUp: 0, run: 50e-3 },
 } satisfies Record<string, PackageModel>;
 
 const LEAK = 10e6;
 const JOIN = 0.1;
 
-type Role = "reset" | "supply" | "ground" | "other";
+type Role = "reset" | "enable" | "supply" | "ground" | "other";
+/** A non-port pin's role by name (ESP32's EN, CHIP_PU, resets it as on the DevKit). */
 const roleOf = (name: string): Role =>
-  /^(RESET|MCLR|NRST)$/i.test(name)
+  /^(RESET|MCLR|NRST|RST|EN)$/i.test(name)
     ? "reset"
-    : /^(VDD|VCC)$/i.test(name)
-      ? "supply"
-      : /^(VSS|GND)$/i.test(name)
-        ? "ground"
-        : "other";
+    : /^CH_PD$/i.test(name)
+      ? "enable"
+      : /^(VDD|VCC|3V3)$/i.test(name)
+        ? "supply"
+        : /^(VSS|GND)$/i.test(name)
+          ? "ground"
+          : "other";
 
 const isGround = (n: string) => n === "0" || n.toLowerCase() === "gnd";
 
@@ -107,14 +126,19 @@ const first = (pkg: ChipPin[], r: Role) => pkg.findIndex((q) => q.nc && roleOf(q
 const wiredIn = (pkg: ChipPin[], nets: string[], open: number[]) => (k: number) =>
   k >= 0 && pkg[k].nc === true && !open.includes(k) && nets[k] !== undefined;
 
-/** The first reset, VDD and VSS pins, and whether the engine gets the supply (both wired). */
+/** The first reset, enable, VDD and VSS pins, and whether the engine gets the supply (both wired). */
 function powerPins(pkg: ChipPin[], wired: (k: number) => boolean) {
-  const [vdd, vss, rst] = [first(pkg, "supply"), first(pkg, "ground"), first(pkg, "reset")];
-  return { vdd, vss, rst, supplied: wired(vdd) && wired(vss) };
+  const [vdd, vss, rst, en] = [
+    first(pkg, "supply"),
+    first(pkg, "ground"),
+    first(pkg, "reset"),
+    first(pkg, "enable"),
+  ];
+  return { vdd, vss, rst, en, supplied: wired(vdd) && wired(vss) };
 }
 
 /**
- * Nets of the wired reset, supply and oscillator pins of package `pkg`, for
+ * Nets of the wired reset, enable, supply and oscillator pins of package `pkg`, for
  * the engine; undefined if none. `osc`: the package indices of the two
  * oscillator pins, if the chip takes its clock from a crystal on them.
  */
@@ -125,10 +149,11 @@ export function packagePower(
   osc?: [number, number],
 ): PowerPins | undefined {
   const wired = wiredIn(pkg, nets, open);
-  const { vdd, vss, rst, supplied } = powerPins(pkg, wired);
+  const { vdd, vss, rst, en, supplied } = powerPins(pkg, wired);
   const oscWired = osc?.every((k) => !open.includes(k) && nets[k]) ? osc : undefined;
   const power: PowerPins = {
     ...(wired(rst) ? { reset: nets[rst] } : {}),
+    ...(wired(en) ? { enable: nets[en] } : {}),
     ...(supplied ? { vdd: nets[vdd], vss: nets[vss] } : {}),
     ...(oscWired ? { osc: [nets[oscWired[0]], nets[oscWired[1]]] as [string, string] } : {}),
   };
@@ -144,9 +169,10 @@ export function packageElements(
   model: PackageModel,
 ): ElementSpec[] {
   const wired = wiredIn(pkg, nets, open);
-  const { vdd, vss, rst, supplied } = powerPins(pkg, wired);
+  const { vdd, vss, rst, en, supplied } = powerPins(pkg, wired);
   // Pins the engine reads have their own load.
-  const engine = (k: number) => k === rst || (supplied && ["supply", "ground"].includes(roleOf(pkg[k].name)));
+  const engine = (k: number) =>
+    k === rst || k === en || (supplied && ["supply", "ground"].includes(roleOf(pkg[k].name)));
   const out: ElementSpec[] = [];
   const r = (id: string, a: string, b: string, ohms: number) =>
     out.push({ kind: "resistor", id: `${p.id}:${id}`, a, b, ohms });
@@ -183,8 +209,10 @@ export function packageCurrents(p: Part, pkg: ChipPin[], dev: Record<string, num
     ];
   });
   if (vdd >= 0 && vss >= 0) links.push(["IDD", vdd, vss]);
-  // The engine's reset input (its load to ground).
+  // The engine's reset and enable inputs (their loads to ground).
   if (rst >= 0) links.push(["RSTV", rst, vdd], ["RST", rst, -1], ["RESET", rst]);
+  const en = first(pkg, "enable");
+  if (en >= 0) links.push(["ENABLE", en]);
   const out = elementPins(pkg.length, links)(p, dev);
   // With the supply wired, the engine's pin bridges (drivers, pull-ups,
   // inputs: terminals pin, VDD, VSS) close their current through VDD and VSS.

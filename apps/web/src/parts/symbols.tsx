@@ -25,7 +25,7 @@ import type { Part } from "@/editor/model";
 import { COUNTER_MODES, POWER_MODES } from "@/lib/meter";
 import { formatSI } from "@/lib/units";
 import { pinPositions } from "@/editor/netlist";
-import { fitFlagText, netFlag } from "./netFlag";
+import { FLAG_DY, FLAG_FONT, flagExtent, netFlag } from "./netFlag";
 import {
   GLYPH,
   OUTLINE_DY,
@@ -52,6 +52,12 @@ import {
   DSPIC30F2010_PACKAGE,
   DSPIC30F2010_PINS,
   DSPIC30F4013_PACKAGE,
+  ESP12F_PACKAGE,
+  ESP32_PORTS,
+  ESP32_WROOM_PACKAGE,
+  ESP8266_PORTS,
+  STM32F103C8_PACKAGE,
+  STM32F103C8_PINS,
   DSPIC30F4013_PINS,
   type ChipPin,
 } from "./chips";
@@ -83,8 +89,6 @@ import {
   subcktPins,
   TLP250_PINS,
   lcdSize,
-  LOGIC_PINS,
-  SCOPE_CHANNELS,
   sliderAt,
   type PartKind,
 } from "./registry";
@@ -154,6 +158,8 @@ const LED_FULL = 20e-3;
 /** Brightness 0..1 of an LED carrying `i` (forward). */
 const brightness = (i: number | undefined) =>
   i !== undefined && i > 1e-6 ? Math.min(1, Math.sqrt(i / LED_FULL)) : 0;
+/** Fill opacity of a lit LED's triangle at brightness `glow` (0 to 1): dim reads as dim. */
+const litFill = (glow: number) => 0.45 + 0.55 * glow;
 /** Colour of the part's LED model (displays, LEDs). */
 const ledColor = (part?: Part) => resolveModel("led", part?.model, {}, null)?.color ?? "#ff3b30";
 
@@ -466,13 +472,22 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <path d="M6 -14L10 -11V11L14 14" />
         </>
       );
-    case "led":
+    case "led": {
+      // Lit: the triangle fills with the LED's own colour, stronger as the current rises.
+      const glow = brightness(state.currents?.[0]);
       return (
         <>
-          {DIODE}
+          <path d={leads(12)} />
+          <path
+            d="M-12 -11L10 0L-12 11Z"
+            className="fill-panel"
+            style={glow > 0 ? { fill: ledColor(part), fillOpacity: litFill(glow) } : undefined}
+            data-lit={glow > 0 || undefined}
+          />
           <path d="M12 -11V11M2 -15L10 -23M6 -23H10V-19M12 -12L20 -20M16 -20H20V-16" />
         </>
       );
+    }
     case "npn":
     case "pnp":
       return (
@@ -815,43 +830,23 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
       ) : (
         <ChipBox pins={DSPIC30F4013_PACKAGE} title="dsPIC30F4013" dip />
       );
-    case "scope":
-      // A bench scope front: screen with a trace, knobs, the channel inputs on the left.
-      return (
-        <>
-          <Leads
-            pins={[
-              [-80, -60],
-              [-80, -20],
-              [-80, 20],
-              [-80, 60],
-              [0, 100],
-            ]}
-            to={[0, 0]}
-          />
-          <rect x={-60} y={-80} width={120} height={160} rx={6} className="fill-panel" />
-          <rect x={-48} y={-68} width={96} height={64} rx={3} strokeWidth={1.2} />
-          <path
-            d="M-42 -36C-34 -60 -26 -60 -18 -36S-2 -12 6 -36S22 -60 30 -36S40 -20 42 -28"
-            strokeWidth={1.4}
-          />
-          {[-30, 0, 30].map((x) => (
-            <circle key={x} cx={x} cy={24} r={8} strokeWidth={1.2} />
-          ))}
-          {[-30, 0, 30].map((x) => (
-            <circle key={x} cx={x} cy={52} r={5} strokeWidth={1.2} />
-          ))}
-          {[...SCOPE_CHANNELS, "REF"].map((c, k) => (
-            <PinName
-              key={c}
-              x={k < 4 ? -60 + PIN.gap : 0}
-              y={k < 4 ? -60 + 40 * k : 80 - PIN.gap - PIN.name / 2}
-              anchor={k < 4 ? "start" : "middle"}
-            >
-              {c}
-            </PinName>
-          ))}
-        </>
+    case "stm32f103c8":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={STM32F103C8_PINS} title="STM32F103C8" />
+      ) : (
+        <ChipBox pins={STM32F103C8_PACKAGE} title="STM32F103C8" dip />
+      );
+    case "esp12f":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={ESP8266_PORTS} title="ESP-12F" />
+      ) : (
+        <ChipBox pins={ESP12F_PACKAGE} title="ESP-12F" dip />
+      );
+    case "esp32wroom":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={ESP32_PORTS} title="ESP32-WROOM-32" />
+      ) : (
+        <ChipBox pins={ESP32_WROOM_PACKAGE} title="ESP32-WROOM-32" dip />
       );
     case "terminal":
       // A small console: pin names on the left, a screen with a prompt.
@@ -869,21 +864,6 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             {">_"}
           </text>
           <path d="M-8 26H52M-8 34H52" strokeWidth={1} />
-        </>
-      );
-    case "logicAnalyzer":
-      return (
-        <>
-          <Leads pins={LOGIC_PINS.map((_, k): Pt => [-60, -70 + 20 * k])} to={[0, 0]} horizontal />
-          <rect x={-40} y={-84} width={90} height={168} rx={6} className="fill-panel" />
-          {LOGIC_PINS.map((n, k) => (
-            <PinName key={n} x={-40 + PIN.gap} y={-70 + 20 * k} anchor="start">
-              {n}
-            </PinName>
-          ))}
-          {LOGIC_PINS.map((n, k) => (
-            <path key={n} d={`M-12 ${-66 + 20 * k}h6v-8h8v8h6v-8h8v8h6`} strokeWidth={1.2} />
-          ))}
         </>
       );
     case "freqCounter": {
@@ -1190,30 +1170,27 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
 }
 
 /**
- * Net label: a fixed-size pentagon flag, its point at the pin. Vertical flags
- * turn their name to read bottom-to-top, so they fit across one grid step.
+ * Net label: a small empty pentagon flag, its point at the pin, and the name outside it
+ * beyond the far end (geometry in `netFlag.ts`). Vertical labels turn their name to read
+ * bottom-to-top, so a row of them fits one per grid step.
  */
 function NetFlag({ part }: { part: Part }) {
-  const name = part.text || "?";
-  const { outline, centre, vertical } = netFlag(part);
-  const { text, size, cut } = fitFlagText(name);
-  const [cx, cy] = centre;
+  const { outline, text } = netFlag(part);
+  const [tx, ty] = text.at;
   return (
     <>
-      {/* First child of the part's group, so the tooltip covers the hit area too. */}
-      {cut && <title>{name}</title>}
       <path d={`M${outline.map((q) => q.join(" ")).join("L")}Z`} className="fill-surface" />
       <text
-        x={cx}
-        y={cy}
-        dy="0.35em"
-        fontSize={size}
-        textAnchor="middle"
+        x={tx}
+        y={ty}
+        dy={`${FLAG_DY}em`}
+        fontSize={FLAG_FONT}
+        textAnchor={text.anchor}
         stroke="none"
-        transform={vertical ? `rotate(-90 ${cx} ${cy})` : undefined}
+        transform={text.vertical ? `rotate(-90 ${tx} ${ty})` : undefined}
         className="fill-current font-mono font-bold select-none"
       >
-        {text}
+        {part.text || "?"}
       </text>
     </>
   );
@@ -1226,6 +1203,8 @@ interface Props {
   bare?: boolean;
   /** Which pins touch nothing (`Connectivity.loose`); only those get an end ring. Default: all. */
   loose?: boolean[];
+  /** Selected or hovered: the whole part in `--selected` (the `marked` class in globals.css). */
+  selected?: boolean;
 }
 
 /** Round source body with leads; `children` draws the waveform glyph (+ pin at the top). */
@@ -1266,8 +1245,6 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
   relay: [-30, -56],
   sevenSeg: [-40, -124],
   ledMatrix: [-80, -124],
-  scope: [-60, -88],
-  logicAnalyzer: [-40, -92],
   wattmeter: [48, -40],
   max7219: [60, -146],
   lm35: [24, -12],
@@ -1376,8 +1353,6 @@ export const BOARD_KINDS = Object.keys(BOARDS) as PartKind[];
 export const LEADED = new Set<PartKind>([
   ...BOARD_KINDS,
   ...([
-    "scope",
-    "logicAnalyzer",
     "regulator",
     "timer555",
     "sevenSeg",
@@ -1385,6 +1360,9 @@ export const LEADED = new Set<PartKind>([
     "adc",
     "dac",
     "atmega328p",
+    "stm32f103c8",
+    "esp12f",
+    "esp32wroom",
   ] as const),
   ...(["dspic30f2010", "dspic30f4013", "picmid", "tlp250", "uln", "opto", "terminal", "patternGen"] as const),
   ...([
@@ -1537,6 +1515,9 @@ const BOXED = new Set<PartKind>([
   "adc",
   "dac",
   "atmega328p",
+  "stm32f103c8",
+  "esp12f",
+  "esp32wroom",
   "dspic30f2010",
   "dspic30f4013",
   "picmid",
@@ -1549,6 +1530,11 @@ const BOXED = new Set<PartKind>([
 
 type PartViewProps = Props & { state?: SymbolState };
 
+/** Class of a selected or hovered canvas item: points its colours at `--selected` (globals.css). */
+export const MARKED = "marked";
+/** Marks a part's invisible padded hit area, so the canvas can tell it from the drawn body. */
+export const HIT_PAD = "data-hit-pad";
+
 /** Equal props, with `state` (a new object on every canvas render) compared field by field. */
 function samePartProps(a: PartViewProps, b: PartViewProps) {
   const [sa, sb] = [a.state ?? {}, b.state ?? {}];
@@ -1557,6 +1543,7 @@ function samePartProps(a: PartViewProps, b: PartViewProps) {
     a.part === b.part &&
     a.className === b.className &&
     a.bare === b.bare &&
+    a.selected === b.selected &&
     String(a.loose) === String(b.loose) &&
     fields(sa).length === fields(sb).length &&
     fields(sa).every((k) => Object.is(sa[k], sb[k]))
@@ -1572,13 +1559,14 @@ export const PartView = memo(function PartView({
   className = "",
   bare,
   loose,
+  selected,
   state = {},
 }: PartViewProps) {
   const pins = pinPositions(part);
   const [x, y] = part.at;
   // Hit area: the pins' bounding box, padded.
   const corners = bodyCorners(part);
-  const extent = part.kind === "label" ? netFlag(part).outline : corners;
+  const extent = corners;
   const xs = [x - 30, x + 30, ...pins.map((q) => q[0]), ...extent.map((q) => q[0])];
   const ys = [y - 30, y + 30, ...pins.map((q) => q[1]), ...extent.map((q) => q[1])];
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -1586,7 +1574,7 @@ export const PartView = memo(function PartView({
   const glow = part.kind === "led" ? brightness(state.currents?.[0]) : 0;
   const color = glow > 0 ? ledColor(part) : undefined;
   return (
-    <g data-part={part.id} className={`cursor-pointer ${className}`}>
+    <g data-part={part.id} className={`cursor-pointer ${className} ${selected ? MARKED : ""}`}>
       {color && (
         <circle
           cx={x}
@@ -1608,7 +1596,15 @@ export const PartView = memo(function PartView({
           </g>
         )}
         {/* Generous invisible hit area. */}
-        <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="transparent" stroke="none" />
+        <rect
+          data-hit-pad=""
+          x={x0}
+          y={y0}
+          width={x1 - x0}
+          height={y1 - y0}
+          fill="transparent"
+          stroke="none"
+        />
       </g>
       {/* A ring marks each pin end that touches nothing (modules and boards draw only leads and names). */}
       <g
@@ -1660,8 +1656,6 @@ function bodyBounds(kind: PartKind, part?: Part): [number, number, number, numbe
     return lcdBounds(cols, rows);
   }
   if (kind === "freqCounter") return [-60, -24, 40, 24];
-  if (kind === "scope") return [-80, -80, 60, 100];
-  if (kind === "logicAnalyzer") return [-60, -84, 50, 84];
   if (kind === "wattmeter") return [-44, -30, 44, 30];
   if (kind === "max7219") return max7219Bounds(part);
   if (kind === "tft") return tftLayout(part).board;
@@ -1682,8 +1676,34 @@ function bodyBounds(kind: PartKind, part?: Part): [number, number, number, numbe
   return null;
 }
 
-/** Canvas corners of a part's drawn body (boards, modules); empty for symbols. */
+/**
+ * World units a plain symbol's strokes can reach past its pins and origin (a ground's bars reach
+ * 22 below its pin, a resistor's zigzag 8 beside its leads): pad `drawnCorners` by it for ink.
+ */
+export const SYMBOL_REACH = 24;
+
+/**
+ * Canvas points that bound what is drawn for `part`: its origin, pins, drawn body (or net-label
+ * flag and name) and its id and value text. A plain symbol's strokes reach up to `SYMBOL_REACH`
+ * further; callers that need those pad the result.
+ */
+export function drawnCorners(part: Part): Pt[] {
+  const d = designatorAt(part);
+  const text = d
+    ? designatorBoxes(part, d).flatMap(([x0, y0, x1, y1]): Pt[] => [
+        [x0, y0],
+        [x1, y1],
+      ])
+    : [];
+  return [part.at, ...pinPositions(part), ...bodyCorners(part), ...text];
+}
+
+/**
+ * Canvas corners of a part's drawn body (boards, modules) or of a net label's flag and name;
+ * empty for other symbols.
+ */
 export function bodyCorners(part: Part): Pt[] {
+  if (part.kind === "label") return flagExtent(part);
   const body = bodyBounds(part.kind, part);
   return body
     ? [body[0], body[2]].flatMap((bx) =>

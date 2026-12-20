@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "name": "logic-analyser-counter.mcusim",
+  "parts": [
+    {
+      "id": "V1",
+      "kind": "dcVoltage",
+      "at": [80, 320],
+      "rot": 0,
+      "params": {
+        "volts": 5
+      }
+    },
+    {
+      "id": "CLK1",
+      "kind": "clock",
+      "at": [140, 180],
+      "rot": 0,
+      "params": {
+        "freq": 1000,
+        "duty": 0.5,
+        "vcc": 5
+      }
+    },
+    {
+      "id": "U1",
+      "kind": "chip",
+      "at": [300, 240],
+      "rot": 0,
+      "params": {
+        "vcc": 5
+      },
+      "model": "74HC161"
+    },
+    {
+      "id": "LA1",
+      "kind": "logicAnalyzer",
+      "at": [520, 240],
+      "rot": 0,
+      "params": {
+        "low": 1.5,
+        "high": 3.5,
+        "decoder": 0,
+        "role0": 0,
+        "role1": 1,
+        "role2": 2,
+        "role3": 3,
+        "baud": 9600,
+        "spiMode": 0
+      }
+    },
+    {
+      "id": "FC1",
+      "kind": "freqCounter",
+      "at": [560, 420],
+      "rot": 0,
+      "params": {
+        "mode": 0,
+        "gate": 0.01,
+        "threshold": 2.5,
+        "hysteresis": 0.2
+      }
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [80, 280],
+      "rot": 3,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [80, 360],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [200, 180],
+      "rot": 1,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [220, 160],
+      "rot": 3,
+      "params": {},
+      "text": "vcc"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [460, 170],
+      "rot": 2,
+      "params": {},
+      "text": "clk"
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [360, 200],
+      "rot": 0,
+      "params": {},
+      "text": "q0"
+    },
+    {
+      "id": "NL6",
+      "kind": "label",
+      "at": [460, 190],
+      "rot": 2,
+      "params": {},
+      "text": "q0"
+    },
+    {
+      "id": "NL7",
+      "kind": "label",
+      "at": [360, 220],
+      "rot": 0,
+      "params": {},
+      "text": "q1"
+    },
+    {
+      "id": "NL8",
+      "kind": "label",
+      "at": [460, 210],
+      "rot": 2,
+      "params": {},
+      "text": "q1"
+    },
+    {
+      "id": "NL9",
+      "kind": "label",
+      "at": [360, 240],
+      "rot": 0,
+      "params": {},
+      "text": "q2"
+    },
+    {
+      "id": "NL10",
+      "kind": "label",
+      "at": [460, 230],
+      "rot": 2,
+      "params": {},
+      "text": "q2"
+    },
+    {
+      "id": "NL11",
+      "kind": "label",
+      "at": [360, 260],
+      "rot": 0,
+      "params": {},
+      "text": "q3"
+    },
+    {
+      "id": "NL12",
+      "kind": "label",
+      "at": [460, 250],
+      "rot": 2,
+      "params": {},
+      "text": "q3"
+    },
+    {
+      "id": "NL13",
+      "kind": "label",
+      "at": [500, 420],
+      "rot": 2,
+      "params": {},
+      "text": "q3"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "a": [180, 180],
+      "b": [240, 180]
+    },
+    {
+      "id": "w2",
+      "a": [240, 160],
+      "b": [220, 160]
+    },
+    {
+      "id": "w3",
+      "a": [220, 160],
+      "b": [220, 320]
+    },
+    {
+      "id": "w4",
+      "a": [220, 320],
+      "b": [240, 320]
+    },
+    {
+      "id": "w5",
+      "a": [240, 280],
+      "b": [220, 280]
+    },
+    {
+      "id": "w6",
+      "a": [240, 300],
+      "b": [220, 300]
+    }
+  ],
+  "sim": {
+    "speed": 0.01
+  },
+  "notes": [
+    {
+      "id": "title",
+      "kind": "text",
+      "at": [74, 63],
+      "text": "Logic analyser on a binary counter",
+      "size": 24,
+      "color": "grey"
+    }
+  ],
+  "geometry": 9
+}

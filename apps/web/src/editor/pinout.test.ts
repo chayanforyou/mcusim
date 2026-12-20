@@ -86,13 +86,17 @@ describe("files saved before package pinouts", () => {
       const raw = oldFile(id);
       expect(raw.geometry).toBeUndefined();
       const s = parseSchematic(raw);
-      // Microcontrollers are marked, nothing else changes.
-      s.parts.forEach((p, i) => {
+      // Microcontrollers are marked, nothing else changes but the removed oscilloscope part
+      // and what led only to it (legacyInstruments.ts).
+      const byId = new Map(raw.parts.map((p) => [p.id, p]));
+      for (const p of s.parts) {
         const { pinout, ...rest } = p;
         expect(pinout).toBe(PARTS[p.kind].portsLayout ? "ports" : undefined);
-        expect(rest).toEqual(raw.parts[i]);
-      });
-      expect(s.wires).toEqual(raw.wires);
+        expect(rest).toEqual(byId.get(p.id));
+      }
+      const gone = raw.parts.filter((p) => !s.parts.some((q) => q.id === p.id)).map((p) => p.kind);
+      expect(gone.every((k) => ["scope", "label", "ground"].includes(k))).toBe(true);
+      expect(raw.wires).toEqual(expect.arrayContaining(s.wires));
       for (const p of s.parts.filter((q) => q.pinout)) {
         const d = PIC_DEVICES.find((x) => x.name === p.model);
         const ports = d ? picPins(d) : DSPIC30F2010_PINS;

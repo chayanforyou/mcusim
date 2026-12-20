@@ -1,6 +1,6 @@
 /**
  * Building blocks several example categories share: a 5 V logic supply, switch inputs and LED
- * lamps (logic, sequential), ±12 V rails, op-amp power and a scope (op amps, timers), and
+ * lamps (logic, sequential), ±12 V rails, and op-amp power (op amps, timers), and
  * `exampleOf` for terse example lists. Category files import from here, never from each other.
  */
 import type { Pt, Rot } from "@/editor/geometry";
@@ -165,7 +165,3 @@ export function rails(s: Sketch, [x, y]: Pt, volts = 12): Sketch {
 
 /** Op-amp `id` on the vcc / vee rails. */
 export const powered = (s: Sketch, id: string) => s.label(`${id}.4`, "vcc").label(`${id}.5`, "vee");
-
-/** A scope at `at` with net `b` on channel B; the caller wires channel A. */
-export const scope = (s: Sketch, at: Pt, b: string) =>
-  s.add("OSC1", "scope", at).label("OSC1.B", b).ground("OSC1.REF");

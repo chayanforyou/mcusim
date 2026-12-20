@@ -1,7 +1,8 @@
 "use client";
 
-import { Activity, Crosshair, ExternalLink, Pause, Play, Trash2, X } from "lucide-react";
+import { Activity, Crosshair, ExternalLink, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SCOPE_CHANNELS } from "@/editor/model";
 import type { TraceBuffer } from "@/engine/trace";
 import { measure, type Measurements } from "@/lib/measure";
 import { formatSI } from "@/lib/units";
@@ -40,7 +41,22 @@ export interface Trigger {
   rising: boolean;
 }
 
-export const MAX_TRACES = 6;
+/** The scope's channels; a trace's `slot` is its channel (and colour). */
+export const CHANNELS = SCOPE_CHANNELS;
+export const MAX_TRACES = CHANNELS.length;
+
+/** A channel's letter on a round badge in its colour, as its marker on the canvas shows it. */
+export function ChannelBadge({ slot }: { slot: number }) {
+  return (
+    <span
+      aria-hidden
+      className="grid size-4 shrink-0 place-items-center rounded-full font-sans text-[10px] font-bold text-surface"
+      style={{ background: `var(--trace-${slot})` }}
+    >
+      {CHANNELS[slot]}
+    </span>
+  );
+}
 
 interface Props {
   buffer: TraceBuffer;
@@ -53,8 +69,8 @@ interface Props {
   trigger?: Trigger | null;
   /** Shown when there are no traces (a few words). */
   emptyHint?: string;
-  /** Extra controls under the toolbar (a scope part's channel settings). */
-  controls?: ReactNode;
+  /** Channel and trigger settings, shown under the toolbar while its settings button is on. */
+  settings?: ReactNode;
   /** Present when the scope can move to its own window. */
   onPopOut?: () => void;
 }
@@ -88,6 +104,7 @@ export function Scope(p: Props) {
     null,
   );
   const [triggered, setTriggered] = useState<boolean | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const div = win.div ?? niceStep(p.span / DIVS_X);
   const hold = win.end !== null;
@@ -212,7 +229,9 @@ export function Scope(p: Props) {
             key={t.key}
             className="flex h-7 items-center gap-1.5 rounded-md border border-line pr-0.5 pl-2 font-mono text-xs"
             style={{ color: `var(--trace-${t.slot})` }}
+            data-channel={CHANNELS[t.slot]}
           >
+            <ChannelBadge slot={t.slot} />
             {nameOf(t)}
             {t.div ? <span className="text-muted">{formatSI(t.div, unitOf(t))}/div</span> : null}
             {t.ac && <span className="text-muted">AC</span>}
@@ -271,6 +290,15 @@ export function Scope(p: Props) {
           >
             <Crosshair size={15} />
           </IconButton>
+          {p.settings && (
+            <IconButton
+              label="Channel and trigger settings"
+              active={showSettings}
+              onClick={() => setShowSettings(!showSettings)}
+            >
+              <SlidersHorizontal size={15} />
+            </IconButton>
+          )}
           {p.onClear && (
             <IconButton label="Remove all traces" disabled={p.traces.length === 0} onClick={p.onClear}>
               <Trash2 size={15} />
@@ -283,7 +311,7 @@ export function Scope(p: Props) {
           )}
         </div>
       </div>
-      {p.controls}
+      {showSettings && p.settings}
       <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
         <div className="relative min-h-24 min-w-0 flex-1">
           <canvas
@@ -359,7 +387,10 @@ function MeasureTable(p: {
             return (
               <tr key={t.key}>
                 <td className="py-0.5 pr-2" style={{ color: `var(--trace-${t.slot})` }}>
-                  {nameOf(t)}
+                  <span className="flex items-center gap-1.5">
+                    <ChannelBadge slot={t.slot} />
+                    {nameOf(t)}
+                  </span>
                 </td>
                 {cells.map((c, i) => (
                   <td key={i} className="px-1 py-0.5 text-right whitespace-nowrap">

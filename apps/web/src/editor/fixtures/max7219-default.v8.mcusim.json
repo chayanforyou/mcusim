@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "geometry": 8,
+  "name": "max7219-default.mcusim",
+  "parts": [
+    {
+      "id": "DS1",
+      "kind": "max7219",
+      "at": [400, 300],
+      "rot": 0,
+      "params": {
+        "layout": 0,
+        "modules": 4,
+        "vcc": 5
+      }
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [1540, 340],
+      "rot": 0,
+      "params": {},
+      "text": "5v"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [1540, 320],
+      "rot": 0,
+      "params": {},
+      "text": "gnd"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [1540, 300],
+      "rot": 0,
+      "params": {},
+      "text": "din"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [1540, 280],
+      "rot": 0,
+      "params": {},
+      "text": "load"
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [1540, 260],
+      "rot": 0,
+      "params": {},
+      "text": "clk"
+    }
+  ],
+  "wires": [
+    {
+      "id": "W1",
+      "a": [1480, 340],
+      "b": [1540, 340]
+    },
+    {
+      "id": "W2",
+      "a": [1480, 320],
+      "b": [1540, 320]
+    },
+    {
+      "id": "W3",
+      "a": [1480, 300],
+      "b": [1540, 300]
+    },
+    {
+      "id": "W4",
+      "a": [1480, 280],
+      "b": [1540, 280]
+    },
+    {
+      "id": "W5",
+      "a": [1480, 260],
+      "b": [1540, 260]
+    }
+  ]
+}

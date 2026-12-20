@@ -5,7 +5,16 @@
 import { defaultParams, ownParams, PARTS, type PartKind } from "@/parts/registry";
 import { add, eq, key, onSegmentInterior, rotate, route, snap, type Pt, type Rot } from "./geometry";
 import { nextId } from "./ids";
-import type { Note, Part, Schematic, Selection, SimSettings, Wire } from "./model";
+import type {
+  LogicSettings,
+  Note,
+  Part,
+  Schematic,
+  ScopeSettings,
+  Selection,
+  SimSettings,
+  Wire,
+} from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { moveNote, nextNoteId } from "./notes";
 import { cleanWires } from "./wires";
@@ -36,6 +45,9 @@ export type Edit =
   | { type: "setLibrary"; spice: string }
   /** Replace the simulation settings (an empty object returns them all to automatic). */
   | { type: "setSim"; sim: SimSettings }
+  /** Replace the dock scope's or logic analyzer's settings (empty: back to automatic). */
+  | { type: "setScopeSettings"; settings: ScopeSettings }
+  | { type: "setLogicSettings"; settings: LogicSettings }
   | { type: "renamePart"; id: string; newId: string }
   | { type: "setName"; name: string }
   | { type: "addNote"; note: Note }
@@ -293,6 +305,13 @@ export function apply(s: Schematic, e: Edit): Schematic {
     case "setSim": {
       const next: Schematic = { ...s, sim: e.sim };
       if (Object.keys(e.sim).length === 0) delete next.sim;
+      return next;
+    }
+    case "setScopeSettings":
+    case "setLogicSettings": {
+      const key = e.type === "setScopeSettings" ? "scopeSettings" : "logicSettings";
+      const next: Schematic = { ...s, [key]: e.settings };
+      if (Object.keys(e.settings).length === 0) delete next[key];
       return next;
     }
     case "renamePart": {

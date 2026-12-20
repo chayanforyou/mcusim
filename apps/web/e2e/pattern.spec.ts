@@ -1,7 +1,10 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 
-/** Pattern generator PG1 (01 02 04 08 at 1 kHz, looping) into logic analyser LA2. */
+/**
+ * Pattern generator PG1 (01 02 04 08 at 1 kHz, looping); the file's logic analyser part LA2
+ * opens as the dock's logic channels.
+ */
 test("a pattern generator plays its table, edited from its panel", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled({ timeout: 20_000 });
@@ -18,7 +21,7 @@ test("a pattern generator plays its table, edited from its panel", async ({ page
   await page.getByRole("button", { name: "Word 0 bit D1" }).click();
   await expect(page.getByRole("button", { name: "Word 0 bit D1" })).toHaveAttribute("aria-pressed", "true");
 
-  await page.getByRole("tab", { name: "LA2" }).click();
+  await page.getByRole("tab", { name: "Logic" }).click();
   // 2 ms/div: a 20 ms window holds exactly five 4 ms passes, so duty is exact once it fills.
   await page.getByLabel("Logic time per division").selectOption("0.002");
   await page.getByRole("button", { name: "Run" }).click();

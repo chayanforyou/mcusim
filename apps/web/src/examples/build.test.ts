@@ -37,12 +37,12 @@ describe("Sketch", () => {
         .parts.filter((p) => p.kind === "label")
         .map((p) => p.rot);
     const pg = ["D0", "D7", "CLK"].map((q) => `PG1.${q}`);
-    const la = ["D0", "D7"].map((q) => `LA1.${q}`);
+    const term = ["RX", "CTS"].map((q) => `T1.${q}`);
     // Far pins of a tall pin column used to point up or down, into the part.
     expect(rots(new Sketch("t").add("PG1", "patternGen", [0, 0]).bus(pg, ["a", "b", "c"]))).toEqual([
       0, 0, 0,
     ]);
-    expect(rots(new Sketch("t").add("LA1", "logicAnalyzer", [0, 0]).bus(la, ["a", "b"]))).toEqual([2, 2]);
+    expect(rots(new Sketch("t").add("T1", "terminal", [0, 0]).bus(term, ["a", "b"]))).toEqual([2, 2]);
     // Rotated a quarter turn clockwise, the right-hand pins face down.
     expect(
       rots(new Sketch("t").add("PG1", "patternGen", [0, 0], { rot: 1 }).bus(pg, ["a", "b", "c"])),

@@ -1,7 +1,7 @@
 "use client";
 
-import { Cpu, Pause, Play, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Cpu, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TraceBuffer } from "@/engine/trace";
 import { formatSI } from "@/lib/units";
 import { niceStep, DIVS_X } from "../scope/view";
@@ -45,6 +45,8 @@ export interface LogicAnalyzerProps {
   supply?: number;
   /** Protocol decoder over the shown channels (by index); its annotations are drawn on their rows. */
   decode?(channels: Digital[], t0: number, t1: number): Annotation[];
+  /** Decoder settings, shown under the toolbar while its button is on. */
+  settings?: ReactNode;
 }
 
 const ROW = 26;
@@ -70,6 +72,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   const setTh = p.onThresholds ?? setOwnTh;
   const [div, setDiv] = useState<number | null>(null);
   const [heldEnd, setHeldEnd] = useState<number | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
   const [summary, setSummary] = useState<Summary>({ stats: {}, levels: [], notes: [] });
   const canvas = useRef<HTMLCanvasElement>(null);
   const perDiv = div ?? niceStep(p.span / DIVS_X);
@@ -210,6 +213,15 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
               {heldEnd !== null ? <Play size={15} /> : <Pause size={15} />}
             </IconButton>
           )}
+          {p.settings && (
+            <IconButton
+              label="Protocol decoder"
+              active={showSettings}
+              onClick={() => setShowSettings(!showSettings)}
+            >
+              <SlidersHorizontal size={15} />
+            </IconButton>
+          )}
           {p.onClear && (
             <IconButton label="Remove all channels" disabled={p.channels.length === 0} onClick={p.onClear}>
               <Trash2 size={15} />
@@ -217,6 +229,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
           )}
         </div>
       </div>
+      {showSettings && p.settings}
       <div className="flex min-h-0 flex-1 gap-2 overflow-y-auto">
         <ul className="shrink-0 pt-px font-mono text-xs" aria-label="Logic channels">
           {p.channels.map((n, k) => (
@@ -226,12 +239,13 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
               className="flex items-center gap-1"
               data-channel={n}
             >
-              <span className="w-5 text-right text-muted">{k}</span>
               <span
-                className="w-16 truncate"
-                title={p.labels ? `${p.labels[k]}: ${n}` : n}
-                style={{ color: `var(--trace-${k % 6})` }}
+                aria-hidden
+                className="grid size-4 shrink-0 place-items-center rounded-sm bg-probe-logic font-sans text-[10px] font-bold text-surface"
               >
+                {k}
+              </span>
+              <span className="w-16 truncate" title={p.labels ? `${p.labels[k]}: ${n}` : n}>
                 {p.labels?.[k] ?? n}
               </span>
               {p.onRemove && (
@@ -350,7 +364,7 @@ function render(
     stats[net] = edgeStats(d, Math.max(t0, buffer.start), t1);
     levels.push(levelAt(d, t1));
     const [hi, lo] = [k * ROW + 5, k * ROW + ROW - 5];
-    ctx.strokeStyle = color(`--trace-${k % 6}`);
+    ctx.strokeStyle = color("--probe-logic");
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     let level = d.start;

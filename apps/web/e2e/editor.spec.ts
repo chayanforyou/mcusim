@@ -103,3 +103,23 @@ test("imports SPICE models and offers them for matching parts", async ({ page })
   await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("myq");
   await expect(page.locator('[data-part="Q1"]')).toContainText("myq");
 });
+
+test("hovering a part draws it in the selection red, leaving it unselected", async ({ page }) => {
+  const c = await centreOf(page, "R1");
+  await page.mouse.move(c.x, c.y);
+  const r1 = page.locator('[data-part="R1"]');
+  await expect(r1).toHaveClass(/\bmarked\b/);
+  const [colour, selected] = await r1.evaluate((g) => {
+    const probe = document.createElement("div");
+    probe.style.color = "var(--selected)";
+    document.body.append(probe);
+    const red = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(g).color, red];
+  });
+  expect(colour).toBe(selected);
+  // Moving off the part clears it.
+  const canvas = (await page.getByTestId("canvas").boundingBox())!;
+  await page.mouse.move(canvas.x + 5, canvas.y + 60);
+  await expect(r1).not.toHaveClass(/\bmarked\b/);
+});

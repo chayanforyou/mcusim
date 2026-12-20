@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "name": "ujt-oscillator.mcusim",
+  "parts": [
+    {
+      "id": "V1",
+      "kind": "dcVoltage",
+      "at": [160, 280],
+      "rot": 0,
+      "params": {
+        "volts": 12
+      }
+    },
+    {
+      "id": "RE",
+      "kind": "resistor",
+      "at": [300, 140],
+      "rot": 1,
+      "params": {
+        "ohms": 47000
+      }
+    },
+    {
+      "id": "C1",
+      "kind": "capacitor",
+      "at": [300, 320],
+      "rot": 1,
+      "params": {
+        "farads": 0.000001
+      }
+    },
+    {
+      "id": "Q1",
+      "kind": "ujt",
+      "at": [400, 260],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "R2",
+      "kind": "resistor",
+      "at": [420, 140],
+      "rot": 1,
+      "params": {
+        "ohms": 470
+      }
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "at": [420, 380],
+      "rot": 1,
+      "params": {
+        "ohms": 47
+      }
+    },
+    {
+      "id": "OSC1",
+      "kind": "scope",
+      "at": [600, 320],
+      "rot": 0,
+      "params": {
+        "divA": 0,
+        "offsetA": 0,
+        "acA": 0,
+        "divB": 0,
+        "offsetB": 0,
+        "acB": 0,
+        "divC": 0,
+        "offsetC": 0,
+        "acC": 0,
+        "divD": 0,
+        "offsetD": 0,
+        "acD": 0,
+        "trigSource": 1,
+        "trigEdge": 0,
+        "trigLevel": 0
+      }
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [160, 320],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "GND2",
+      "kind": "ground",
+      "at": [300, 360],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "GND3",
+      "kind": "ground",
+      "at": [420, 420],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [300, 240],
+      "rot": 2,
+      "params": {},
+      "text": "cap"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [520, 260],
+      "rot": 2,
+      "params": {},
+      "text": "cap"
+    },
+    {
+      "id": "GND4",
+      "kind": "ground",
+      "at": [600, 420],
+      "rot": 0,
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "a": [160, 240],
+      "b": [160, 100]
+    },
+    {
+      "id": "w2",
+      "a": [160, 100],
+      "b": [300, 100]
+    },
+    {
+      "id": "w3",
+      "a": [300, 100],
+      "b": [420, 100]
+    },
+    {
+      "id": "w4",
+      "a": [300, 180],
+      "b": [300, 280]
+    },
+    {
+      "id": "w5",
+      "a": [300, 280],
+      "b": [360, 280]
+    },
+    {
+      "id": "w6",
+      "a": [420, 180],
+      "b": [420, 220]
+    },
+    {
+      "id": "w7",
+      "a": [420, 300],
+      "b": [420, 340]
+    },
+    {
+      "id": "w8",
+      "a": [420, 300],
+      "b": [520, 300]
+    }
+  ],
+  "sim": {
+    "window": 0.2,
+    "speed": 0.1
+  },
+  "notes": [
+    {
+      "id": "title",
+      "kind": "text",
+      "at": [160, 50],
+      "text": "UJT relaxation oscillator",
+      "size": 24,
+      "color": "grey"
+    },
+    {
+      "id": "caption1",
+      "kind": "text",
+      "at": [160, 464],
+      "text": "RE charges C1 until Q1 fires and empties it through R1.",
+      "size": 16,
+      "color": "grey"
+    },
+    {
+      "id": "caption2",
+      "kind": "text",
+      "at": [160, 484],
+      "text": "OSC1 shows the sawtooth on C1 (A) and the pulses on R1 (B).",
+      "size": 16,
+      "color": "grey"
+    }
+  ],
+  "geometry": 9
+}

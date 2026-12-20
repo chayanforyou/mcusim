@@ -1,102 +1,55 @@
 # mcusim
 
 An analog, digital and microcontroller circuit simulator that runs in the browser.
-The engine is Rust compiled to WebAssembly and runs in a Web Worker; the UI is Next.js.
+Draw a circuit, press Run, and watch it work, like a free electronics lab on your screen.
 
-**Status: phase 12 (sharing and polish).** The engine solves DC operating points and
-transients with a sparse LU and Newton–Raphson, checked against ngspice: R, C, L, coupled
-inductors, diode / zener / LED (SPICE diode model), BJT (Gummel–Poon), MOSFET (level 1 and EKV),
-JFET, controlled sources (E F G H), behavioural sources (B, expressions), quartz crystal, and
-macro-models for op-amps, comparators, linear regulators and the 555. SPICE `.model`, `.subckt`
-and `.param` text can be imported (File → Import SPICE); its models appear in the model list of
-matching parts, its subcircuits as Subcircuit parts. Parts come with model presets (1N4148,
-2N3904, 2N7000, LM358, TL072, NE555, 7805, ...) whose parameters can be changed per part; LEDs
-light up with their current. The editor places, moves, rotates and wires parts, names nets with
-labels, has undo/redo, autosaves to the browser (IndexedDB) and opens/saves JSON files. Run
-simulates in real time (pause, speed), colours wires by voltage and animates current. The probe
-tool (`P`) adds net voltages and part currents to the scope (hold, zoom, cursors, measurements,
-pop-out window). Edits during a run restart it from t = 0, except operating a part: push
-buttons (hold), switches and changeovers (click) and potentiometers (drag) act on the running
-simulation. Digital parts run event-driven next to the analog solver with bridged pins: gates,
-74HC/HCT and CD4000 chips (latches, flip-flops, counters, decoders, shift register, 7-segment
-decoder, analog switches), a clock, ADC, DAC and analog switch, plus a relay, 7-segment displays
-and an 8×8 LED matrix. The Logic tab is a logic analyzer over any nets (thresholds with
-hysteresis, frequency, duty, bus value). An ATmega328P (bare chip, or on an Arduino Uno board with
-its D13 LED) runs Intel HEX firmware cycle by cycle at 16 MHz: AVR CPU, GPIO with pull-ups,
-external and pin-change interrupts, timers 0/1/2 (PWM, CTC, input capture), ADC, USART, SPI,
-TWI (I²C), EEPROM, watchdog and sleep. Its pins are part of the circuit (LEDs, buttons, pots,
-other chips, a second MCU); the Serial tab shows each MCU's USART output and sends typed text.
-Load firmware from the part's properties (Load HEX…); from the Arduino IDE, Sketch → Export
-Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F2010 / 30F4013
-(CPU, Timer1, ADC, motor-control PWM, EEPROM, ports) and eleven PIC12F / PIC16F mid-range devices
-(PIC12F629/675/683, PIC16F628/628A/676/72/73/84A/877A/887: timers 0/1/2, CCP capture / compare /
-PWM, ADC, EEPROM, USART, interrupt-on-change, watchdog and sleep), both checked cycle by cycle
-against the MPLAB X simulator (mdb). Power and display parts for them: an HD44780 character LCD
-(16×2, 20×4; 4- and 8-bit, custom characters, busy flag) that shows the running firmware's
-text, a TLP250 gate driver and an IRF3205 MOSFET model. `examples/ips-inverter.mcusim` is the
-IPS inverter board (dsPIC30F2010, LCD, four TLP250s, IRF3205 H-bridge): open it and load the
-firmware HEX into U1. STM32 boards: the Blue Pill (STM32F103C8, Cortex-M3, 72 MHz) and the
-Black Pill (STM32F401CC, Cortex-M4F, 84 MHz) run ELF, BIN or HEX programs (Load program… in the
-part's properties; from PlatformIO or the Arduino STM32 core, the `firmware.elf` or `.bin`):
-clock tree and PLL, SysTick, NVIC, GPIO and EXTI, timers with PWM and capture, USART, SPI, I²C
-and the ADC. ESP8266 boards: NodeMCU, Wemos D1 mini, ESP-01 and ESP-01S run ELF or Arduino
-`.bin` programs (the `.bin` from Arduino's Export compiled binary or PlatformIO), including
-Arduino sketches on Espressif's SDK: GPIO, UART, HSPI (`SPI`), bit-banged I²C (`Wire`),
-software PWM (`analogWrite`), the ADC on A0 (`analogRead`), FRC timers, `delay()`,
-interrupts; no Wi-Fi. The ESP32 DevKit V1 (ESP32, two Xtensa LX6 CPUs with FPU) runs ELF files and esptool
-app images or merged `.bin` files, bare-metal programs and Arduino-ESP32 sketches (ESP-IDF and
-FreeRTOS on both cores): GPIO and the GPIO matrix, UARTs, timer groups, the interrupt
-matrices, the flash cache and SPI flash, 80 / 160 / 240 MHz, I²C (`Wire`), SPI2 / SPI3 (`SPI`),
-LEDC PWM (`ledcWrite`, `analogWrite`), both ADCs and the two DACs (`analogRead`, `dacWrite`);
-no Wi-Fi or Bluetooth, and not yet I2S, RMT or MCPWM. See `PLAN.md` for the roadmap.
+**[Open mcusim](https://chayanforyou.github.io/mcusim/)**
 
-Displays and modules: MAX7219 LED matrix / 7-segment modules, colour TFTs on SPI (ST7789
-2.8" including 3-wire 9-bit SPI, ILI9341 2.4"/2.8"/3.2", ST7735 1.8"), 128×64 graphic LCDs
-(KS0108, ST7920 serial), DS1307 / DS3231 real-time clocks (they start at the computer's time),
-DC motors (130, TT gear motor, RS-385), SG90 / MG996R servos, the 28BYJ-48 stepper and HUB75
-RGB LED panels. Each is drawn at its real size and shows what the firmware sends it. Sensors
-(LM35, NTC, LDR, HC-SR04, DHT11/DHT22) and solar panels have a slider for what they sense:
-drag the part while the circuit runs.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/cover-dark.png">
+  <img src="docs/cover-light.png" alt="A 555 LED flasher running in mcusim, with the capacitor and output voltages on the scope">
+</picture>
 
-Power and special parts: SCR, TRIAC, DIAC, PUT, UJT, IGBT and tunnel diode with presets of
-common parts (BT151, BT136, DB3, 2N6027, 2N2646, FGA25N120 …), IR2104 / IR2110 gate drivers,
-instrumentation amplifiers (INA128, AD620, INA333), an LF398 sample-and-hold and a VCO.
+## Try it in a minute
 
-Popular parts: type a part number (IRFZ44N, TIP122, LM324, 7809 …) in the palette's search to
-place it with its model. Drivers: Darlington transistors, ULN2003A/ULN2803A and optocouplers
-(PC817, 4N35) under "Drivers & optocouplers".
+1. Open [mcusim](https://chayanforyou.github.io/mcusim/). It works in the browser; there is
+   no account and nothing to install.
+2. Choose **File → Examples** and pick a circuit, for example _555 astable LED flasher_.
+3. Press **Run** (or `Space`). The LED blinks, the wires show voltage and current, and the
+   scope at the bottom draws the signals.
+4. Change a value, flip a switch or turn a knob, and see what happens.
 
-Instruments (palette, "Instruments"): a function generator whose panel changes the waveform,
-frequency and levels while the circuit runs; a voltmeter and ammeter (DC average or AC true RMS)
-and a frequency counter that show their reading on the part; an oscilloscope (A–D with REF,
-trigger), a logic analyser (D0–D7, with UART, SPI and I2C decoders), a virtual terminal (any
-UART pins), a pattern generator and a wattmeter, wired like real ones. Each instrument has a tab in the
-bottom dock; on a desktop it can pop out into a floating window, also by itself on Run. See
-`docs/INSTRUMENTS_PLAN.md`.
+To build your own circuit, pick a part on the left, click the canvas to place it, and drag
+from pin to pin to wire it. Press `?` for the list of shortcuts.
 
-Editor: `V` select, `W` wire, `L` net label, `P` probe, `R` rotate (also while placing a part),
-`Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
-`Ctrl+Shift+Z` undo/redo, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D` copy, cut, paste, duplicate,
-`Ctrl+A` select all, `Shift+click` add to selection; `?` lists every shortcut (⌘ works for Ctrl).
-Drag on empty canvas to box-select; pan with `Space`+drag, right- or middle-drag, or one finger on
-touch; wheel or pinch to zoom. The tool strip floats over the canvas and can be dragged; both side
-panels and the bottom dock collapse.
+## What you can do
 
-Files and sharing (File menu, Share button): a new visit starts with an empty circuit; Examples
-opens a searchable library of 179 ready circuits in 13 categories (basics to microcontrollers), each checked
-against theory in the engine; the microcontroller ones carry their own firmware source
-(`apps/web/src/examples/firmware`). Export writes the schematic as PNG, SVG or PDF.
-Share makes a link that holds the whole circuit in its `#` fragment (nothing is uploaded). Notes
-(text, boxes, arrows) can be drawn on the schematic. The chip picker lists every IC with its
-pinout. With nothing selected the right panel has the simulation settings: time window, maximum
-step, and whether the run starts from the DC operating point or from zero (capacitors empty).
-Feedback opens a form whose destination is set by `NEXT_PUBLIC_FEEDBACK_URL` (unset: it only
-copies the text).
+- **Learn and test circuits** with resistors, capacitors, coils, diodes, LEDs, transistors,
+  op-amps, the 555 timer, logic gates and common chips.
+- **Run microcontroller programs** without hardware: Arduino Uno (ATmega328P), PIC, dsPIC,
+  STM32, ESP8266 and ESP32. Load the compiled file from the Arduino IDE and the chip drives
+  the LEDs, displays and motors in your drawing.
+- **Measure like on a real bench**: click a wire with the probe tool to see it on the
+  four-channel oscilloscope or the logic analyser; add voltmeters, ammeters and a signal
+  generator.
+- **Use real modules**: LCD and TFT screens, LED matrices, motors, servos, sensors and clocks
+  that show what your program sends them.
+- **Start from 179 ready examples**, from Ohm's law to an Arduino LED matrix clock.
+- **Keep and share your work**: it saves itself in the browser, exports as a picture or PDF,
+  and a share link carries the whole circuit. Your circuits stay on your computer.
 
-Look: one brand colour, `BRAND` in `apps/web/src/lib/brand.ts`; every accent, the logo and the
-favicon derive from it.
+Found a problem or have an idea? Use **Feedback** in the app, or open an
+[issue](https://github.com/chayanforyou/mcusim/issues).
 
-## Requirements
+The full list of parts and features is in [docs/FEATURES.md](docs/FEATURES.md).
+
+## For developers
+
+The engine is Rust compiled to WebAssembly and runs in a Web Worker; the UI is Next.js. The
+analog solver (sparse LU, Newton–Raphson) is checked against ngspice, and the microcontroller
+cores run firmware cycle by cycle.
+
+### Requirements
 
 | Tool                                             | Version | Notes                                                                         |
 | ------------------------------------------------ | ------- | ----------------------------------------------------------------------------- |
@@ -105,21 +58,21 @@ favicon derive from it.
 | Node.js                                          | 20+     | npm workspaces                                                                |
 | [ngspice](https://ngspice.sourceforge.io)        | 4+      | optional: only to regenerate golden test data                                 |
 
-## Run
+### Run
 
 ```bash
 npm install
 npm run dev        # builds the wasm engine, then starts Next.js on http://localhost:3000
 ```
 
-## Build
+### Build
 
 ```bash
 npm run build      # wasm (release) + Next.js production build
 npm run start -w web
 ```
 
-## Test and lint
+### Test and lint
 
 ```bash
 npm run check:rust # cargo fmt --check, clippy -D warnings, cargo test
@@ -130,7 +83,7 @@ npm run e2e        # production build + Playwright end-to-end tests (uses instal
 npm run format     # Prettier --write
 ```
 
-## Layout
+### Layout
 
 ```
 crates/engine-core   Rust: netlist, MNA solver, devices, kernel (no browser deps)
@@ -150,3 +103,7 @@ apps/web             Next.js app: editor (src/editor), parts (src/parts), engine
 
 More detail: `ARCHITECTURE.md`. How to contribute: `CONTRIBUTING.md`.
 Licences of dependencies: `THIRD_PARTY.md`.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).

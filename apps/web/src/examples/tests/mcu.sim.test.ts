@@ -140,12 +140,12 @@ simulates(
       };
       const sketch = example("avr-matrix-clock");
       const part = sketch.parts.find((p) => p.id === "DS1")!;
-      // An FC-16 module as drawn, unrotated: the input header (DIN) right of the board, DOUT left.
-      expect([part.params.wiring, part.rot]).toEqual([1, 0]);
+      // A generic module as drawn, unrotated: the input header (DIN) left of the board, DOUT right.
+      expect([part.params.wiring, part.rot]).toEqual([0, 0]);
       const [x0, , x1] = max7219Board(part);
       const pins = max7219Pins(part);
-      expect(pins[2][0]).toBeGreaterThan(x1);
-      expect(pins[5][0]).toBeLessThan(x0);
+      expect(pins[2][0]).toBeLessThan(x0);
+      expect(pins[5][0]).toBeGreaterThan(x1);
       /** The dots the part draws, as seen on the canvas (rot 0: part coordinates). */
       const shown = (d: DotScreen) => matrixImage(part, d.pixels);
       /** Chip `k`'s rows (k = 0 nearest DIN), as the chip holds them: bit 7 first. */
@@ -156,10 +156,10 @@ simulates(
       // Started at 07:45:58: an even second lights the colon, the next one does not.
       const lit = picture([0, 7, 4, 5], true);
       expect(shown(b.screen("DS1") as DotScreen)).toEqual(lit);
-      // Upright and in order: the chip nearest DIN holds the rightmost eight columns (the '5'),
-      // the far end of the chain the leftmost ones.
-      expect(chip(b.screen("DS1") as DotScreen, 0)).toEqual(bits(lit, 24));
-      expect(chip(b.screen("DS1") as DotScreen, 3)).toEqual(bits(lit, 0));
+      // Upright and in order: the chip nearest DIN holds the leftmost eight columns,
+      // the far end of the chain the rightmost ones (the '5').
+      expect(chip(b.screen("DS1") as DotScreen, 0)).toEqual(bits(lit, 0));
+      expect(chip(b.screen("DS1") as DotScreen, 3)).toEqual(bits(lit, 24));
       b.until(1.1);
       expect(shown(b.screen("DS1") as DotScreen)).toEqual(picture([0, 7, 4, 5], false));
     },

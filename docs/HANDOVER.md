@@ -491,3 +491,81 @@ This replaces the "Legibility" sizes of the section above. Details are in the `A
 - Still small: the package name inside a chip (8), and on the narrow 8- and 18-pin PICs the left and right names of one row come close.
 - Checks on the final tree (`final9.log`): check:rust, lint, vitest 3092 passed and 4 skipped, build, e2e 58/58, sweep 13/13; all 37 contact sheets looked at. Not viewed in a browser: the dark theme in the app, and boards that no example uses.
 - Assumed, not verified: the stub rule above is exercised only by the PIC16F887 revision-2 fixture.
+
+### Pages deploy, chip parts, MAX7219 default, blue brand (2026-12-19, after the first push)
+
+This supersedes two statements above: the brand is no longer copper `#b85a1b`, and FC-16 is no longer the MAX7219 default. Details are in the `ARCHITECTURE.md` rows of the same date.
+
+- The repository is on GitHub (`origin`, branch `main`). `npm run build:pages` makes a static export under `/mcusim` (`PAGES_BASE_PATH` in `apps/web/next.config.ts`; Cache Components are off in the export because Next does not export with them); `.github/workflows/pages.yml` deploys it. The favicon is inline in `app/layout.tsx` (the `app/icon.ts` route could not be exported).
+- New parts beside the boards: `stm32f103c8` (LQFP-48), `esp12f`, `esp32wroom`, drawn as two-sided boxes with the real pad numbers; they share the boards' engine bridge. Assumed: all three pinouts are written from memory, not checked against the datasheets; supply currents and the STM32 reset pull-up too. Not modelled: VBAT, VDDA/VSSA, BOOT0, the ESP flash pads, the ESP-12F LED.
+- The two "soon" palette placeholders are gone.
+- MAX7219: new dot-matrix parts default to the Generic wiring (DIN left, DOUT right). Geometry 9: a file of revision 5 to 8 without the setting stays FC-16. `avr-matrix-clock` uses Generic; its firmware (`matrix.c`) now sends the rightmost matrix first and no longer suits FC-16.
+- `BRAND` is `#0771FA`; light `--accent` is the brand mixed 97 % with black so white text on it passes AA (4.76:1, calculated). `--pin-lead` is fixed copper (`#71350c` light, `#c16b39` dark) and does not follow the brand.
+
+### Red selection and hover, wire picking, net label shape (2026-12-19, not committed)
+
+Details are in the `ARCHITECTURE.md` rows "Selection and hover in red on the whole canvas" and "Net label: small flag, name outside".
+
+- Selected and hovered items are red (`--selected`: `#d11a1a` light, `#ff5a5a` dark; contrast calculated, not measured). The class `marked` (`MARKED` in `parts/symbols.tsx`) points `--part`, `--pin-lead`, `--pin`, `--muted`, `--faint`, `--wire` and `--note-ink` at it, so parts, wires (`components/WireLine.tsx`), net labels and notes all follow. State fills (LED glow, screens) keep their colours. Export strips the class (`lib/export/dom.ts`).
+- Hover is one state in `EditorCanvas` (mouse and pen only, select tool, no gesture). While running, operable parts (buttons, switches, sliders) do not hover.
+- Still accent: the marquee, the wire being drawn, the wire tool's cursor ring, the ghost of a part being placed.
+- Picking is `components/pick.ts`, used by click and hover. Order: operable part while running; a part's drawn body or pin end; a wire within 6 px (inside a part's padded area: the smaller of 6 px and 10 units); the padded area's part; a note. The padded rect carries `data-hit-pad`. Before, the padded area always beat wires, so a wire beside a part could not be picked (`e2e/wire-pick.spec.ts`).
+- Net label (`parts/netFlag.ts`): an empty 20×12 flag at the pin, the name outside it at 11, never cut. Vertical labels keep turned text. The pin did not move, so there is no geometry revision; the netlists of all 179 examples are unchanged. `bodyCorners` now covers the name; the marquee takes a label only when its name is inside too. The shrink and ellipsis of long names are gone.
+- Re-laid for the new label: voltage-divider, rc-time-constant, rc-lowpass, zener-regulator, common-emitter, opamp-inverting, schmitt-trigger, astable-555, charge-pump-doubler, triac-dimmer (one wire added), ultrasonic-distance, pic-pwm-filter, ips-inverter (parts moved apart).
+- A wire colour `#428919` and a label colour `#426EFA` were tried and reverted at the owner's request.
+- Checks on the final tree (`final16.log`): check:rust, lint, vitest 3156 passed and 4 skipped, build, e2e 65/65, build:pages, sweep 13/13; all 37 contact sheets looked at. Wire hover and select were tried in the built-in browser on the exported build (dark theme, `avr-blink`), before the label change.
+- Not verified: hover on notes and labels in a browser, the light theme in a browser, touch devices. Weak spot: in `regulator-dropout` two `o_ldo` names sit side by side with a small gap.
+- Left in place: a `text-accent` replacement in `lib/export/dom.ts` that no longer matches anything; the ips-inverter exception in `examples.test.ts` was not re-checked.
+
+## Palette icons, stored probes, instrument parts removed, house schematic style (2026-12-19, not committed)
+
+Verified by `check:rust`, lint, vitest (3814 passed, 4 skipped), build, e2e (66), the example
+sweep (13 specs, 179 examples) and `build:pages`; every sweep picture was looked at.
+
+- **Palette icons**: 24 px box, 1.5 px stroke; schematic symbols are framed on the body
+  (`parts/iconFrame.ts`, generated table `parts/iconFrames.ts`, regenerate with
+  `UPDATE_ICON_FRAMES=1 npx vitest run src/parts/iconFrames.test.ts`).
+- **Left panel**: always shown on wide screens; the "Parts" toolbar button exists only where
+  the palette is a drawer (narrow screens).
+- **Lit LED**: the symbol's triangle is filled with the LED's own colour.
+- **Fit on open**: 28 px screen margin, at most 150 %.
+- **Probes are stored in the file**: `Schematic.probes` (scope, channels A to D, at most 4) and
+  `Schematic.logic` (logic analyser, 16 channels), with `scopeSettings` and `logicSettings`.
+  The canvas shows a round lettered marker per scope channel and a square numbered marker per
+  logic channel (`components/ProbeMarkers.tsx`). The dock opens on Logic if the file has logic
+  channels, else on Scope if it has probes.
+- **Removed: the `scope` and `logicAnalyzer` part kinds.** Their settings (trigger, V/div,
+  offset, coupling, decoders, thresholds) are in the dock (`components/DockSettingsBars.tsx`).
+  Old files are migrated on load (`editor/legacyInstruments.ts`); the migration drops the REF
+  input, floating instrument windows and a second instrument's settings.
+  `docs/INSTRUMENTS_PLAN.md` still describes the removed parts.
+- **House schematic style, all 179 examples**: one source at the left, a supply rail wire along
+  the top, a ground symbol under each grounded pin, title of size 24, one or two `caption`
+  lines under the circuit, stored probes or logic channels. `layout.test.ts` checks this for
+  every example (`style <id>`). An example may keep supply net labels by stating why in
+  `Example.supplyLabels`: all MCU and IPS examples, ten op-amp examples (feedback loops round
+  V+), six sequential chip examples, `led-bar-graph`, `half-bridge`,
+  `opamp-relaxation-oscillator`.
+- **Changed behaviour to know**: the relay in `relay-driver` and `relay-flasher-555` is turned
+  half a turn, so its coil pins are swapped (the coil is not polarised); MCU examples with a
+  bus now open on the Logic tab (`avr-serial-echo` included); `ultrasonic-distance` window is
+  120 ms; `divide-by-two` and `led-chaser-4017` lost an unused V1.
+- **Assumed, not verified**: dark theme of the re-laid examples; only about 20 of the 179 were
+  run with traces checked by eye. `switchInputs` is duplicated in `logic.ts` and
+  `sequential.ts` (candidate for `kit.ts`).
+
+## Feedback as a GitHub issue, About dialog, short README (2026-12-20, not committed)
+
+Verified by `check:rust`, lint, vitest (3819 passed, 4 skipped), build, e2e (68) and `build:pages`.
+
+- **Feedback** (dock bar): kind (Bug, Idea, Question, Other), optional title and message; Send
+  opens GitHub's prefilled new-issue page in a new tab (`lib/feedback.ts`, URL kept under 7000
+  characters). The app sends nothing. Removed: the contact field, the copy button and the
+  `NEXT_PUBLIC_FEEDBACK_URL` setting with its mail and form targets.
+- **About** (top bar, before the panel toggle; File menu on phones): version, maker name and
+  GitHub handle, repository and issue links, engine state. Project constants live in
+  `lib/project.ts`. `components/Modal.tsx` is the shared frame of these two dialogs only.
+- **README** is now a short overview with a cover picture that follows GitHub's theme (`docs/cover-light.png`, `docs/cover-dark.png`); the former long feature text moved
+  unchanged to `docs/FEATURES.md`.
+- **Assumed, not verified**: a real issue submission on GitHub (labels for users without triage
+  rights, the URL length limit).

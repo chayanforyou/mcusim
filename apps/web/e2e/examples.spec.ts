@@ -112,3 +112,44 @@ test("every card shows a drawn preview once scrolled into view", async ({ page }
   await last.scrollIntoViewIfNeeded();
   await expect(last.locator("svg [data-part]").first()).toBeAttached();
 });
+
+test("an example opens filling the canvas, with its probes on the scope", async ({ page }) => {
+  const scopeTab = page.getByRole("tab", { name: /^Scope/ });
+  await openExamples(page);
+  await page.getByRole("dialog", { name: "Examples" }).getByRole("searchbox").fill("555 astable LED flasher");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("File name")).toHaveValue("astable-555");
+  // The dock shows the example's stored probes.
+  await expect(scopeTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("cell", { name: "V(cap)", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "V(out)", exact: true })).toBeVisible();
+
+  // Fitted: the drawing reaches within a small margin of the free canvas's limiting side.
+  const canvas = (await page.getByTestId("canvas").boundingBox())!;
+  // Floating chrome: the tool strip at the top, the zoom buttons at the bottom.
+  const chrome = await page
+    .locator("[data-canvas-chrome]")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]));
+  const [stripBottom, zoomTop] = [Math.min(...chrome.map((c) => c[1])), Math.max(...chrome.map((c) => c[0]))];
+  const boxes = await page
+    .locator("[data-part], [data-note]")
+    .evaluateAll((els) =>
+      els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]),
+    );
+  const [top, bottom] = [Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[3]))];
+  const [left, right] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[2]))];
+  expect(top).toBeGreaterThan(stripBottom);
+  expect(left).toBeGreaterThan(canvas.x);
+  expect(right).toBeLessThan(canvas.x + canvas.width);
+  expect(bottom).toBeLessThan(zoomTop);
+  const free = { w: canvas.width, h: zoomTop - stripBottom };
+  expect(Math.max((right - left) / free.w, (bottom - top) / free.h)).toBeGreaterThan(0.75);
+
+  // Another example without probes starts with an empty scope (nothing carried over).
+  await openExamples(page);
+  await page.getByRole("dialog", { name: "Examples" }).getByRole("searchbox").fill("Voltage divider");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("File name")).toHaveValue("voltage-divider");
+  await scopeTab.click();
+  await expect(page.getByRole("cell", { name: "V(cap)", exact: true })).toHaveCount(0);
+});

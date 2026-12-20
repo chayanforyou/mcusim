@@ -116,11 +116,15 @@ describe("connector pins", () => {
     if (board) expect(names.length).toBe(pins.length);
   });
 
-  // Every microcontroller package (each PIC model) and its old port-only box, at full name size.
+  // Every microcontroller package (each PIC model) and its old port-only box, at full name size;
+  // the STM32 chip and ESP modules came after the port-only boxes, so only as packages.
   const MCUS: Part[] = [
-    ...["atmega328p", "dspic30f2010", "dspic30f4013"].map((kind) => partOf(kind as PartKind)),
-    ...PIC_DEVICES.map((d) => ({ ...partOf("picmid"), model: d.name })),
-  ].flatMap((p) => [p, { ...p, pinout: "ports" as const }]);
+    ...[
+      ...["atmega328p", "dspic30f2010", "dspic30f4013"].map((kind) => partOf(kind as PartKind)),
+      ...PIC_DEVICES.map((d) => ({ ...partOf("picmid"), model: d.name })),
+    ].flatMap((p) => [p, { ...p, pinout: "ports" as const }]),
+    ...(["stm32f103c8", "esp12f", "esp32wroom"] as const).map(partOf),
+  ];
   it.each(MCUS.map((p) => [`${p.model ?? p.kind}${p.pinout ? " (ports)" : ""}`, p] as const))(
     "%s: pin names at PIN.name, clear of each other",
     (_, part) => {

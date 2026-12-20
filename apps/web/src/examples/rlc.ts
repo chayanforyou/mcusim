@@ -16,39 +16,27 @@ interface Rung extends PartOptions {
 }
 
 /**
- * A source at [100, 200] feeding series parts along the top rail (y 120) and
- * shunts down to the bottom rail (y 320); the nets in `probes` go to scope
- * channels A, B, C by label. The input net is "in".
+ * A source at [100, 200] feeding series parts along the top rail (y 120) and shunts down to
+ * their own grounds; the scope shows the nets in `probes` (labels). The input net is "in".
  */
 function ladder(name: string, source: Rung, rungs: Rung[], probes: string[]): Sketch {
   const { id: src, kind, ...so } = source;
-  const s = new Sketch(name).add(src, kind, [100, 200], so).wire(`${src}.1`, [100, 120]);
-  const bottom: [number, number][] = [];
+  const s = new Sketch(name).add(src, kind, [100, 200], so).wire(`${src}.1`, [100, 120]).ground(`${src}.2`);
   let [x, wasShunt] = [100, false];
   for (const { id, kind, shunt, node, ...o } of rungs) {
     if (shunt) {
       x += wasShunt ? 80 : 40;
       s.add(id, kind, [x, 200], { ...o, rot: 1 })
         .wire([x - (wasShunt ? 80 : 40), 120], [x, 120], `${id}.1`)
-        .wire(`${id}.2`, [x, 320]);
+        .ground(`${id}.2`);
       if (node) s.label([x, 120], node, 3);
-      bottom.push([x, 320]);
     } else {
       s.add(id, kind, [x + 120, 120], o).wire([x, 120], `${id}.1`);
       x += 160;
     }
     wasShunt = !!shunt;
   }
-  const scope = x + 200;
-  return s
-    .add("OSC1", "scope", [scope, 220])
-    .wire(`${src}.2`, [100, 320], ...bottom, [scope, 320], "OSC1.REF")
-    .label([100, 120], "in", 3)
-    .bus(
-      probes.map((_, k) => `OSC1.${"ABC"[k]}`),
-      probes,
-    )
-    .ground([160, 320]);
+  return s.label([100, 120], "in", 3).probes(...probes);
 }
 
 const fg = (params: Record<string, number>): Rung => ({ id: "FG1", kind: "funcGen", params });
@@ -64,7 +52,7 @@ const part = (id: string, kind: PartKind, params: Record<string, number>, shunt?
   ...(shunt !== undefined ? { shunt: true, node: shunt || undefined } : {}),
 });
 
-/** A sine source into a transformer with a resistive load; scope on both windings. */
+/** A sine source into a transformer with a resistive load; the scope on both windings. */
 function transformer(
   name: string,
   volts: number,
@@ -76,17 +64,15 @@ function transformer(
     .add("V1", "sineVoltage", [100, 200], { params: { amplitude: volts, freq } })
     .add("T1", "transformer", [260, 200], { params: t })
     .add("R1", "resistor", [420, 200], { rot: 1, params: { ohms: load } })
-    .add("OSC1", "scope", [620, 200])
     .wire("V1.1", "T1.primary +")
-    .wire("V1.2", "T1.primary −")
+    .ground("V1.2")
+    .ground("T1.primary −")
     .wire("T1.secondary +", "R1.1")
-    .wire("T1.secondary −", "R1.2")
+    .ground("T1.secondary −")
+    .ground("R1.2")
     .label([160, 160], "pri", 3)
     .label([360, 160], "sec", 3)
-    .bus(["OSC1.A", "OSC1.B"], ["pri", "sec"])
-    .ground([160, 240])
-    .ground([360, 240])
-    .ground("OSC1.REF")
+    .probes("pri", "sec")
     .settings({ window: 40e-3 });
 }
 
@@ -100,6 +86,10 @@ export const RLC: Example[] = [
     keywords: "capacitor tau exponential step response pulse oscilloscope",
     level: "basic",
     tags: ["rc", "capacitor", "scope"],
+    caption: [
+      "V1 steps between 0 V and 5 V; C1 charges and discharges through R1.",
+      "After one time constant, RC = 1 ms, it has covered 63 % of the step.",
+    ],
     build: () =>
       new Sketch("rc-time-constant.mcusim")
         .add("V1", "pulseVoltage", [100, 200], {
@@ -107,16 +97,13 @@ export const RLC: Example[] = [
         })
         .add("R1", "resistor", [220, 120], { params: { ohms: 10e3 } })
         .add("C1", "capacitor", [300, 200], { rot: 1, params: { farads: 100e-9 } })
-        .add("OSC1", "scope", [480, 200])
         .wire("V1.1", [100, 120], "R1.1")
         .wire("R1.2", [300, 120], "C1.1")
-        .wire([100, 120], [100, 80], [360, 80], [360, 140], "OSC1.A")
-        .wire([300, 120], [340, 120], [340, 180], "OSC1.B")
-        .wire("V1.2", [100, 320], [300, 320], [480, 320], "OSC1.REF")
-        .wire("C1.2", [300, 320])
-        .ground([200, 320])
-        .label([100, 120], "in")
-        .label([300, 120], "cap")
+        .ground("V1.2")
+        .ground("C1.2")
+        .label([100, 120], "in", 2)
+        .label([300, 120], "cap", 3)
+        .probes("in", "cap")
         .done(),
   },
   {
@@ -128,21 +115,22 @@ export const RLC: Example[] = [
     keywords: "filter cutoff corner frequency attenuation phase function generator oscilloscope",
     level: "basic",
     tags: ["filter", "rc", "scope"],
+    caption: [
+      "R1 and C1 pass low frequencies; the corner is about 1 kHz.",
+      "At 1 kHz the output is 0.7 of the input and lags it by 45°: change FG1's frequency.",
+    ],
     build: () =>
       new Sketch("rc-lowpass.mcusim")
         .add("FG1", "funcGen", [100, 200], { params: { freq: 1e3, amplitude: 1 } })
         .add("R1", "resistor", [220, 120], { params: { ohms: 1.6e3 } })
         .add("C1", "capacitor", [300, 200], { rot: 1, params: { farads: 100e-9 } })
-        .add("OSC1", "scope", [480, 200])
         .wire("FG1.out", [100, 120], "R1.1")
         .wire("R1.2", [300, 120], "C1.1")
-        .wire([100, 120], [100, 80], [360, 80], [360, 140], "OSC1.A")
-        .wire([300, 120], [340, 120], [340, 180], "OSC1.B")
-        .wire("FG1.com", [100, 320], [300, 320], [480, 320], "OSC1.REF")
-        .wire("C1.2", [300, 320])
-        .ground([200, 320])
-        .label([100, 120], "in")
-        .label([300, 120], "out")
+        .ground("FG1.com")
+        .ground("C1.2")
+        .label([100, 120], "in", 2)
+        .label([300, 120], "out", 3)
+        .probes("in", "out")
         .done(),
   },
   {
@@ -154,26 +142,30 @@ export const RLC: Example[] = [
     keywords: "capacitance microfarad time constant charge speed tau compare",
     level: "basic",
     tags: ["capacitor", "rc", "scope"],
+    caption: [
+      "One step charges C1, C2 and C3, each through 1 kΩ.",
+      "Ten times the capacitance takes ten times as long to charge.",
+    ],
     build: () => {
-      const s = new Sketch("capacitor-sizes.mcusim").add("V1", "pulseVoltage", [100, 200], {
-        params: { v1: 0, v2: 5, period: 1, width: 0.5, rise: 1e-6, fall: 1e-6 },
-      });
+      const s = new Sketch("capacitor-sizes.mcusim")
+        .add("V1", "pulseVoltage", [100, 200], {
+          params: { v1: 0, v2: 5, period: 1, width: 0.5, rise: 1e-6, fall: 1e-6 },
+        })
+        .wire("V1.1", [100, 120])
+        .ground("V1.2");
       const xs = [240, 360, 480];
       const nets = ["c10", "c47", "c100"];
       [10e-6, 47e-6, 100e-6].forEach((farads, k) => {
         const x = xs[k];
         s.add(`R${k + 1}`, "resistor", [x, 200], { rot: 1, params: { ohms: 1e3 } })
           .add(`C${k + 1}`, "capacitor", [x, 320], { rot: 1, params: { farads } })
-          .wire(k ? [xs[k - 1], 120] : "V1.1", [x, 120], `R${k + 1}.1`)
+          .wire([k ? xs[k - 1] : 100, 120], [x, 120], `R${k + 1}.1`)
           .wire(`R${k + 1}.2`, [x, 260], `C${k + 1}.1`)
-          .wire(`C${k + 1}.2`, [x, 400])
+          .ground(`C${k + 1}.2`)
           .label([x, 260], nets[k]);
       });
       return s
-        .add("OSC1", "scope", [720, 260])
-        .wire("V1.2", [100, 400], ...xs.map((x): [number, number] => [x, 400]), [720, 400], "OSC1.REF")
-        .bus(["OSC1.A", "OSC1.B", "OSC1.C"], nets)
-        .ground([170, 400])
+        .probes(...nets)
         .settings({ window: 1 })
         .done();
     },
@@ -187,6 +179,10 @@ export const RLC: Example[] = [
     keywords: "inductor coil time constant current rise l/r step response",
     level: "intermediate",
     tags: ["inductor", "rl", "scope"],
+    caption: [
+      "L1 holds the current back after each step: it rises over L / R = 1 ms.",
+      "R1's voltage on the scope is the current times 100 Ω.",
+    ],
     build: () =>
       ladder(
         "rl-circuit.mcusim",
@@ -206,6 +202,10 @@ export const RLC: Example[] = [
     keywords: "filter cutoff corner frequency coupling capacitor phase lead bass cut",
     level: "intermediate",
     tags: ["filter", "rc", "scope"],
+    caption: [
+      "C1 and R1 pass high frequencies and block DC; the corner is 160 Hz.",
+      "At 100 Hz the output is about half the input and leads it. Try FG1 at 1 kHz.",
+    ],
     build: () =>
       ladder(
         "rc-highpass.mcusim",
@@ -225,6 +225,10 @@ export const RLC: Example[] = [
     keywords: "integrate square to triangle ramp averaging time constant",
     level: "intermediate",
     tags: ["rc", "integrator", "scope"],
+    caption: [
+      "RC is five times the square wave's period, so C1 only ramps a little each half.",
+      "The output is a small triangle: the input integrated.",
+    ],
     build: () =>
       ladder(
         "rc-integrator.mcusim",
@@ -244,6 +248,10 @@ export const RLC: Example[] = [
     keywords: "differentiate edge detector spike pulse time constant",
     level: "intermediate",
     tags: ["rc", "edges", "scope"],
+    caption: [
+      "RC is short, so only the input's edges get through C1.",
+      "The output spikes to +5 V on each rise and −5 V on each fall.",
+    ],
     build: () =>
       ladder(
         "rc-differentiator.mcusim",
@@ -263,6 +271,10 @@ export const RLC: Example[] = [
     keywords: "second order low pass cascade filter attenuation roll off 40 db",
     level: "intermediate",
     tags: ["filter", "rc", "scope"],
+    caption: [
+      "Two RC low-pass stages in a row; the second barely loads the first.",
+      "At 5 kHz mid keeps 30 % of the input and out only about 9 %.",
+    ],
     build: () =>
       ladder(
         "two-stage-rc-filter.mcusim",
@@ -287,6 +299,10 @@ export const RLC: Example[] = [
     keywords: "capacitor divider ac ratio reactance attenuator",
     level: "intermediate",
     tags: ["capacitor", "divider", "ac"],
+    caption: [
+      "C1 and C2 divide the sine by C1 / (C1 + C2), in phase, at any frequency.",
+      "R1 only gives the middle a DC path.",
+    ],
     build: () =>
       ladder(
         "capacitive-divider.mcusim",
@@ -310,6 +326,10 @@ export const RLC: Example[] = [
     keywords: "resonance resonant frequency series lc quality factor bandwidth tuned",
     level: "advanced",
     tags: ["filter", "resonance", "rlc"],
+    caption: [
+      "L1 and C1 resonate at 5 kHz, where the whole input reaches R1.",
+      "Set FG1 to 2.5 kHz and only a fifth gets through.",
+    ],
     build: () =>
       ladder(
         "rlc-bandpass.mcusim",
@@ -333,6 +353,10 @@ export const RLC: Example[] = [
     keywords: "mains 230 v turns ratio winding primary secondary isolation",
     level: "intermediate",
     tags: ["transformer", "ac", "mains"],
+    caption: [
+      "T1 steps 230 V RMS mains down 20:1, to about 11.5 V RMS across R1.",
+      "Change the turns ratio to get another voltage.",
+    ],
     build: () => transformer("transformer-step-down.mcusim", 325, 50, { lp: 10, ratio: 0.05 }, 100).done(),
   },
   {
@@ -344,6 +368,10 @@ export const RLC: Example[] = [
     keywords: "boost voltage turns ratio winding primary secondary",
     level: "intermediate",
     tags: ["transformer", "ac", "ratio"],
+    caption: [
+      "T1 steps a 10 V peak sine up ten times, less what its windings lose.",
+      "The voltage goes up ten times and the current comes down ten times.",
+    ],
     build: () => transformer("transformer-step-up.mcusim", 10, 50, { lp: 1, ratio: 10 }, 10e3).done(),
   },
   {
@@ -356,6 +384,10 @@ export const RLC: Example[] = [
     level: "intermediate",
     tags: ["bridge", "resistor", "measure"],
     hint: "Drag RV1 until the voltmeter reads zero",
+    caption: [
+      "R1 and R3 form one divider, R2 and RV1 the other; VM1 reads the difference.",
+      "It reads zero when RV1 equals R3, the unknown.",
+    ],
     build: () =>
       new Sketch("wheatstone-bridge.mcusim")
         .add("V1", "dcVoltage", [100, 260], { params: { volts: 10 } })
@@ -371,10 +403,12 @@ export const RLC: Example[] = [
         .wire([260, 260], "VM1.1")
         .wire([500, 260], "VM1.2")
         .wire("RV1.wiper", [540, 360], "RV1.end 2")
-        .wire("V1.2", [100, 400], [260, 400], [500, 400])
-        .wire("R3.2", [260, 400])
-        .wire("RV1.end 2", [500, 400])
-        .ground([180, 400])
+        .ground("V1.2")
+        .ground("R3.2")
+        .ground("RV1.end 2")
+        .label([300, 260], "a", 3)
+        .label([460, 260], "b", 3)
+        .probes("a", "b")
         .done(),
   },
   {
@@ -386,6 +420,10 @@ export const RLC: Example[] = [
     keywords: "damped oscillation overshoot step response underdamped critical damping resonance",
     level: "intermediate",
     tags: ["rlc", "resonance", "scope"],
+    caption: [
+      "The step makes L1 and C1 swap energy: C1 overshoots and rings at 1.6 kHz.",
+      "Raise R1 to 200 Ω (critical damping) and the ringing stops.",
+    ],
     build: () =>
       ladder(
         "rlc-ringing.mcusim",

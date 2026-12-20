@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, AudioWaveform, Binary, Cpu, SquareTerminal, type LucideIcon } from "lucide-react";
+import { AudioWaveform, Binary, SquareTerminal, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { PanelLayout, Part, Schematic } from "@/editor/model";
 import type { TraceBuffer } from "@/engine/trace";
@@ -9,7 +9,7 @@ import type { InstrumentTab } from "../BottomDock";
 import { FloatingPanel } from "./FloatingPanel";
 import { FuncGenPanel } from "./FuncGenPanel";
 import { PatternPanel } from "./PatternPanel";
-import { LogicPanel, ScopePanel, wiredNets } from "./ScopePanels";
+import { wiredNets } from "./wiredNets";
 import { terminalTx } from "@/parts/terminal";
 import { pumpTerminal, TerminalPanel, termSession } from "./TerminalPanel";
 
@@ -25,8 +25,6 @@ export interface InstrumentContext {
   nets: Record<string, string[]>;
   /** The live run's samples. */
   buffer: TraceBuffer;
-  /** Default visible time span (simulated seconds). */
-  span: number;
 }
 
 /** Parts with a panel of their own, and how to draw it. */
@@ -36,18 +34,6 @@ const INSTRUMENTS: Partial<
   funcGen: {
     icon: AudioWaveform,
     panel: (p, c) => <FuncGenPanel part={p} running={c.running} onSet={(k, v) => c.setParam(p.id, k, v)} />,
-  },
-  scope: {
-    icon: Activity,
-    panel: (p, c) => (
-      <ScopePanel
-        part={p}
-        nets={c.nets}
-        buffer={c.buffer}
-        span={c.span}
-        onSet={(k, v) => c.setParam(p.id, k, v)}
-      />
-    ),
   },
   patternGen: {
     icon: Binary,
@@ -64,18 +50,6 @@ const INSTRUMENTS: Partial<
     icon: SquareTerminal,
     panel: (p, c) => (
       <TerminalPanel part={p} nets={c.nets} buffer={c.buffer} running={c.running} setInput={c.setInput} />
-    ),
-  },
-  logicAnalyzer: {
-    icon: Cpu,
-    panel: (p, c) => (
-      <LogicPanel
-        part={p}
-        nets={c.nets}
-        buffer={c.buffer}
-        span={c.span}
-        onSet={(k, v) => c.setParam(p.id, k, v)}
-      />
     ),
   },
 };

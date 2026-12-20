@@ -18,6 +18,10 @@ export const POWER: Example[] = [
     keywords: "power supply 7805 regulator transformer bridge rectifier smoothing capacitor ripple mains",
     level: "intermediate",
     tags: ["7805", "rectifier", "ripple"],
+    caption: [
+      "T1 steps the mains down; the diode bridge and C1 turn it into rippling DC (raw).",
+      "U1 removes the ripple and holds the output at 5 V.",
+    ],
     build: () =>
       new Sketch("regulated-5v-supply.mcusim")
         .add("V1", "sineVoltage", [60, 240], { params: { amplitude: 325, freq: 50 } })
@@ -29,7 +33,6 @@ export const POWER: Example[] = [
         .add("C1", "capacitor", [520, 240], { rot: 1, params: { farads: 1000e-6 } })
         .add("U1", "regulator", [600, 120], { model: "7805" })
         .add("RL", "resistor", [720, 200], { rot: 1, params: { ohms: 100 } })
-        .add("OSC1", "scope", [920, 260])
         .wire("V1.1", "T1.1")
         .wire("V1.2", "T1.2")
         .ground("V1.2")
@@ -46,9 +49,7 @@ export const POWER: Example[] = [
         .ground("RL.2")
         .label([520, 120], "raw", 3)
         .label([720, 120], "out", 3)
-        .label("OSC1.A", "raw")
-        .label("OSC1.B", "out")
-        .ground("OSC1.REF")
+        .probes("raw", "out")
         .settings({ window: 0.1 })
         .done(),
   },
@@ -61,6 +62,10 @@ export const POWER: Example[] = [
     keywords: "zener pass transistor emitter follower series regulator tip31 load regulation",
     level: "intermediate",
     tags: ["zener", "transistor", "regulator"],
+    caption: [
+      "D1 holds Q1's base at 5.1 V; the emitter follows about 0.7 V lower.",
+      "Close S1 to double the load: the output barely moves.",
+    ],
     build: () =>
       new Sketch("zener-pass-transistor.mcusim")
         .add("V1", "dcVoltage", [60, 240], { params: { volts: 12 } })
@@ -78,6 +83,7 @@ export const POWER: Example[] = [
         .wire([180, 220], [260, 220], "Q1.base")
         .ground("D1.anode")
         .label([180, 220], "ref", 2)
+        .probes("ref", "out")
         .wire("Q1.emitter", "RL1.1")
         .wire("Q1.emitter", [420, 200], "S1.1")
         .wire("S1.2", "RL2.1")
@@ -97,6 +103,10 @@ export const POWER: Example[] = [
     keywords: "ldo low dropout regulator lm1117 ams1117 3.3v usb 5v headroom",
     level: "basic",
     tags: ["ldo", "regulator", "3v3"],
+    caption: [
+      "U1 makes 3.3 V for the 33 Ω load from 5 V.",
+      "Lower V1 below about 4.4 V and the output follows the input down.",
+    ],
     build: () =>
       new Sketch("ldo-3v3.mcusim")
         .add("V1", "dcVoltage", [60, 200], { params: { volts: 5 } })
@@ -117,6 +127,7 @@ export const POWER: Example[] = [
         .ground("RL.2")
         .ground("VM1.2")
         .label([520, 120], "out", 3)
+        .probes("out")
         .done(),
   },
   {
@@ -128,6 +139,10 @@ export const POWER: Example[] = [
     keywords: "dropout ldo 7805 linear regulator headroom ramp comparison",
     level: "intermediate",
     tags: ["dropout", "ldo", "7805"],
+    caption: [
+      "V1 ramps from 0 to 10 V into a 7805 (U1) and a 5 V LDO (U2).",
+      "The LDO reaches 5 V once vin passes 5.5 V; the 7805 needs about 7 V.",
+    ],
     build: () =>
       new Sketch("regulator-dropout.mcusim")
         .add("V1", "pwlVoltage", [60, 240], { text: "0 0, 2 10" })
@@ -135,7 +150,6 @@ export const POWER: Example[] = [
         .add("U2", "regulator", [200, 320], { model: "LDO 5 V" })
         .add("R1", "resistor", [320, 200], { rot: 1, params: { ohms: 100 } })
         .add("R2", "resistor", [320, 360], { rot: 1, params: { ohms: 100 } })
-        .add("OSC1", "scope", [520, 300])
         .wire("V1.1", [60, 160], [120, 160])
         .wire([120, 160], "U1.in")
         .wire([120, 160], [120, 320], "U2.in")
@@ -149,10 +163,7 @@ export const POWER: Example[] = [
         .label([120, 160], "vin", 3)
         .label([320, 160], "o7805", 3)
         .label([320, 320], "o_ldo", 0)
-        .label("OSC1.A", "vin")
-        .label("OSC1.B", "o7805")
-        .label("OSC1.C", "o_ldo")
-        .ground("OSC1.REF")
+        .probes("vin", "o7805", "o_ldo")
         .settings({ window: 2, maxStep: 2e-3 })
         .done(),
   },
@@ -165,6 +176,10 @@ export const POWER: Example[] = [
     keywords: "tl431 shunt reference voltage reference 2.5v programmable zener divider",
     level: "basic",
     tags: ["tl431", "reference", "shunt"],
+    caption: [
+      "U1 alone holds 2.495 V; R3 and R4 make U2 hold twice that.",
+      "Change V1: both outputs stay put.",
+    ],
     build: () =>
       new Sketch("tl431-reference.mcusim")
         .add("V1", "dcVoltage", [60, 240], { params: { volts: 12 } })
@@ -191,6 +206,7 @@ export const POWER: Example[] = [
         .ground("VM2.2")
         .label("VM1.1", "ref1", 3)
         .label("VM2.1", "ref2", 3)
+        .probes("ref1", "ref2")
         .done(),
   },
   {
@@ -202,6 +218,7 @@ export const POWER: Example[] = [
     keywords: "buck converter step down smps switching regulator pwm inductor schottky mosfet duty",
     level: "advanced",
     tags: ["buck", "smps", "pwm"],
+    caption: ["Q1 chops 12 V; L1 and C1 average it to about 5.2 V.", "Change FG1's duty to move the output."],
     build: () =>
       new Sketch("buck-converter.mcusim")
         .add("V1", "dcVoltage", [-80, 240], { params: { volts: 12 } })
@@ -211,7 +228,6 @@ export const POWER: Example[] = [
         .add("L1", "inductor", [340, 240], { params: { henries: 100e-6 } })
         .add("C1", "capacitor", [420, 300], { rot: 1, params: { farads: 47e-6 } })
         .add("RL", "resistor", [500, 280], { rot: 1, params: { ohms: 10 } })
-        .add("OSC1", "scope", [700, 300])
         .wire("V1.1", [-80, 120], "Q1.drain")
         .ground("V1.2")
         .wire("FG1.out", "Q1.gate")
@@ -226,9 +242,7 @@ export const POWER: Example[] = [
         .ground("RL.2")
         .label("L1.1", "sw", 3)
         .label("RL.1", "out", 3)
-        .label("OSC1.A", "sw")
-        .label("OSC1.B", "out")
-        .ground("OSC1.REF")
+        .probes("sw", "out")
         .settings({ window: 5e-3, maxStep: 0.2e-6, start: "zero", speed: "max" })
         .done(),
   },
@@ -241,6 +255,10 @@ export const POWER: Example[] = [
     keywords: "boost converter step up smps switching regulator pwm inductor schottky mosfet duty",
     level: "advanced",
     tags: ["boost", "smps", "pwm"],
+    caption: [
+      "Q1 stores energy in L1; D1 passes it on above the input, about 9.6 V.",
+      "Change FG1's duty to move the output.",
+    ],
     build: () =>
       new Sketch("boost-converter.mcusim")
         .add("V1", "dcVoltage", [-80, 240], { params: { volts: 5 } })
@@ -250,7 +268,6 @@ export const POWER: Example[] = [
         .add("D1", "diode", [300, 120], { model: "1N5819" })
         .add("C1", "capacitor", [400, 180], { rot: 1, params: { farads: 47e-6 } })
         .add("RL", "resistor", [480, 180], { rot: 1, params: { ohms: 47 } })
-        .add("OSC1", "scope", [680, 260])
         .wire("V1.1", [-80, 120], "L1.1")
         .ground("V1.2")
         .wire("L1.2", [220, 120])
@@ -265,9 +282,7 @@ export const POWER: Example[] = [
         .ground("RL.2")
         .label([220, 120], "sw", 3)
         .label([480, 120], "out", 3)
-        .label("OSC1.A", "sw")
-        .label("OSC1.B", "out")
-        .ground("OSC1.REF")
+        .probes("sw", "out")
         .settings({ window: 10e-3, maxStep: 0.2e-6, start: "zero", speed: "max" })
         .done(),
   },
@@ -280,6 +295,10 @@ export const POWER: Example[] = [
     keywords: "charge pump voltage doubler 555 diode capacitor switched capacitor negative supply",
     level: "intermediate",
     tags: ["555", "charge-pump", "doubler"],
+    caption: [
+      "The 555 lifts C3's lower end; D1 refills it from 9 V and D2 passes the lift on to C4.",
+      "The output settles near 15 V.",
+    ],
     build: () =>
       new Sketch("charge-pump-doubler.mcusim")
         .add("V1", "dcVoltage", [40, 240], { params: { volts: 9 } })
@@ -313,8 +332,9 @@ export const POWER: Example[] = [
         .ground("C4.2")
         .ground("RL.2")
         .ground("VM1.2")
-        .label("U1.out", "osc", 3)
+        .label([320, 220], "osc", 3)
         .label([760, 220], "out", 3)
+        .probes("osc", "out")
         .settings({ window: 50e-3, maxStep: 5e-6, start: "zero" })
         .done(),
   },
@@ -327,6 +347,10 @@ export const POWER: Example[] = [
     keywords: "optocoupler optoisolator pc817 isolation galvanic phototransistor led two supplies",
     level: "intermediate",
     tags: ["opto", "isolation", "pc817"],
+    caption: [
+      "Close S1: the LED inside U1 lights and its phototransistor turns D1 on.",
+      "Only light crosses from the 5 V side to the 12 V side.",
+    ],
     build: () =>
       new Sketch("optocoupler-isolation.mcusim")
         .add("V1", "dcVoltage", [40, 220], { params: { volts: 5 } })
@@ -346,6 +370,8 @@ export const POWER: Example[] = [
         .wire("R2.2", [680, 140], "V2.1")
         .ground("U1.E")
         .ground("V2.2")
+        // The currents on each side of the gap: in through R1, out through R2.
+        .probes("i:R1", "i:R2")
         .done(),
   },
   {
@@ -357,6 +383,10 @@ export const POWER: Example[] = [
     keywords: "ssr solid state relay ac load lamp optical isolation switching mains",
     level: "intermediate",
     tags: ["ssr", "relay", "ac"],
+    caption: [
+      "Close S1: about 8 mA into K1's input switches the 24 V AC lamp on.",
+      "No contacts and no coil; the control side stays isolated from the load.",
+    ],
     build: () =>
       new Sketch("solid-state-relay.mcusim")
         .add("V1", "dcVoltage", [40, 220], { params: { volts: 5 } })
@@ -365,7 +395,6 @@ export const POWER: Example[] = [
         .add("K1", "ssr", [360, 140])
         .add("RL", "resistor", [480, 220], { rot: 1, params: { ohms: 100 } })
         .add("V2", "sineVoltage", [640, 220], { params: { amplitude: 34, freq: 50 } })
-        .add("OSC1", "scope", [860, 260])
         .wire("V1.1", [40, 140], "S1.1")
         .wire("S1.2", "R1.1")
         .wire("R1.2", "K1.1")
@@ -377,9 +406,7 @@ export const POWER: Example[] = [
         .ground("V2.2")
         .label([640, 140], "ac", 3)
         .label("RL.1", "lamp", 0)
-        .label("OSC1.A", "ac")
-        .label("OSC1.B", "lamp")
-        .ground("OSC1.REF")
+        .probes("ac", "lamp")
         .settings({ window: 0.04 })
         .done(),
   },
@@ -392,6 +419,10 @@ export const POWER: Example[] = [
     keywords: "solar panel photovoltaic pv battery charging schottky blocking diode sunlight current",
     level: "basic",
     tags: ["solar", "battery", "diode"],
+    caption: [
+      "PV1 charges the 4.8 V pack through D1; AM1 reads the current.",
+      "Drag the sunlight slider: the current follows the light, and D1 blocks it in the dark.",
+    ],
     build: () =>
       new Sketch("solar-charger.mcusim")
         .add("PV1", "solar", [-20, 240])
@@ -407,6 +438,7 @@ export const POWER: Example[] = [
         .ground("VM1.2")
         .ground("BAT1.2")
         .label([-20, 160], "panel", 3)
+        .probes("panel", "i:AM1")
         .done(),
   },
   {
@@ -418,6 +450,10 @@ export const POWER: Example[] = [
     keywords: "battery cells series stack voltage add aa 1.5v pack",
     level: "basic",
     tags: ["battery", "series", "cells"],
+    caption: [
+      "Three 1.5 V cells stacked + to − give 4.5 V across R1.",
+      "The joins between the cells sit at 1.5 V and 3 V.",
+    ],
     build: () =>
       new Sketch("cells-in-series.mcusim")
         .add("BAT1", "battery", [120, 360], { params: { volts: 1.5 } })
@@ -436,6 +472,7 @@ export const POWER: Example[] = [
         .ground("VM1.2")
         .label([120, 300], "join1", 0)
         .label([120, 180], "join2", 0)
+        .probes("join1", "join2")
         .done(),
   },
   // Kept from before: power stages with no matching subject in the list.
@@ -448,6 +485,11 @@ export const POWER: Example[] = [
     keywords: "mosfet gate driver ir2104 bootstrap dead time pwm inverter motor buck switching",
     level: "advanced",
     tags: ["mosfet", "ir2104", "bootstrap"],
+    supplyLabels: "VCC and SD of the IR2104 sit on either side of IN; a 12 V rail wire would cross the input",
+    caption: [
+      "U1 drives Q1 and Q2 in turn from FG1's 20 kHz signal; D1 and C1 power the high side.",
+      "The 10 Ω load sees a 24 V square wave.",
+    ],
     build: () =>
       new Sketch("half-bridge.mcusim")
         .add("U1", "ir2104", [300, 240])
@@ -457,8 +499,8 @@ export const POWER: Example[] = [
         .add("D1", "diode", [300, 120], { model: "1N4148" })
         .add("C1", "capacitor", [420, 160], { rot: 1, params: { farads: 1e-6 } })
         .add("RL", "resistor", [640, 340], { rot: 1, params: { ohms: 10 } })
-        .add("V1", "dcVoltage", [80, 520], { params: { volts: 12 } })
-        .add("V2", "dcVoltage", [200, 520], { params: { volts: 24 } })
+        .add("V1", "dcVoltage", [-60, 240], { params: { volts: 12 } })
+        .add("V2", "dcVoltage", [40, 240], { params: { volts: 24 } })
         .wire("FG1.out", [160, 220], "U1.IN")
         .ground("FG1.com")
         .label("U1.VCC", "vcc")
@@ -472,14 +514,15 @@ export const POWER: Example[] = [
         .wire("C1.2", [420, 240])
         .wire("Q1.source", "Q2.drain")
         .wire("U1.LO", [400, 280], [400, 360], "Q2.gate")
-        .label("Q1.drain", "bus")
         .ground("Q2.source")
         .wire([540, 300], "RL.1")
         .ground("RL.2")
         .label("RL.1", "out")
+        .probes("out")
         .label("V1.1", "vcc")
         .ground("V1.2")
-        .label("V2.1", "bus")
+        // The 24 V bus runs along the top to Q1's drain.
+        .wire("V2.1", [40, 40], [540, 40], "Q1.drain")
         .ground("V2.2")
         .done(),
   },
@@ -492,6 +535,10 @@ export const POWER: Example[] = [
     keywords: "triac diac thyristor dimmer phase angle control ac mains lamp scr",
     level: "advanced",
     tags: ["triac", "phase", "ac"],
+    caption: [
+      "R2 charges C1 until D1 fires Q1 part way through each half cycle.",
+      "The lamp gets only the rest of the cycle: change R2 to move the firing point.",
+    ],
     build: () =>
       new Sketch("triac-dimmer.mcusim")
         .add("V1", "sineVoltage", [80, 260], { params: { amplitude: 325, freq: 50 } })
@@ -500,7 +547,6 @@ export const POWER: Example[] = [
         .add("C1", "capacitor", [360, 340], { rot: 1, params: { farads: 100e-9 } })
         .add("D1", "diac", [400, 280], { model: "DB3" })
         .add("Q1", "triac", [480, 260], { rot: 1, model: "BT136-600" })
-        .add("OSC1", "scope", [680, 300])
         .wire("V1.1", [80, 140], "RLAMP.1")
         .wire("RLAMP.2", [360, 140], [480, 140], "Q1.MT2")
         .wire("R2.1", [360, 140])
@@ -509,11 +555,9 @@ export const POWER: Example[] = [
         .wire("V1.2", [80, 420], [360, 420], [480, 420], "Q1.MT1")
         .wire("C1.2", [360, 420])
         .ground([220, 420])
-        .label([80, 140], "line")
-        .label([480, 140], "triac")
-        .label("OSC1.A", "line")
-        .label("OSC1.B", "triac")
-        .ground("OSC1.REF")
+        .label([80, 140], "line", 3)
+        .label([480, 140], "triac", 3)
+        .probes("line", "triac")
         .done(),
   },
 ];

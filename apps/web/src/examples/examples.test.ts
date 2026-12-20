@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { add, key, onSegmentInterior, rotate, type Pt } from "@/editor/geometry";
 import type { Part, Schematic } from "@/editor/model";
 import { connectivity, pinPositions } from "@/editor/netlist";
+import { probeKeys } from "@/editor/probes";
 import { parseSchematic, withGeometry } from "@/editor/storage";
 import { pinOffsets, type PartKind } from "@/parts/registry";
 import { netFlag } from "@/parts/netFlag";
@@ -130,6 +131,12 @@ describe("examples library", () => {
     it("loads back unchanged and makes a netlist without warnings", () => {
       expect(parseSchematic(JSON.stringify(withGeometry(s)))).toEqual(s);
       expect(connectivity(s).warnings).toEqual([]);
+    });
+
+    it("opens with probes and logic channels that all name a signal of the circuit", () => {
+      const { nets } = connectivity(s);
+      for (const refs of [s.probes, s.logic])
+        if (refs) expect(probeKeys(s, nets, refs)).toHaveLength(refs.length);
     });
 
     it("is drawn cleanly: no overlapping parts, no hidden joins, no loose wire ends", () => {

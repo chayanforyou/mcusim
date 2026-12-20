@@ -112,8 +112,18 @@ describe("MAX7219 module wiring (dot matrix)", () => {
   const lit = (wiring: number) =>
     matrixImage(part(wiring), pixels).flatMap((row, r) => row.flatMap((on, x) => (on ? [[r, x]] : [])));
 
-  it("new parts are FC-16 modules", () => {
-    expect(max7219.params.find((d) => d.key === "wiring")?.default).toBe(1);
+  it("new parts are generic modules (DIN on the left), listed first; FC-16 stays a choice", () => {
+    const d = max7219.params.find((d) => d.key === "wiring")!;
+    expect(d.default).toBe(0);
+    expect(d.choices?.map((c) => c.value)).toEqual([0, 1]);
+    const p = { id: "DS1", kind: "max7219" as const, at: [0, 0] as [number, number], rot: 0 as const };
+    // Without the setting (a part built in code), the drawing is the default's.
+    const rest = { ...defaultParams("max7219") };
+    delete rest.wiring;
+    expect(max7219Pins({ ...p, params: rest })).toEqual(
+      max7219Pins({ ...p, params: defaultParams("max7219") }),
+    );
+    expect(max7219Pins({ ...p, params: defaultParams("max7219") })[2][0]).toBe(0);
   });
 
   it("generic (LedControl order): chip 0 leftmost, digit d row d, bit 7 the leftmost dot", () => {

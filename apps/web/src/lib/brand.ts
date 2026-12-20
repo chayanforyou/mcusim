@@ -6,7 +6,7 @@
  * - `app/layout.tsx` draws the favicon with it.
  * Data colours (scope traces, voltage tint, run green, danger red) are separate tokens.
  */
-export const BRAND = "#b85a1b"; // copper
+export const BRAND = "#0771FA"; // blue (the owner's theme colour)
 
 /** The logo's shapes on a 32 x 32 box: a chip body, its pins, and a waveform through it. */
 export const LOGO = {

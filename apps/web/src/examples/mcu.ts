@@ -30,6 +30,11 @@ import {
 } from "./firmware";
 import { ipsExample } from "./ips";
 
+/** Why boards here take their supply by net label: their 5V / 3V3 and GND header pins are the supply. */
+const BOARD_SUPPLY = "the board powers itself; its supply header pins are named, not wired";
+/** Why bare chips take theirs by label: one supply feeds the chip, the pots and the module pins around it. */
+const CHIP_SUPPLY = "a rail around the chip would cross its pin labels; the supply is named instead";
+
 const DIR: Record<Rot, Pt> = { 0: [1, 0], 1: [0, 1], 2: [-1, 0], 3: [0, -1] };
 
 /**
@@ -97,11 +102,6 @@ function pot(s: Sketch, id: string, at: Pt, wiper: string, vcc: string, position
     .label(`${id}.end 2`, vcc, 0);
 }
 
-/** Scope `OSC1` at `at` showing net `a`. */
-function scope(s: Sketch, at: Pt, a: string): Sketch {
-  return s.add("OSC1", "scope", at).label("OSC1.A", a).ground("OSC1.REF");
-}
-
 /** A supply `V1` of `volts` on net `net`. */
 function supply(s: Sketch, at: Pt, net: string, volts = 5): Sketch {
   return s.add("V1", "dcVoltage", at, { params: { volts } }).label("V1.1", net).ground("V1.2");
@@ -155,11 +155,14 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr atmega328p blink led d13 timer firmware assembly",
     level: "basic",
     tags: ["arduino", "avr", "blink"],
+    caption: [
+      "Timer1 toggles D13 every half second, so the LED blinks at 1 Hz.",
+      "The scope shows the pin's 1 s period.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-blink.mcusim", [300, 300], AVR_BLINK_HEX, { D13: "led" });
-      return scope(led(s, 1, [660, 200], "led"), [860, 260], "led")
-        .settings({ window: 3 })
-        .done();
+      return led(s, 1, [660, 200], "led").probes("led").settings({ window: 3 }).done();
     },
   },
   {
@@ -171,11 +174,14 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr usart uart serial terminal echo 9600 baud rx tx",
     level: "intermediate",
     tags: ["arduino", "serial", "uart"],
+    caption: ["Type in the Serial tab: the Uno's USART sends each character back at 9600 baud."],
+    supplyLabels: BOARD_SUPPLY,
     build: () =>
       uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, { D0: "rx", D1: "tx" })
         .add("TERM1", "terminal", [760, 300])
         .label("TERM1.RX", "tx", 2)
         .label("TERM1.TX", "rx", 2)
+        .logic("rx", "tx")
         .done(),
   },
   {
@@ -187,6 +193,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr adc analogread pwm analogwrite timer1 potentiometer dimmer led duty",
     level: "intermediate",
     tags: ["arduino", "adc", "pwm"],
+    caption: [
+      "The ADC reads RV1 on A0 and Timer1 sets the PWM duty on D9 to match.",
+      "Drag RV1: the LED dims and the duty on the scope follows.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     hint: "Drag RV1 and watch the LED and the scope",
     build: () => {
       const s = uno("avr-pot-dimmer.mcusim", [300, 300], AVR_DIMMER_HEX, {
@@ -194,9 +205,9 @@ export const MICROCONTROLLERS: Example[] = [
         A0: "pot",
         "5V": "5v",
       });
-      pot(s, "RV1", [460, 680], "pot", "5v", 0.25);
+      pot(s, "RV1", [660, 520], "pot", "5v", 0.25);
       led(s, 1, [660, 200], "pwm", "Yellow", 220);
-      return scope(s, [860, 260], "pwm").settings({ window: 5e-3 }).done();
+      return s.probes("pwm", "pot").settings({ window: 5e-3 }).done();
     },
   },
   {
@@ -208,12 +219,19 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr lcd hd44780 1602 16x2 character display 4-bit liquidcrystal hello",
     level: "intermediate",
     tags: ["arduino", "lcd", "hd44780"],
+    caption: [
+      "RS, E and D4 to D7 drive the LCD in 4-bit mode.",
+      "Line 1 says hello; line 2 counts the seconds since reset.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () =>
       lcd16x2(
         uno("avr-lcd-hello.mcusim", [300, 400], AVR_HELLO_HEX, { ...LCD_BUS, "5V": "5v" }),
         "LCD1",
         [620, 240],
-      ).done(),
+      )
+        .logic("rs", "e", "d4", "d5", "d6", "d7")
+        .done(),
   },
   {
     id: "avr-i2c-thermometer",
@@ -224,6 +242,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr i2c twi wire ds3231 temperature sensor thermometer lcd",
     level: "intermediate",
     tags: ["arduino", "i2c", "temperature"],
+    caption: [
+      "The Uno reads the DS3231's temperature over I2C (SDA, SCL).",
+      "The LCD shows it in 0.25 °C steps.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-i2c-thermometer.mcusim", [300, 400], AVR_THERMO_HEX, {
         ...LCD_BUS,
@@ -232,7 +255,7 @@ export const MICROCONTROLLERS: Example[] = [
         "5V": "5v",
       }).add("RTC1", "rtc", [720, 520], { model: "ds3231", params: { temp: 23.75 } });
       flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2);
-      return lcd16x2(s, "LCD1", [620, 240]).done();
+      return lcd16x2(s, "LCD1", [620, 240]).logic("scl", "sda").done();
     },
   },
   {
@@ -244,6 +267,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr hc-sr04 ultrasonic distance sensor echo timer pulse width lcd",
     level: "intermediate",
     tags: ["arduino", "ultrasonic", "timer"],
+    caption: [
+      "D2 triggers the HC-SR04 and Timer1 times its echo pulse, 58.3 µs per cm.",
+      "The LCD shows the distance.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     hint: "Drag US1's distance slider while running",
     build: () => {
       const s = uno("avr-ultrasonic-range.mcusim", [300, 400], AVR_RANGE_HEX, {
@@ -253,7 +281,7 @@ export const MICROCONTROLLERS: Example[] = [
         "5V": "5v",
       }).add("US1", "hcsr04", [760, 600], { params: { cm: 100 } });
       flags(s, ["US1.VCC", "US1.Trig", "US1.Echo", "US1.Gnd"], ["5v", "trig", "echo", "0"], 1);
-      return lcd16x2(s, "LCD1", [620, 240]).done();
+      return lcd16x2(s, "LCD1", [620, 240]).logic("trig", "echo").done();
     },
   },
   {
@@ -265,6 +293,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr 74hc595 shift register spi shiftout latch led chaser knight rider",
     level: "intermediate",
     tags: ["arduino", "spi", "74hc595"],
+    caption: [
+      "The SPI shifts each pattern into the 74HC595 and a pulse on D10 latches it.",
+      "One lit LED runs back and forth.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-shift-register.mcusim", [300, 400], AVR_CHASER_HEX, {
         D10: "latch",
@@ -286,7 +319,7 @@ export const MICROCONTROLLERS: Example[] = [
           .wire(`R${k + 1}.2`, `D${k + 1}.anode`)
           .ground(`D${k + 1}.cathode`);
       });
-      return s.done();
+      return s.logic("data", "clock", "latch").done();
     },
   },
   {
@@ -298,6 +331,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr i2c twi wire eeprom memory ds1307 ram 24c02 serial terminal",
     level: "advanced",
     tags: ["arduino", "i2c", "memory"],
+    caption: [
+      "Type a line and press Enter: the Uno stores it in the DS1307's RAM over I2C,",
+      "then reads it back and prints it.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, {
         D0: "rx",
@@ -310,7 +348,9 @@ export const MICROCONTROLLERS: Example[] = [
         .add("TERM1", "terminal", [800, 240])
         .label("TERM1.RX", "tx", 2)
         .label("TERM1.TX", "rx", 2);
-      return flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2).done();
+      return flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2)
+        .logic("scl", "sda", "tx", "rx")
+        .done();
     },
   },
   {
@@ -322,6 +362,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr rtc real time clock ds1307 i2c twi bcd lcd time date",
     level: "advanced",
     tags: ["arduino", "rtc", "i2c"],
+    caption: [
+      "The Uno reads the DS1307's BCD time registers over I2C five times a second.",
+      "The LCD shows the time and date.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-rtc-clock.mcusim", [300, 400], AVR_CLOCK_HEX, {
         ...LCD_BUS,
@@ -330,18 +375,23 @@ export const MICROCONTROLLERS: Example[] = [
         "5V": "5v",
       }).add("RTC1", "rtc", [720, 520], { model: "ds1307", text: "2026-12-18 09:30:58" });
       flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2);
-      return lcd16x2(s, "LCD1", [620, 240]).done();
+      return lcd16x2(s, "LCD1", [620, 240]).logic("scl", "sda").done();
     },
   },
   {
     id: "avr-matrix-clock",
     title: "Arduino Uno LED matrix clock",
     description:
-      "Hours and minutes from a DS3231, drawn dot by dot with a 5x7 font on an FC-16 module (four chained MAX7219 8x8 matrices, DIN on the right); the colon blinks with the seconds.",
+      "Hours and minutes from a DS3231, drawn dot by dot with a 5x7 font on a 4-in-1 module (four chained MAX7219 8x8 matrices, generic wiring, DIN on the left); the colon blinks with the seconds.",
     category: "Microcontrollers",
     keywords: "arduino uno avr max7219 led dot matrix fc-16 clock ds3231 rtc spi i2c font",
     level: "advanced",
     tags: ["arduino", "max7219", "clock"],
+    caption: [
+      "The time from the DS3231 is drawn on four chained MAX7219 8x8 matrices.",
+      "The colon blinks with the seconds.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-matrix-clock.mcusim", [300, 600], AVR_MATRIX_HEX, {
         D10: "load",
@@ -351,11 +401,13 @@ export const MICROCONTROLLERS: Example[] = [
         A5: "scl",
         "5V": "5v",
       })
-        .add("DS1", "max7219", [140, 120])
+        .add("DS1", "max7219", [140, 120], { params: { wiring: 0 } })
         .add("RTC1", "rtc", [760, 640], { model: "ds3231", text: "2026-12-18 07:45:58" });
-      // FC-16 module (the part's default wiring): input header on the right.
-      flags(s, ["DS1.VCC", "DS1.GND", "DS1.DIN", "DS1.CS", "DS1.CLK"], ["5v", "0", "din", "load", "clk"], 0);
-      return flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2).done();
+      // Generic wiring (the part's default): input header on the left.
+      flags(s, ["DS1.VCC", "DS1.GND", "DS1.DIN", "DS1.CS", "DS1.CLK"], ["5v", "0", "din", "load", "clk"], 2);
+      return flags(s, ["RTC1.SCL", "RTC1.SDA", "RTC1.VCC", "RTC1.GND"], ["scl", "sda", "5v", "0"], 2)
+        .logic("din", "clk", "load", "scl", "sda")
+        .done();
     },
   },
   {
@@ -367,6 +419,8 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr tft st7735 spi colour color rgb565 display bars",
     level: "advanced",
     tags: ["arduino", "tft", "spi"],
+    caption: ["Hardware SPI (D11 data, D13 clock) sets up the ST7735 and draws eight colour bars."],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-tft-colours.mcusim", [300, 400], AVR_TFT_HEX, {
         D8: "rst",
@@ -385,7 +439,9 @@ export const MICROCONTROLLERS: Example[] = [
         pins.map((p) => `TFT1.${p}`),
         ["5v", "0", "cs", "rst", "dc", "sda", "sck", "5v"],
         1,
-      ).done();
+      )
+        .logic("cs", "dc", "sda", "sck")
+        .done();
     },
   },
   {
@@ -397,6 +453,8 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "arduino uno avr glcd st7920 12864 graphic lcd spi serial bresenham line circle frame buffer",
     level: "advanced",
     tags: ["arduino", "glcd", "graphics"],
+    caption: ["The Uno draws into a 1 KB frame buffer and sends it to the ST7920 over SPI."],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-graphic-lcd.mcusim", [300, 400], AVR_GLCD_HEX, {
         D10: "cs",
@@ -419,7 +477,9 @@ export const MICROCONTROLLERS: Example[] = [
         Object.keys(nets).map((p) => `GLCD1.${p}`),
         Object.values(nets),
         1,
-      ).done();
+      )
+        .logic("cs", "sid", "sclk")
+        .done();
     },
   },
   {
@@ -431,6 +491,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "pic pic12f675 8-pin blink led adc potentiometer level bar graph timer1 assembly",
     level: "basic",
     tags: ["pic", "blink", "adc"],
+    caption: [
+      "Timer1 blinks the red LED at 1 Hz while the ADC reads RV1 on GP1.",
+      "The green LEDs light at a quarter, a half and three quarters of 5 V.",
+    ],
+    supplyLabels: CHIP_SUPPLY,
     hint: "Drag RV1 to light the green LEDs",
     build: () => {
       const s = new Sketch("pic12-blink-level.mcusim").add("U1", "picmid", [300, 300], {
@@ -443,7 +508,7 @@ export const MICROCONTROLLERS: Example[] = [
       pot(s, "RV1", [300, 520], "level", "vdd", 0.6);
       led(s, 1, [520, 200], "blink");
       ["bar1", "bar2", "bar3"].forEach((net, k) => led(s, k + 2, [600 + 80 * k, 200], net, "Green"));
-      return s.done();
+      return s.logic("blink", "bar1", "bar2", "bar3").settings({ window: 3 }).done();
     },
   },
   {
@@ -455,6 +520,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "pic pic16f877a adc ccp1 pwm duty potentiometer dimmer led assembly",
     level: "intermediate",
     tags: ["pic", "adc", "pwm"],
+    caption: [
+      "The ADC reading of RV1 on AN0 sets CCP1's PWM duty on RC2.",
+      "The LED's brightness follows the wiper.",
+    ],
+    supplyLabels: CHIP_SUPPLY,
     build: () => {
       const s = new Sketch("pic16-pot-dimmer.mcusim").add("U1", "picmid", [300, 400], {
         model: "PIC16F877A",
@@ -462,9 +532,9 @@ export const MICROCONTROLLERS: Example[] = [
       });
       supply(s, [80, 160], "vdd");
       flags(s, ["U1.RA0/AN0", "U1.RC2/CCP1"], ["pot", "pwm"], 2, 20);
-      pot(s, "RV1", [140, 680], "pot", "vdd", 0.3);
-      led(s, 1, [520, 560], "pwm", "Yellow", 220);
-      return scope(s, [720, 600], "pwm").settings({ window: 1e-3 }).done();
+      pot(s, "RV1", [100, 340], "pot", "vdd", 0.3);
+      led(s, 1, [100, 600], "pwm", "Yellow", 220);
+      return s.probes("pwm", "pot").settings({ window: 1e-3 }).done();
     },
   },
   {
@@ -476,6 +546,8 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "dspic dspic30f4013 software pwm timer1 adc potentiometer dimmer led assembly xc16",
     level: "advanced",
     tags: ["dspic", "pwm", "timer"],
+    caption: ["Timer1 makes a 1 kHz software PWM on RD0; its duty follows RV1 on RB0."],
+    supplyLabels: CHIP_SUPPLY,
     build: () => {
       const s = new Sketch("dspic4013-pot-dimmer.mcusim").add("U1", "dspic30f4013", [300, 400], {
         text: DSPIC_SOFTPWM_HEX,
@@ -483,9 +555,9 @@ export const MICROCONTROLLERS: Example[] = [
       supply(s, [80, 160], "vdd");
       flags(s, ["U1.RB0"], ["pot"], 2, 20);
       flags(s, ["U1.RD0"], ["pwm"], 0, 20);
-      pot(s, "RV1", [140, 700], "pot", "vdd", 0.3);
+      pot(s, "RV1", [100, 340], "pot", "vdd", 0.3);
       led(s, 1, [560, 300], "pwm", "Green", 220);
-      return scope(s, [760, 360], "pwm").settings({ window: 3e-3 }).done();
+      return s.probes("pwm", "pot").settings({ window: 3e-3 }).done();
     },
   },
   {
@@ -498,6 +570,8 @@ export const MICROCONTROLLERS: Example[] = [
       "dspic dspic30f2010 motor control pwm mcpwm pdc1 ptper adc potentiometer dimmer led assembly xc16",
     level: "advanced",
     tags: ["dspic", "pwm", "adc"],
+    caption: ["The motor-control PWM runs at 48 kHz on PWM1H (RE1); RV1 sets its duty."],
+    supplyLabels: CHIP_SUPPLY,
     build: () => {
       const s = new Sketch("dspic2010-pot-dimmer.mcusim").add("U1", "dspic30f2010", [300, 400], {
         text: DSPIC_MCPWM_HEX,
@@ -505,9 +579,9 @@ export const MICROCONTROLLERS: Example[] = [
       supply(s, [80, 160], "vdd");
       flags(s, ["U1.RB0"], ["pot"], 2, 20);
       flags(s, ["U1.RE1"], ["pwm"], 0, 20);
-      pot(s, "RV1", [140, 640], "pot", "vdd", 0.3);
+      pot(s, "RV1", [100, 400], "pot", "vdd", 0.3);
       led(s, 1, [560, 300], "pwm", "Green", 220);
-      return scope(s, [760, 360], "pwm").settings({ window: 100e-6 }).done();
+      return s.probes("pwm", "pot").settings({ window: 100e-6 }).done();
     },
   },
   {
@@ -519,6 +593,8 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "stm32 stm32f103 blue pill arm cortex-m3 blink led pc13 button gpio pull-up systick",
     level: "basic",
     tags: ["stm32", "blink", "button"],
+    caption: ["SysTick blinks the PC13 LED at 1 Hz.", "Hold SW1 on PB12 and it blinks at 5 Hz."],
+    supplyLabels: BOARD_SUPPLY,
     hint: "Hold SW1 to blink faster",
     build: () => {
       const s = bluePill("stm32-blink-button.mcusim", [400, 300], STM32_BLINK_HEX, {
@@ -528,7 +604,7 @@ export const MICROCONTROLLERS: Example[] = [
         .add("SW1", "pushButton", [60, 140], { rot: 1 })
         .label("SW1.1", "button", 3)
         .ground("SW1.2");
-      return scope(s, [780, 160], "led").settings({ window: 3 }).done();
+      return s.probes("led", "button").settings({ window: 3 }).done();
     },
   },
   {
@@ -540,6 +616,8 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "stm32 stm32f103 blue pill arm adc pwm tim3 timer potentiometer dimmer led duty",
     level: "intermediate",
     tags: ["stm32", "adc", "pwm"],
+    caption: ["ADC1 reads RV1 on PA1 and TIM3 makes 1953 Hz PWM on PA6 with a matching duty."],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = bluePill("stm32-pot-dimmer.mcusim", [400, 300], STM32_DIMMER_HEX, {
         A1: "pot",
@@ -548,7 +626,7 @@ export const MICROCONTROLLERS: Example[] = [
       });
       pot(s, "RV1", [300, 560], "pot", "3v3", 0.3);
       led(s, 1, [760, 160], "pwm", "Red", 150);
-      return scope(s, [940, 220], "pwm").settings({ window: 3e-3 }).done();
+      return s.probes("pwm", "pot").settings({ window: 3e-3 }).done();
     },
   },
   {
@@ -560,6 +638,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "esp8266 nodemcu blink led gpio2 uart serial echo terminal 115200 ccount",
     level: "basic",
     tags: ["esp8266", "blink", "serial"],
+    caption: [
+      "GPIO2 (D4) blinks the LED at 1 Hz.",
+      "UART0 at 115200 baud echoes what you type in the Serial tab.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = new Sketch("esp8266-blink-echo.mcusim").add("U1", "nodemcu", [400, 300], {
         text: ESP8266_ECHO_ELF,
@@ -569,7 +652,7 @@ export const MICROCONTROLLERS: Example[] = [
       s.add("TERM1", "terminal", [820, 280], { params: { baud: 115200, high: 3.3 } })
         .label("TERM1.RX", "tx", 2)
         .label("TERM1.TX", "rx", 2);
-      return scope(s, [820, 520], "led").settings({ window: 3 }).done();
+      return s.probes("led").settings({ window: 3 }).done();
     },
   },
   {
@@ -581,24 +664,26 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "pic pic16f877a pwm ccp duty cycle dac filter average firmware hex",
     level: "intermediate",
     tags: ["pic", "pwm", "filter"],
+    caption: [
+      "CCP1 makes 20 kHz PWM at 51 % on RC2.",
+      "R1 and C1 average it to about 2.55 V; FC1 reads the frequency.",
+    ],
+    supplyLabels: CHIP_SUPPLY,
     build: () =>
       new Sketch("pic-pwm-filter.mcusim")
         .add("U1", "picmid", [200, 300], { model: "PIC16F877A", text: PIC_PWM_HEX })
         .add("R1", "resistor", [340, 160], { params: { ohms: 4.7e3 } })
         .add("C1", "capacitor", [420, 240], { rot: 1, params: { farads: 100e-9 } })
         .add("VM1", "voltmeter", [520, 240], { rot: 1 })
-        .add("OSC1", "scope", [720, 280])
         .add("FC1", "freqCounter", [720, 480])
         .label("U1.RC2/CCP1", "pwm")
-        .label("R1.1", "pwm")
+        .label("R1.1", "pwm", 3)
         .wire("R1.2", [420, 160], "C1.1")
         .ground("C1.2")
         .wire([420, 160], [520, 160], "VM1.1")
         .label([460, 160], "avg", 3)
         .ground("VM1.2")
-        .label("OSC1.A", "pwm")
-        .label("OSC1.B", "avg")
-        .ground("OSC1.REF")
+        .probes("pwm", "avg")
         .label("FC1.in", "pwm")
         .done(),
   },
@@ -611,6 +696,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "pic pic16f628a lcd hd44780 1602 character display 4-bit firmware hex",
     level: "intermediate",
     tags: ["pic", "lcd", "hd44780"],
+    caption: [
+      "RB0 (RS), RB1 (E) and RB4 to RB7 (D4 to D7) drive the LCD in 4-bit mode.",
+      'It shows "Hi" and a custom character.',
+    ],
+    supplyLabels: CHIP_SUPPLY,
     build: () => {
       const bus: [string, string][] = [
         ["RB0/INT", "rs"],
@@ -652,7 +742,7 @@ export const MICROCONTROLLERS: Example[] = [
         if (k % 2 === 0) s.label(pin, net, 1);
         else s.wire(pin, [pin[0], pin[1] + 40]).label([pin[0], pin[1] + 40], net, 1);
       });
-      return s.done();
+      return s.logic("rs", "e", "d4", "d5", "d6", "d7").done();
     },
   },
   {
@@ -664,6 +754,11 @@ export const MICROCONTROLLERS: Example[] = [
     keywords: "ips ups inverter dspic dspic30f2010 h-bridge tlp250 gate drive lcd firmware hex",
     level: "advanced",
     tags: ["dspic", "inverter", "h-bridge"],
+    caption: [
+      "U1 drives the H-bridge through four TLP250 gate drivers and reports on the LCD.",
+      "Load your own HEX into U1 to run it.",
+    ],
+    supplyLabels: CHIP_SUPPLY,
     hint: "Load a HEX into U1 to run it",
     build: ipsExample,
   },

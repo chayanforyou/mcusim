@@ -6,83 +6,89 @@ import type { Pt } from "@/editor/geometry";
 import type { Example } from "./types";
 import { Sketch } from "./build";
 
-/** A supply at `at` (a bench source, or a battery) with + labelled `net` and − grounded. */
-function supply(s: Sketch, at: Pt, volts: number, net = "vcc", id = "V1") {
+/** A supply at `at` (a bench source, or a battery) with − grounded; the caller wires its + pin. */
+function supply(s: Sketch, at: Pt, volts: number, id = "V1") {
   const kind = id.startsWith("BAT") ? "battery" : "dcVoltage";
-  return s.add(id, kind, at, { params: { volts } }).label(`${id}.1`, net).ground(`${id}.2`);
+  return s.add(id, kind, at, { params: { volts } }).ground(`${id}.2`);
 }
 
 /**
- * A DC motor hanging from `net` above a low-side switch's drain or collector
- * at `[x, y]`, with its flyback diode alongside (cathode to the supply), clear of the motor's name.
+ * A DC motor hanging from the supply rail at y = `top` above a low-side switch's drain or
+ * collector at `[x, y]`, with its flyback diode alongside (cathode to the supply), clear of the
+ * motor's name. The caller runs the rail through [x, top] and [x + 200, top].
  */
-function motorAbove(s: Sketch, [x, y]: Pt, model: string, m = "M1", d = "D1", diode = "1N5819", net = "vcc") {
+function motorAbove(s: Sketch, [x, y]: Pt, top: number, model: string, m = "M1", d = "D1", diode = "1N5819") {
   return s
     .add(m, "dcMotor", [x, y - 80], { rot: 1, model })
     .add(d, "diode", [x + 200, y - 80], { rot: 3, model: diode })
-    .label(`${m}.1`, net)
+    .wire([x, top], `${m}.1`)
     .wire(`${m}.2`, [x, y])
-    .wire(`${d}.cathode`, `${m}.1`)
+    .wire([x + 200, top], `${d}.cathode`)
     .wire(`${d}.anode`, [x + 200, y - 20], [x, y - 20]);
 }
 
-/** An LED and its resistor from `net` down to point `[x, y]` (a comparator's output). */
-function ledFrom(s: Sketch, [x, y]: Pt, ohms: number, net: string) {
+/** An LED and its resistor from the rail at y = `top` down to point `[x, y]` (a comparator's output). */
+function ledFrom(s: Sketch, [x, y]: Pt, top: number, ohms: number) {
   return s
     .add("R5", "resistor", [x, y - 180], { rot: 1, params: { ohms } })
     .add("D1", "led", [x, y - 80], { rot: 1, model: "Red" })
-    .label("R5.1", net)
+    .wire([x, top], "R5.1")
     .wire("R5.2", "D1.anode")
     .wire("D1.cathode", [x, y]);
 }
 
 /**
- * One side of the line follower at height `y`: LDR `k` looking at the floor over
- * 10 kΩ, compared with `ref`; while it sees white the comparator lets its
- * pull-up turn the MOSFET and the motor on.
+ * One side of the line follower at height `y`, under its supply rail at y − 140: LDR `k`
+ * looking at the floor over 10 kΩ, compared with `ref`; while it sees white the comparator lets
+ * its pull-up turn the MOSFET and the motor on. Returns the rail's points, left to right.
  */
-function followerSide(s: Sketch, k: number, y: number) {
+function followerSide(s: Sketch, k: number, y: number): Pt[] {
   const [ldr, r, u, rp, q] = [`LDR${k}`, `R${k}`, `U${k}`, `R${k + 2}`, `Q${k}`];
+  const top = y - 140;
   s.add(ldr, "ldr", [200, y], { rot: 1, params: { lux: 200 } })
     .add(r, "resistor", [200, y + 120], { rot: 1, params: { ohms: 10e3 } })
     .add(u, "comparator", [340, y + 60], { model: "LM393" })
     .add(rp, "resistor", [420, y - 20], { rot: 1, params: { ohms: 10e3 } })
     .add(q, "nmos", [500, y + 60], { model: "BS170" })
-    .label(`${ldr}.1`, "vcc")
+    .wire([200, top], `${ldr}.1`)
     .wire(`${ldr}.2`, `${r}.1`)
     .ground(`${r}.2`)
     .wire([200, y + 60], `${u}.1`)
+    .label([240, y + 60], `eye${k}`, 1)
     .label(`${u}.2`, "ref")
-    .label(`${u}.4`, "vcc")
+    .wire([340, top], `${u}.4`)
     .ground(`${u}.5`)
-    .label(`${rp}.1`, "vcc")
+    .wire([420, top], `${rp}.1`)
     .wire(`${u}.out`, `${q}.gate`)
     .wire(`${rp}.2`, [420, y + 60])
     .ground(`${q}.source`);
-  return motorAbove(s, [520, y + 20], "tt", `M${k}`, `D${k}`);
+  motorAbove(s, [520, y + 20], top, "tt", `M${k}`, `D${k}`);
+  return [200, 340, 420, 520, 720].map((x): Pt => [x, top]);
 }
 
 /**
- * One eye of the light seeker at height `y`: LDR `eye` over 4.7 kΩ sets the
- * base of a TIP120 emitter follower that drives motor `m` (on the other side).
+ * One eye of the light seeker at height `y`, under its supply rail at y − 80: LDR `eye` over
+ * 4.7 kΩ sets the base of a TIP120 emitter follower that drives motor `m` (on the other side),
+ * whose + side is named `net`. Returns the rail's points, left to right.
  */
-function seekerSide(s: Sketch, eye: string, q: string, m: string, d: string, y: number) {
-  const r = `R${eye.slice(-1)}`;
-  return s
-    .add(eye, "ldr", [200, y], { rot: 1, params: { lux: 100 } })
+function seekerSide(s: Sketch, eye: string, q: string, m: string, d: string, y: number, net: string): Pt[] {
+  const [r, top] = [`R${eye.slice(-1)}`, y - 80];
+  s.add(eye, "ldr", [200, y], { rot: 1, params: { lux: 100 } })
     .add(r, "resistor", [200, y + 120], { rot: 1, params: { ohms: 4.7e3 } })
     .add(q, "darlington", [340, y + 60], { model: "TIP120" })
     .add(m, "dcMotor", [360, y + 160], { rot: 1, model: "tt" })
     .add(d, "diode", [560, y + 160], { rot: 3, model: "1N4007" })
-    .label(`${eye}.1`, "vcc")
+    .wire([200, top], `${eye}.1`)
     .wire(`${eye}.2`, `${r}.1`)
     .ground(`${r}.2`)
     .wire([200, y + 60], `${q}.base`)
-    .label(`${q}.collector`, "vcc")
+    .wire([360, top], `${q}.collector`)
     .wire(`${q}.emitter`, `${m}.1`)
     .ground(`${m}.2`)
-    .wire(`${d}.cathode`, `${m}.1`)
+    .wire(`${d}.cathode`, [560, y + 120], `${m}.1`)
+    .label([460, y + 120], net, 3)
     .ground(`${d}.anode`);
+  return [200, 360].map((x): Pt => [x, top]);
 }
 
 export const ROBOTICS: Example[] = [
@@ -95,6 +101,10 @@ export const ROBOTICS: Example[] = [
     keywords: "dc motor servo sg90 pwm pulse width angle battery switch rpm",
     level: "basic",
     tags: ["motor", "servo", "pulse"],
+    caption: [
+      "Close S1 and the motor spins up to full speed; the scope shows its start-up current.",
+      "The servo turns to the angle its 2 ms pulses ask for: change the width to move it.",
+    ],
     build: () =>
       new Sketch("motor-and-servo.mcusim")
         .add("BAT1", "battery", [80, 240], { params: { volts: 3 } })
@@ -113,7 +123,9 @@ export const ROBOTICS: Example[] = [
         .ground([980, 220])
         .wire("SV1.VCC", [820, 200], "V2.1")
         .wire("SV1.SIG", [800, 220], [640, 220], "V3.1")
-        .settings({ speed: 0.1 })
+        .label([720, 220], "sig", 3)
+        .probes("i:M1", "sig")
+        .settings({ speed: 0.1, window: 0.1 })
         .done(),
   },
   {
@@ -125,22 +137,30 @@ export const ROBOTICS: Example[] = [
     keywords: "motor driver darlington tip120 low side switch flyback diode transistor",
     level: "basic",
     tags: ["motor", "darlington", "flyback"],
+    caption: [
+      "Close S1: the TIP120 switches the motor on its low side.",
+      "Open it while running: D1 clamps the motor's kick to a diode drop above 6 V.",
+    ],
     build: () =>
       motorAbove(
         supply(new Sketch("motor-driver-transistor.mcusim"), [80, 300], 6)
-          .add("S1", "switch", [220, 300])
-          .add("R1", "resistor", [340, 300], { params: { ohms: 1e3 } })
-          .add("Q1", "darlington", [460, 300], { model: "TIP120" })
-          .label("S1.1", "vcc")
+          .add("S1", "switch", [220, 260])
+          .add("R1", "resistor", [340, 260], { params: { ohms: 1e3 } })
+          .add("Q1", "darlington", [460, 260], { model: "TIP120" })
+          .wire("V1.1", "S1.1")
+          .wire("V1.1", [80, 60], [480, 60], [680, 60])
           .wire("S1.2", "R1.1")
           .wire("R1.2", "Q1.base")
           .ground("Q1.emitter"),
-        [480, 260],
+        [480, 220],
+        60,
         "tt",
         "M1",
         "D1",
         "1N4007",
       )
+        .label([480, 200], "low", 2)
+        .probes("low")
         .settings({ speed: 0.1 })
         .done(),
   },
@@ -153,6 +173,10 @@ export const ROBOTICS: Example[] = [
     keywords: "pwm pulse width modulation motor speed mosfet irf540n duty cycle low side flyback",
     level: "intermediate",
     tags: ["pwm", "motor", "mosfet"],
+    caption: [
+      "FG1's 5 kHz square wave switches Q1; the motor's speed follows the duty cycle.",
+      "Change the generator's duty and watch the speed settle.",
+    ],
     build: () =>
       motorAbove(
         supply(new Sketch("pwm-motor-speed.mcusim"), [80, 240], 12)
@@ -162,6 +186,7 @@ export const ROBOTICS: Example[] = [
           .add("R1", "resistor", [300, 340], { params: { ohms: 100 } })
           .add("R2", "resistor", [380, 420], { rot: 1, params: { ohms: 10e3 } })
           .add("Q1", "nmos", [440, 340], { model: "IRF540N" })
+          .wire("V1.1", [80, 140], [460, 140], [660, 140])
           .wire("FG1.out", "R1.1")
           .ground("FG1.com")
           .wire("R1.2", "Q1.gate")
@@ -169,10 +194,13 @@ export const ROBOTICS: Example[] = [
           .ground("R2.2")
           .ground("Q1.source"),
         [460, 300],
+        140,
         "rs385",
       )
         .label([380, 340], "gate", 3)
-        .settings({ speed: "max" })
+        .label([460, 260], "drain", 0)
+        .probes("gate", "drain")
+        .settings({ speed: "max", window: 1e-3 })
         .done(),
   },
   {
@@ -185,18 +213,23 @@ export const ROBOTICS: Example[] = [
     level: "basic",
     tags: ["h-bridge", "motor", "switch"],
     hint: "Flip S1 or S2 to run the motor either way",
+    caption: [
+      "Each switch puts one end of the motor on 6 V or on ground.",
+      "Flip S2 to run forward, S1 to run backward: the current changes sign.",
+    ],
     build: () =>
-      supply(new Sketch("h-bridge-switches.mcusim"), [80, 260], 6, "vcc", "BAT1")
+      supply(new Sketch("h-bridge-switches.mcusim"), [80, 260], 6, "BAT1")
         .add("S1", "spdt", [240, 260], { rot: 2 })
         .add("M1", "dcMotor", [360, 260], { model: "tt" })
         .add("S2", "spdt", [480, 260])
-        .label("S1.NC", "vcc")
+        .wire("BAT1.1", [80, 160], [200, 160], [600, 160], [600, 280], "S2.NC")
+        .wire([200, 160], "S1.NC")
         .ground("S1.NO")
         .wire("S1.common", "M1.1")
         .wire("M1.2", "S2.common")
-        .label("S2.NC", "vcc")
         .wire("S2.NO", [560, 240])
         .ground([560, 240])
+        .probes("i:M1")
         .settings({ speed: 0.1 })
         .done(),
   },
@@ -209,15 +242,25 @@ export const ROBOTICS: Example[] = [
     keywords: "h bridge mosfet pmos nmos irf540n irf9540n motor direction brake full bridge",
     level: "advanced",
     tags: ["h-bridge", "mosfet", "motor"],
+    caption: [
+      "A and B each set one side high or low; only one transistor of a side conducts.",
+      "Set B high to run forward, A high to run backward; equal inputs brake the motor.",
+    ],
     build: () =>
-      supply(new Sketch("mosfet-h-bridge.mcusim"), [80, 300], 12)
+      supply(new Sketch("mosfet-h-bridge.mcusim"), [100, 300], 12)
         .add("Q1", "pmos", [300, 200], { rot: 2, model: "IRF9540N" })
         .add("Q2", "nmos", [260, 320], { model: "IRF540N" })
         .add("M1", "dcMotor", [410, 260], { model: "rs385" })
         .add("Q3", "pmos", [560, 200], { rot: 2, model: "IRF9540N" })
         .add("Q4", "nmos", [520, 320], { model: "IRF540N" })
-        .label("Q1.source", "vcc")
-        .label("Q3.source", "vcc")
+        .add("S1", "spdt", [200, 480])
+        .add("S2", "spdt", [440, 480])
+        // The rail runs along the top to the P-channel sources and down the left to the
+        // switches' high throws.
+        .wire("V1.1", [100, 120], [280, 120], "Q1.source")
+        .wire([280, 120], [540, 120], "Q3.source")
+        .wire([100, 120], [40, 120], [40, 420], [240, 420], [480, 420], "S2.NO")
+        .wire([240, 420], "S1.NO")
         .wire("Q1.drain", "Q2.drain")
         .wire("Q3.drain", "Q4.drain")
         .ground("Q2.source")
@@ -228,14 +271,11 @@ export const ROBOTICS: Example[] = [
         .label("Q2.gate", "A")
         .label("Q3.gate", "B")
         .label("Q4.gate", "B")
-        .add("S1", "spdt", [200, 480])
-        .add("S2", "spdt", [440, 480])
         .label("S1.common", "A")
-        .label("S1.NO", "vcc")
         .ground("S1.NC")
         .label("S2.common", "B")
-        .label("S2.NO", "vcc")
         .ground("S2.NC")
+        .probes("A", "B", "i:M1")
         .settings({ speed: 0.1 })
         .done(),
   },
@@ -248,25 +288,33 @@ export const ROBOTICS: Example[] = [
     keywords: "relay motor switch coil npn transistor flyback diode isolation contact battery",
     level: "basic",
     tags: ["relay", "motor", "bjt"],
+    caption: [
+      "Close S1: Q1 energises the relay, whose contact runs the motor from its own battery.",
+      "D1 catches the coil's kick when Q1 lets go.",
+    ],
     build: () =>
-      supply(supply(new Sketch("relay-motor-switch.mcusim"), [80, 300], 5), [80, 500], 6, "vmot", "BAT1")
+      supply(supply(new Sketch("relay-motor-switch.mcusim"), [80, 300], 5), [80, 540], 6, "BAT1")
         .add("S1", "switch", [200, 380])
         .add("R1", "resistor", [320, 380], { params: { ohms: 1e3 } })
         .add("Q1", "npn", [440, 380], { model: "2N2222A" })
         .add("K1", "relay", [500, 240])
         .add("D1", "diode", [380, 240], { rot: 3, model: "1N4148" })
         .add("M1", "dcMotor", [680, 240], { rot: 1, model: "tt" })
-        .label("S1.1", "vcc")
+        .wire("V1.1", [80, 140], [380, 140], "D1.cathode")
+        .wire("V1.1", [160, 260], "S1.1")
         .wire("S1.2", "R1.1")
         .wire("R1.2", "Q1.base")
         .ground("Q1.emitter")
         .wire("K1.coil 2", "Q1.collector")
         .wire("D1.cathode", "K1.coil 1")
         .wire("D1.anode", "K1.coil 2")
-        .label("D1.cathode", "vcc", 3)
-        .label("K1.common", "vmot", 1)
+        // The motor's battery reaches the relay's common contact along the bottom.
+        .wire("BAT1.1", [80, 480], [560, 480], "K1.common")
         .wire("K1.NO", [580, 160], [680, 160], "M1.1")
         .ground("M1.2")
+        .label([420, 280], "coil", 1)
+        .label([640, 160], "motor", 3)
+        .probes("coil", "motor")
         .settings({ speed: 0.1 })
         .done(),
   },
@@ -279,22 +327,29 @@ export const ROBOTICS: Example[] = [
     keywords: "stepper motor 28byj-48 uln2003 half step sequence unipolar coil pattern generator",
     level: "advanced",
     tags: ["stepper", "uln2003", "sequence"],
+    caption: [
+      "PG1 plays the eight half-step words; the ULN2003A sinks one or two coils at a time.",
+      "4096 half-steps make one turn of the geared shaft.",
+    ],
     build: () =>
-      supply(new Sketch("stepper-motor-steps.mcusim"), [80, 520], 5)
+      supply(new Sketch("stepper-motor-steps.mcusim"), [80, 500], 5)
         .add("PG1", "patternGen", [200, 320], { params: { rate: 500 }, text: "01 03 02 06 04 0C 08 09" })
         .add("U1", "uln", [460, 300], { model: "ULN2003A" })
         .add("ST1", "stepper", [640, 220])
+        // The rail runs over the top to the motor's common and along the bottom to COM.
+        .wire("V1.1", [80, 80], [600, 80], [600, 220], "ST1.1")
+        .wire("V1.1", [540, 460], [540, 380], "U1.COM")
         .wire("PG1.D0", "U1.IN1")
         .wire("PG1.D1", "U1.IN2")
         .wire("PG1.D2", "U1.IN3")
         .wire("PG1.D3", "U1.IN4")
         .ground("U1.GND")
-        .label("U1.COM", "vcc")
         .wire("U1.OUT1", "ST1.2")
         .wire("U1.OUT2", "ST1.3")
         .wire("U1.OUT3", "ST1.4")
         .wire("U1.OUT4", "ST1.5")
-        .label("ST1.1", "vcc")
+        .logic("PG1.D0", "PG1.D1", "PG1.D2", "PG1.D3")
+        .settings({ window: 0.02 })
         .done(),
   },
   {
@@ -306,40 +361,47 @@ export const ROBOTICS: Example[] = [
     keywords: "solenoid kicker 555 monostable one shot pulse mosfet flyback push button",
     level: "intermediate",
     tags: ["solenoid", "555", "one-shot"],
+    caption: [
+      "Press SW1: the 555 one-shot fires the solenoid for about 110 ms, however long you hold it.",
+      "D1 absorbs the coil's energy when Q1 lets go.",
+    ],
     build: () =>
-      supply(new Sketch("solenoid-kicker.mcusim"), [80, 300], 12)
+      supply(new Sketch("solenoid-kicker.mcusim"), [40, 300], 12)
         .add("U1", "timer555", [360, 300], { model: "NE555" })
         .add("R1", "resistor", [280, 200], { rot: 1, params: { ohms: 10e3 } })
         .add("C1", "capacitor", [200, 360], { rot: 1, params: { farads: 10e-6 } })
-        .add("R2", "resistor", [340, 460], { params: { ohms: 10e3 } })
+        .add("R2", "resistor", [120, 200], { rot: 1, params: { ohms: 10e3 } })
         .add("SW1", "pushButton", [260, 520], { rot: 1 })
         .add("C2", "capacitor", [460, 380], { rot: 1, params: { farads: 10e-9 } })
         .add("R3", "resistor", [500, 280], { params: { ohms: 100 } })
         .add("Q1", "nmos", [620, 280], { model: "IRF540N" })
         .add("L1", "solenoid", [640, 160], { rot: 1 })
         .add("D1", "diode", [740, 160], { rot: 3, model: "1N4007" })
-        .label("R1.1", "vcc")
+        .wire("V1.1", [40, 120], [120, 120], "R2.1")
+        .wire([120, 120], [280, 120], "R1.1")
+        .wire([280, 120], [340, 120], "U1.reset")
+        .wire([340, 120], [380, 120], "U1.vcc")
+        .wire([380, 120], [640, 120], "L1.1")
+        .wire([640, 120], [740, 120], "D1.cathode")
         .wire("R1.2", [280, 280], "U1.dis")
         .wire([280, 280], [280, 300], "U1.thr")
         .wire([280, 300], [200, 300], "C1.1")
         .ground("C1.2")
         .wire("U1.trig", [260, 320], "SW1.1")
-        .wire([260, 460], "R2.1")
-        .label("R2.2", "vcc")
+        .wire("R2.2", [120, 440], [260, 440])
         .ground("SW1.2")
-        .label("U1.reset", "vcc")
-        .label("U1.vcc", "vcc")
         .ground("U1.gnd")
         .wire("U1.ctrl", [460, 320], "C2.1")
         .ground("C2.2")
         .wire("U1.out", "R3.1")
         .wire("R3.2", "Q1.gate")
         .ground("Q1.source")
-        .label("L1.1", "vcc")
         .wire("L1.2", "Q1.drain")
-        .wire("D1.cathode", "L1.1")
         .wire("D1.anode", [740, 220], [640, 220])
-        .settings({ speed: 0.1 })
+        .label([240, 300], "cap", 3)
+        .label([440, 280], "out", 3)
+        .probes("cap", "out")
+        .settings({ speed: 0.1, window: 0.3 })
         .done(),
   },
   {
@@ -352,16 +414,25 @@ export const ROBOTICS: Example[] = [
     level: "advanced",
     tags: ["robot", "comparator", "motor"],
     hint: "Darken LDR1 or LDR2 to steer",
+    caption: [
+      "Each comparator runs its motor while its LDR sees the bright floor, above RV1's ref.",
+      "Darken one LDR, as if it were over the line: that side's motor stops.",
+    ],
     build: () => {
-      const s = supply(new Sketch("line-follower-brain.mcusim"), [80, 200], 6)
-        .add("RV1", "potentiometer", [100, 420], { params: { ohms: 10e3, position: 0.6 } })
-        .ground("RV1.1")
-        .label("RV1.2", "ref")
-        .label("RV1.3", "vcc");
-      followerSide(s, 1, 200);
-      return followerSide(s, 2, 560)
-        .note([640, 220], "left motor", { size: 14 })
-        .note([640, 580], "right motor", { size: 14 })
+      const s = supply(new Sketch("line-follower-brain.mcusim"), [40, 300], 6)
+        .add("RV1", "potentiometer", [120, 640], { rot: 1, params: { ohms: 10e3, position: 0.6 } })
+        .ground("RV1.end 2")
+        .label("RV1.wiper", "ref", 1);
+      const left = followerSide(s, 1, 200);
+      const right = followerSide(s, 2, 600);
+      // One rail over each side, joined down the left; RV1 hangs from the lower one.
+      return s
+        .wire("V1.1", [40, 60], [120, 60], ...left)
+        .wire([120, 60], [120, 460], ...right)
+        .wire([120, 460], "RV1.end 1")
+        .note([580, 100], "left motor", { size: 14 })
+        .note([580, 500], "right motor", { size: 14 })
+        .probes("ref", "eye1", "eye2")
         .settings({ speed: 0.1 })
         .done();
     },
@@ -375,12 +446,20 @@ export const ROBOTICS: Example[] = [
     keywords: "light seeker phototropic robot braitenberg ldr darlington tip120 emitter follower motor",
     level: "intermediate",
     tags: ["robot", "ldr", "motor"],
+    caption: [
+      "Each LDR drives the motor on the other side through a TIP120 emitter follower.",
+      "Make one LDR brighter: the opposite wheel speeds up and the robot turns toward the light.",
+    ],
     build: () => {
-      const s = supply(new Sketch("light-seeker-brain.mcusim"), [80, 200], 6);
-      seekerSide(s, "LDR1", "Q2", "M2", "D2", 160);
-      return seekerSide(s, "LDR2", "Q1", "M1", "D1", 460)
-        .note([500, 200], "left eye, right motor", { size: 14 })
-        .note([500, 500], "right eye, left motor", { size: 14 })
+      const s = supply(new Sketch("light-seeker-brain.mcusim"), [40, 260], 6);
+      const left = seekerSide(s, "LDR1", "Q2", "M2", "D2", 160, "right");
+      const right = seekerSide(s, "LDR2", "Q1", "M1", "D1", 520, "left");
+      return s
+        .wire("V1.1", [40, 80], [120, 80], ...left)
+        .wire([120, 80], [120, 440], ...right)
+        .note([420, 160], "left eye, right motor", { size: 14 })
+        .note([420, 520], "right eye, left motor", { size: 14 })
+        .probes("left", "right")
         .settings({ speed: 0.1 })
         .done();
     },
@@ -394,26 +473,31 @@ export const ROBOTICS: Example[] = [
     keywords: "bumper microswitch collision stop latch scr thyristor c106d motor robot",
     level: "intermediate",
     tags: ["bumper", "latch", "scr"],
+    caption: [
+      "Press START: the thyristor fires and keeps the motor running after you let go.",
+      "A hit on the bumper S1 cuts the motor's current and the thyristor turns off.",
+    ],
     build: () =>
-      supply(new Sketch("bumper-stop-switch.mcusim"), [80, 280], 6)
+      supply(new Sketch("bumper-stop-switch.mcusim"), [40, 280], 6)
         .add("S1", "spdt", [220, 160], { rot: 2 })
         .add("M1", "dcMotor", [340, 260], { rot: 1, model: "tt" })
         .add("Q1", "scr", [340, 400], { rot: 1, model: "C106D" })
         .add("SW1", "pushButton", [140, 420])
         .add("R1", "resistor", [240, 420], { params: { ohms: 1e3 } })
         .add("R2", "resistor", [280, 500], { rot: 1, params: { ohms: 1e3 } })
-        .label("S1.NC", "vcc")
+        .wire("V1.1", [40, 80], [100, 80], [180, 80], "S1.NC")
+        .wire([100, 80], "SW1.1")
         .ground("S1.NO")
         .wire("S1.common", [340, 160], "M1.1")
         .wire("M1.2", "Q1.anode")
         .ground("Q1.cathode")
-        .label("SW1.1", "vcc")
         .wire("SW1.2", "R1.1")
         .wire("R1.2", "Q1.gate")
         .wire("R1.2", "R2.1")
         .ground("R2.2")
-        .note([180, 100], "S1: bumper", { size: 14 })
-        .note([60, 460], "SW1: START", { size: 14 })
+        .note([400, 140], "S1: bumper", { size: 14 })
+        .note([100, 460], "SW1: START", { size: 14 })
+        .probes("i:M1")
         .settings({ speed: 0.1 })
         .done(),
   },
@@ -426,32 +510,38 @@ export const ROBOTICS: Example[] = [
     keywords: "battery monitor low voltage alarm tl431 reference comparator lm393 lithium cutoff led",
     level: "intermediate",
     tags: ["battery", "comparator", "reference"],
+    caption: [
+      "U1 compares a share of the pack voltage with the TL431's 2.5 V.",
+      "Below 6.5 V the LED lights: lower the battery's voltage to try it.",
+    ],
     build: () =>
       ledFrom(
-        supply(new Sketch("robot-battery-monitor.mcusim"), [80, 300], 7.4, "vbat", "BAT1")
+        supply(new Sketch("robot-battery-monitor.mcusim"), [80, 300], 7.4, "BAT1")
           .add("R1", "resistor", [200, 220], { rot: 1, params: { ohms: 16e3 } })
           .add("R2", "resistor", [200, 340], { rot: 1, params: { ohms: 10e3 } })
           .add("R3", "resistor", [320, 140], { rot: 1, params: { ohms: 2.2e3 } })
           .add("U2", "tl431", [320, 240])
           .add("U1", "comparator", [480, 300], { model: "LM393" })
-          .label("R1.1", "vbat")
+          .wire("BAT1.1", [80, 60], [200, 60], [320, 60], [480, 60], [600, 60])
+          .wire([200, 60], "R1.1")
+          .wire([320, 60], "R3.1")
+          .wire([480, 60], "U1.4")
           .wire("R1.2", "R2.1")
           .ground("R2.2")
-          .label([200, 280], "sense")
-          .label("R3.1", "vbat")
+          .wire([200, 280], [280, 280], [280, 400], [420, 400], [420, 320], "U1.1")
+          .label([320, 400], "sense", 1)
           .wire("R3.2", "U2.cathode")
           .wire("U2.ref", [280, 200], "U2.cathode")
           .ground("U2.anode")
-          .label([280, 200], "ref", 2)
-          .label("U1.2", "ref")
-          .label("U1.1", "sense")
-          .label("U1.4", "vbat")
+          .wire("U2.cathode", [400, 200], [400, 280], "U1.2")
+          .label([400, 240], "ref", 0)
           .ground("U1.5"),
         [600, 300],
+        60,
         1e3,
-        "vbat",
       )
         .wire("U1.out", [600, 300])
+        .probes("sense", "ref")
         .done(),
   },
   {
@@ -463,6 +553,10 @@ export const ROBOTICS: Example[] = [
     keywords: "555 pwm motor speed control duty cycle steering diodes potentiometer mosfet irf540n",
     level: "advanced",
     tags: ["555", "pwm", "motor"],
+    caption: [
+      "D1 and D2 split RV1 between the charge and discharge paths: RV1 sets the duty cycle.",
+      "The frequency stays near 5.7 kHz while Q1 passes the duty to the motor.",
+    ],
     build: () =>
       motorAbove(
         supply(new Sketch("555-motor-speed.mcusim"), [80, 300], 12)
@@ -475,7 +569,10 @@ export const ROBOTICS: Example[] = [
           .add("C2", "capacitor", [500, 380], { rot: 1, params: { farads: 10e-9 } })
           .add("R2", "resistor", [540, 280], { params: { ohms: 100 } })
           .add("Q1", "nmos", [660, 280], { model: "IRF540N" })
-          .label("R1.1", "vcc")
+          .wire("V1.1", [80, 80], [300, 80], "R1.1")
+          .wire([300, 80], [380, 80], "U1.reset")
+          .wire([380, 80], [420, 80], "U1.vcc")
+          .wire([420, 80], [680, 80], [880, 80])
           .wire("RV1.wiper", "R1.2")
           .wire("R1.2", [300, 280], "U1.dis")
           .wire("RV1.end 1", "D1.anode")
@@ -485,8 +582,6 @@ export const ROBOTICS: Example[] = [
           .wire("U1.trig", "U1.thr")
           .wire([220, 360], "C1.1")
           .ground("C1.2")
-          .label("U1.reset", "vcc")
-          .label("U1.vcc", "vcc")
           .ground("U1.gnd")
           .wire("U1.ctrl", [500, 320], "C2.1")
           .ground("C2.2")
@@ -494,11 +589,15 @@ export const ROBOTICS: Example[] = [
           .wire("R2.2", "Q1.gate")
           .ground("Q1.source"),
         [680, 240],
+        80,
         "rs385",
         "M1",
         "D3",
       )
-        .settings({ speed: "max" })
+        .label([300, 360], "cap", 1)
+        .label([480, 280], "pwm", 3)
+        .probes("cap", "pwm")
+        .settings({ speed: "max", window: 1e-3 })
         .done(),
   },
 ];

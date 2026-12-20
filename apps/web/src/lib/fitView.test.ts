@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chromeInsets, fitView, NO_INSETS } from "./fitView";
 
-const OPTS = { pad: 100, minK: 0.25, maxK: 6 };
+const OPTS = { margin: 28, minK: 0.25, maxK: 1.5 };
 
 describe("chromeInsets", () => {
   it("reserves a top strip down to its bottom and corner buttons up to their top", () => {
@@ -26,15 +26,23 @@ describe("fitView", () => {
   it("centres the bounds in the free area", () => {
     // 2000 × 1000 world units in a 1280 × 612 canvas with 60 / 52 px reserved.
     const v = fitView([0, 0, 2000, 1000], 1280, 612, { ...NO_INSETS, top: 60, bottom: 52 }, OPTS);
-    expect(v.k).toBeCloseTo(Math.min(1280 / 2200, 500 / 1200));
+    expect(v.k).toBeCloseTo(Math.min((1280 - 56) / 2000, (500 - 56) / 1000));
     expect(v.x + 1000 * v.k).toBeCloseTo(640);
     expect(v.y + 500 * v.k).toBeCloseTo(60 + 250);
     // The bounds' top edge stays below the strip.
     expect(v.y).toBeGreaterThan(60);
   });
 
-  it("never zooms a small circuit past 100 %", () => {
-    expect(fitView([0, 0, 100, 100], 1280, 612, NO_INSETS, OPTS)).toEqual({ k: 1, x: 590, y: 256 });
+  it("leaves the margin, in screen pixels, at the limiting side", () => {
+    // 1000 × 400 world units: the width limits, 28 px clear at each side.
+    const v = fitView([0, 0, 1000, 400], 1280, 612, NO_INSETS, OPTS);
+    expect(v.k).toBeCloseTo((1280 - 56) / 1000);
+    expect(v.x).toBeCloseTo(28);
+    expect(v.x + 1000 * v.k).toBeCloseTo(1280 - 28);
+  });
+
+  it("never zooms a small circuit past the fit cap", () => {
+    expect(fitView([0, 0, 100, 100], 1280, 612, NO_INSETS, OPTS)).toEqual({ k: 1.5, x: 565, y: 231 });
   });
 
   it("puts the origin at the free centre of an empty document", () => {

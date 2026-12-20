@@ -4,14 +4,14 @@
  * boards (82 × 15 mm each), drawn as outlines at true scale (0.1" = 20). The
  * header layout depends on "Module wiring" (dot matrices only):
  *
- * - FC-16 module (default): the common 4-in-1 FC-16 board as MD_MAX72XX's
- *   FC-16 page documents it (its FC16_HW type), drawn in its display
- *   orientation: input header VCC GND DIN CS CLK on the right (CLK at the
- *   top), output header on the left, the chip nearest DIN rightmost; digit
- *   register d is row d from the top, bit 7 the leftmost dot of its module.
- * - Generic (LedControl order): input header on the left (VCC at the top),
- *   output header on the right, the chip nearest DIN leftmost; rows and bits
- *   as above.
+ * - Generic (LedControl order, default): input header VCC GND DIN CS CLK
+ *   on the left (VCC at the top), output header VCC GND DOUT CS CLK on the
+ *   right, the chip nearest DIN leftmost; digit register d is row d from the
+ *   top, bit 7 the leftmost dot of its module.
+ * - FC-16 module: the common 4-in-1 FC-16 board as MD_MAX72XX's FC-16 page
+ *   documents it (its FC16_HW type), drawn in its display orientation:
+ *   input header on the right (CLK at the top), output header on the left,
+ *   the chip nearest DIN rightmost; rows and bits as above.
  *
  * Both headers have five pins in the same order from top to bottom, so two
  * parts side by side chain pin to pin with straight wires. On the output
@@ -23,9 +23,10 @@
  * Header pin order (input VCC GND DIN CS CLK, output VCC GND DOUT CS CLK):
  * Last Minute Engineers' MAX7219 guide and MD_MAX72XX's FC-16 page agree,
  * de-facto (the FC-16 output order is from module photos and tutorials).
- * 7-segment boards use the generic layout. Files saved before pin-layout
- * revision 5 lack the setting and keep the generic layout; before revision 6
- * DOUT was a single pin next to the board (see pinoutFix.ts).
+ * 7-segment boards use the generic layout. A part saved without the setting
+ * keeps what it was: generic before pin-layout revision 5, FC-16 at
+ * revisions 5–8 (FC-16 was the default then), generic from 9 (`ParamDef.before`);
+ * before revision 6 DOUT was a single pin next to the board (see pinoutFix.ts).
  *
  * Supply: with VCC and GND wired (either header) the chip runs from them:
  * thresholds and DOUT's high level follow VCC − GND, and below the
@@ -76,16 +77,16 @@ export const LAYOUTS = [
   { value: 1, label: "8-digit 7-segment" },
 ];
 
-/** "Module wiring" choices; FC-16 (1) for new parts, generic (0) for files before revision 5. */
+/** "Module wiring" choices; generic (0) for new parts (the owner's choice, revision 9). */
 export const WIRINGS = [
-  { value: 1, label: "FC-16 module (4-in-1, DIN on the right)" },
   { value: 0, label: "Generic (LedControl order, DIN on the left)" },
+  { value: 1, label: "FC-16 module (4-in-1, DIN on the right)" },
 ];
 
 const chipsOf = (p?: Part) => p?.params.modules ?? 4;
 const segmentsOf = (p?: Part) => (p?.params.layout ?? 0) >= 0.5;
 /** The FC-16 layout: dot matrices whose wiring is FC-16. */
-const fc16Of = (p?: Part) => !segmentsOf(p) && (p?.params.wiring ?? 1) >= 0.5;
+const fc16Of = (p?: Part) => !segmentsOf(p) && (p?.params.wiring ?? 0) >= 0.5;
 
 /** Size of one module. */
 const moduleSize = (p?: Part) => (segmentsOf(p) ? [SEG_W, SEG_H] : [MATRIX_W, MATRIX_W]);
@@ -204,9 +205,12 @@ export const max7219: PartDef = {
       key: "wiring",
       name: "Module wiring (dot matrix)",
       unit: "",
-      default: 1,
+      default: 0,
       choices: WIRINGS,
-      before: { revision: 5, value: 0 },
+      before: [
+        { revision: 5, value: 0 },
+        { revision: 9, value: 1 },
+      ],
     },
   ],
   summary: (p) => `${chipsOf(p)} × ${segmentsOf(p) ? "8 digits" : "8×8"}`,
