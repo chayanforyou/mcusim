@@ -1314,18 +1314,20 @@ impl Stm32 {
         loop {
             let now = self.cpu.cycles;
             let until = self.sys.cycle_at(t);
-            if now >= until || self.cpu.halted().is_some() {
+            // The last instruction may end past `until`; what is due by then still happens.
+            let due = now.min(until);
+            if now >= until && self.sys.next > due || self.cpu.halted().is_some() {
                 return;
             }
             if let Some((at, _)) = self.sys.adc.sample_due() {
-                if at <= now && self.stop_on_sample && !self.sample_allowed {
+                if at <= due && self.stop_on_sample && !self.sample_allowed {
                     self.sample_stop = true;
                     return;
                 }
             }
             self.sys.now = now;
-            if self.sys.next <= now {
-                self.sys.service(now);
+            if self.sys.next <= due {
+                self.sys.service(due);
                 self.sample_allowed = false;
                 continue;
             }

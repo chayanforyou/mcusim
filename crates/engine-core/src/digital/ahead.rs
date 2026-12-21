@@ -21,7 +21,8 @@ pub trait Machine: Clone + std::fmt::Debug {
 
     /// Simulated time (s).
     fn time(&self) -> f64;
-    /// Run to `t` (s), an ADC sample stop or a halt.
+    /// Run to `t` (s), an ADC sample stop or a halt. The last instruction may end past `t`, but
+    /// the pins have changed as they do up to `t`, and not further.
     fn run_until(&mut self, t: f64);
     /// What each pin drives.
     fn drives(&self) -> Vec<IoDrive>;
@@ -91,11 +92,17 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 pub struct Ahead<M: Machine> {
     /// State at the last commit, consistent with every input seen so far.
     base: M,
+    /// Time of the last commit (`base`'s last instruction may end later).
+    at: f64,
     /// Run ahead of `base`; `None` before the first evaluation.
     spec: Option<M>,
+    /// Time `spec` is good to: committed then.
+    until: f64,
     /// Drives at `base` and the changes forecast since (time, pin, drive).
     base_drives: Vec<IoDrive>,
     forecast: Vec<IoChange>,
+    /// What the pins were told to drive before `at` (Float at power-on and in reset).
+    told: Vec<IoDrive>,
     known: Vec<bool>,
     connected: Vec<bool>,
     window: f64,
@@ -118,7 +125,10 @@ impl<M: Machine> Ahead<M> {
         let n = d.drives().len();
         Self {
             base_drives: d.drives(),
+            told: vec![IoDrive::Float; n],
             pristine: d.clone(),
+            at: d.time(),
+            until: d.time(),
             base: d,
             spec: None,
             forecast: Vec::new(),
@@ -153,12 +163,16 @@ impl<M: Machine> Ahead<M> {
     }
 
     /// Run a copy of `base` ahead and fill `io` with the forecast from
-    /// `base`'s time on.
+    /// `at` on, first what the pins drive then and were not told.
     fn speculate(&mut self, io: &mut Io<'_>) {
-        let from = self.base.time();
+        let from = self.at;
         let mut spec = self.base.clone();
+        self.forecast = (0..self.told.len())
+            .filter(|&k| self.told[k] != self.base_drives[k])
+            .map(|k| (from, k, self.base_drives[k]))
+            .collect();
         if self.halted {
-            io.forecast = Some((from, Vec::new()));
+            io.forecast = Some((from, self.forecast.clone()));
             self.spec = Some(spec);
             return;
         }
@@ -169,18 +183,22 @@ impl<M: Machine> Ahead<M> {
             spec.run_until(from + self.window);
         }
         self.halted = spec.halted();
-        let events = spec.take_events();
-        io.forecast = Some((from, events.clone()));
-        self.forecast = events;
+        self.until = spec.time().min(from + self.window);
+        self.forecast.extend(spec.take_events());
+        io.forecast = Some((from, self.forecast.clone()));
         if !self.halted {
-            io.wake = Some(spec.time());
+            io.wake = Some(self.until);
         }
         self.spec = Some(spec);
     }
 
-    /// Make `d` the committed state with the inputs in `io`.
-    fn commit(&mut self, mut d: M, io: &Io<'_>) {
-        self.base_drives = d.drives();
+    /// Make `d`, run to `at`, the committed state with the inputs in `io`.
+    fn commit(&mut self, mut d: M, at: f64, io: &Io<'_>) {
+        // The new forecast replaces the old one from here on.
+        for &(_, k, drive) in self.forecast.iter().filter(|e| e.0 < at) {
+            self.told[k] = drive;
+        }
+        self.at = at;
         for k in 0..self.known.len() {
             if self.connected[k] {
                 self.known[k] = io.inputs[k];
@@ -192,7 +210,7 @@ impl<M: Machine> Ahead<M> {
         d.take_sample_stop();
         d.take_events();
         d.forget_serial(self.emitted);
-        self.forecast.clear();
+        self.base_drives = d.drives();
         self.base = d;
     }
 }
@@ -202,7 +220,7 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
         let t = io.t;
         let Some(spec) = self.spec.take() else {
             let d = self.base.clone();
-            self.commit(d, io);
+            self.commit(d, self.at, io);
             self.speculate(io);
             return;
         };
@@ -214,11 +232,11 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
             });
         if !surprise {
             self.known.copy_from_slice(io.inputs);
-            if t < spec.time() || self.halted {
+            if t < self.until || self.halted {
                 self.spec = Some(spec);
                 return;
             }
-            self.commit(spec, io);
+            self.commit(spec, self.until, io);
             self.window = (self.window * 2.0).min(MAX_AHEAD);
             self.speculate(io);
             return;
@@ -238,7 +256,7 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
         d.send_serial(&inbox);
         self.window = (2.0 * (t - self.last_surprise)).clamp(MIN_AHEAD, MAX_AHEAD);
         self.last_surprise = t;
-        self.commit(d, io);
+        self.commit(d, t, io);
         self.speculate(io);
     }
 
@@ -272,10 +290,12 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
         let mut d = self.pristine.clone();
         d.keep_flash_of(&b);
         self.base_drives = d.drives();
+        self.told.fill(IoDrive::Float);
         self.forecast.clear();
         self.halted = self.empty;
         self.spec = None;
         self.emitted = d.time();
+        self.at = d.time();
         self.base = d;
         self.base.time()
     }

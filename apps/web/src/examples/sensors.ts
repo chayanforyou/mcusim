@@ -63,7 +63,7 @@ const comparator = (s: Sketch, at: Pt, minus: string, plus: string) =>
 /** A potentiometer across 5 V at `at`: end 1 grounded, the wiper's net `net` on a flag up; end 2 is the caller's. */
 const setPoint = (s: Sketch, at: Pt, position: number, net = "set") =>
   s
-    .add("RV1", "potentiometer", at, { params: { ohms: 10e3, position } })
+    .add("RV1", "potentiometer", at, { params: { ohms: 10e3, position }, nameSide: "below" })
     .ground("RV1.1")
     .label("RV1.2", net, 3);
 

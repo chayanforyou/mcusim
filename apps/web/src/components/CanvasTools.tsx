@@ -13,6 +13,7 @@ import {
   Type,
 } from "lucide-react";
 import type { NoteKind } from "@/editor/model";
+import type { FlipAxis, Quarters } from "@/editor/orient";
 import { EDGE, panelWidth } from "@/lib/floating";
 import { keyTip, type ShortcutId } from "@/lib/shortcuts";
 import type { Tool } from "./EditorCanvas";
@@ -21,7 +22,8 @@ import { SerialProbeIcon } from "./SerialProbeIcon";
 import { SquareWaveIcon } from "./SquareWaveIcon";
 import { ToolPanel, type ToolButton } from "./ToolPanel";
 import { useMac } from "./useKeys";
-import { ROOMY, useMedia } from "./useMedia";
+import { FlipHorizontalIcon, FlipVerticalIcon, RotateLeftIcon } from "./OrientIcons";
+import { ROOMY, SPACIOUS, useMedia } from "./useMedia";
 
 const NOTES: { kind: NoteKind; label: string; key: ShortcutId; icon: React.ReactNode }[] = [
   { kind: "text", label: "Text note", key: "textNote", icon: <Type size={16} /> },
@@ -39,16 +41,18 @@ export function CanvasTools(p: {
   tool: Tool | null;
   labelPlacing: boolean;
   hasSelection: boolean;
-  /** A selection or a part being placed can be turned. */
+  /** A selection or a part being placed can be turned and flipped. */
   canRotate: boolean;
   onTool(t: Tool): void;
   onLabel(): void;
-  onRotate(): void;
+  onRotate(by?: Quarters): void;
+  onFlip(axis: FlipAxis): void;
   onDuplicate(): void;
   onDelete(): void;
 }) {
   const mac = useMac();
   const roomy = useMedia(ROOMY, true);
+  const spacious = useMedia(SPACIOUS, true);
   const keys = (id: ShortcutId, name: string) => keyTip(id, name, mac);
   const pick = (t: Tool) => ({ active: p.tool === t, onClick: () => p.onTool(t) });
   const wiring: ToolButton[] = [
@@ -89,8 +93,34 @@ export function CanvasTools(p: {
       tip: keys("rotate", "Rotate"),
       icon: <RotateCw size={16} />,
       disabled: !p.canRotate,
-      onClick: p.onRotate,
+      onClick: () => p.onRotate(),
     },
+    // The toolbar has these, and the delete button below, where it has room.
+    ...(spacious
+      ? []
+      : [
+          {
+            label: "Rotate left",
+            tip: keys("rotateLeft", "Rotate left"),
+            icon: <RotateLeftIcon size={16} />,
+            disabled: !p.canRotate,
+            onClick: () => p.onRotate(-1),
+          },
+          {
+            label: "Flip horizontal",
+            tip: keys("flipHorizontal", "Flip horizontal"),
+            icon: <FlipHorizontalIcon size={16} />,
+            disabled: !p.canRotate,
+            onClick: () => p.onFlip("horizontal"),
+          },
+          {
+            label: "Flip vertical",
+            tip: keys("flipVertical", "Flip vertical"),
+            icon: <FlipVerticalIcon size={16} />,
+            disabled: !p.canRotate,
+            onClick: () => p.onFlip("vertical"),
+          },
+        ]),
     {
       label: "Duplicate (Ctrl+D)",
       tip: keys("duplicate", "Duplicate"),
@@ -99,7 +129,6 @@ export function CanvasTools(p: {
       onClick: p.onDuplicate,
     },
   ];
-  // The toolbar has the delete button where it has room.
   if (!roomy)
     wiring.push({
       label: "Delete (Del)",

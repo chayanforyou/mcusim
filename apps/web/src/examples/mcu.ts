@@ -217,7 +217,10 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["Type in the Serial tab: the Uno's USART sends each character back at 9600 baud."],
     supplyLabels: BOARD_SUPPLY,
     build: () =>
-      uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS).logic("rx", "tx").done(),
+      uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS)
+        .logic("rx", "tx")
+        .serial("tx", 9600, "rx")
+        .done(),
   },
   {
     id: "avr-pot-dimmer",
@@ -371,7 +374,7 @@ export const MICROCONTROLLERS: Example[] = [
     supplyLabels: BOARD_SUPPLY,
     build: () => {
       const s = uno("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, SERIAL_PINS);
-      return i2cModule(s, 680, "ds1307").logic("scl", "sda", "tx", "rx").done();
+      return i2cModule(s, 680, "ds1307").logic("scl", "sda", "tx", "rx").serial("tx", 9600, "rx").done();
     },
   },
   {
@@ -674,6 +677,7 @@ export const MICROCONTROLLERS: Example[] = [
         20,
       )
         .probes("led")
+        .serial("tx", 115200, "rx")
         .settings({ window: 3 })
         .done(),
   },

@@ -207,6 +207,8 @@ export interface Placing {
   model?: string;
   /** Quarter turns to place it with (R while placing); 0 when absent. */
   rot?: Rot;
+  /** Mirrored (X or Y while placing), as `Part.flip`. */
+  flip?: boolean;
 }
 
 export interface ParamDef {
@@ -251,7 +253,7 @@ export interface BuildEnv {
   open: number[];
 }
 
-export { POSITION, sliderAt, sliderValue, type Slider } from "./slider";
+export { dragFraction, POSITION, sliderAt, sliderValue, type Slider } from "./slider";
 
 export interface PartDef {
   kind: PartKind;
@@ -264,6 +266,8 @@ export interface PartDef {
   pinNames?: string[] | ((p: Part) => string[]);
   /** A fixed list of types to pick from (`part.model`), first = default: gate types, chips. */
   types?: { name: string; title: string }[];
+  /** Kinds with the same pins that the properties panel can turn the part into (itself included). */
+  variants?: { kind: PartKind; title: string }[];
   /** Pins may be left unconnected (unused IC pins, display segments, a spare contact). */
   openPins?: boolean;
   /** Drawn as its package, with an older port-only layout kept for old files (`Part.pinout`). */
@@ -327,6 +331,14 @@ const ISOLATION_OHMS = 1e9;
 const WINDING_Q = 50;
 /** Automatic resistance (Ω) of a winding of `henries`. */
 const windingOhms = (henries: number) => (2 * Math.PI * 50 * henries) / WINDING_Q;
+
+/** A voltage source's waveforms: one part to the user, each kind with its own settings. */
+const VOLTAGE_SOURCES: PartDef["variants"] = [
+  { kind: "dcVoltage", title: "DC" },
+  { kind: "sineVoltage", title: "Sine (AC)" },
+  { kind: "pulseVoltage", title: "Pulse / square" },
+  { kind: "pwlVoltage", title: "PWL (points)" },
+];
 
 const modelName = (p: Part) => p.model ?? "";
 
@@ -2166,6 +2178,7 @@ export const PARTS: Record<PartKind, PartDef> = {
   dcVoltage: {
     kind: "dcVoltage",
     label: "DC voltage source",
+    variants: VOLTAGE_SOURCES,
     prefix: "V",
     pins: V,
     params: [{ key: "volts", name: "Voltage", unit: "V", default: 5 }],
@@ -2232,6 +2245,7 @@ export const PARTS: Record<PartKind, PartDef> = {
   sineVoltage: {
     kind: "sineVoltage",
     label: "Sine voltage source",
+    variants: VOLTAGE_SOURCES,
     prefix: "V",
     pins: V,
     params: [
@@ -2264,6 +2278,7 @@ export const PARTS: Record<PartKind, PartDef> = {
   pulseVoltage: {
     kind: "pulseVoltage",
     label: "Pulse voltage source",
+    variants: VOLTAGE_SOURCES,
     prefix: "V",
     pins: V,
     params: [
@@ -2300,6 +2315,7 @@ export const PARTS: Record<PartKind, PartDef> = {
   pwlVoltage: {
     kind: "pwlVoltage",
     label: "PWL voltage source",
+    variants: VOLTAGE_SOURCES,
     prefix: "V",
     pins: V,
     params: [],
@@ -2394,6 +2410,8 @@ export interface CatalogItem {
   keywords?: string;
   /** One-line summary of what the part does (shown in the chip picker). */
   description?: string;
+  /** Listed only when searched for: another entry's part has it as a type. */
+  searchOnly?: boolean;
   /** Plan phase in which the part arrives, for items not yet available. */
   phase?: number;
 }
@@ -2425,13 +2443,13 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
     category: "Sources",
     keywords: "supply battery power ac signal generator clock square wave",
     items: [
-      { name: "DC voltage", kind: "dcVoltage" },
+      { name: "Voltage source", kind: "dcVoltage", keywords: "dc" },
       { name: "Battery", kind: "battery", keywords: "cell" },
       { name: "Power", kind: "power", keywords: "vcc vdd rail supply" },
       { name: "Solar cell / panel", kind: "solar", keywords: "solar pv photovoltaic panel sun" },
-      { name: "Sine (AC) voltage", kind: "sineVoltage" },
-      { name: "Pulse / square voltage", kind: "pulseVoltage" },
-      { name: "PWL voltage", kind: "pwlVoltage" },
+      { name: "Sine voltage source", kind: "sineVoltage", keywords: "ac", searchOnly: true },
+      { name: "Pulse voltage source", kind: "pulseVoltage", keywords: "square", searchOnly: true },
+      { name: "PWL voltage source", kind: "pwlVoltage", keywords: "points", searchOnly: true },
       { name: "DC current", kind: "dcCurrent" },
       { name: "Behavioral voltage (expression)", kind: "bVoltage" },
       { name: "Behavioral current (expression)", kind: "bCurrent" },

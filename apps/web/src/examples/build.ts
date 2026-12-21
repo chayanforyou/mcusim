@@ -4,18 +4,32 @@
  * is the pin's name ("U1.out", "D1.anode") or its 1-based number ("R1.2").
  */
 import { add, eq, GRID, onSegmentInterior, route, rotate, type Pt, type Rot } from "@/editor/geometry";
+import { orient } from "@/editor/orient";
 import { pinPositions } from "@/editor/netlist";
 import { textBoxes } from "@/editor/probes";
 import type { Box } from "@/parts/outline";
-import type { Note, NoteColor, Part, Schematic, SimSettings, Wire } from "@/editor/model";
+import type {
+  NameSide,
+  Note,
+  NoteColor,
+  Part,
+  Schematic,
+  SerialProbe,
+  SimSettings,
+  Wire,
+} from "@/editor/model";
 import { defaultParams, pinNamesOf, pinOffsets, type PartKind } from "@/parts/registry";
 import { bodyCorners } from "@/parts/symbols";
 
 export interface PartOptions {
   rot?: Rot;
+  /** Mirrored top to bottom, before the turn. */
+  flip?: boolean;
   params?: Record<string, number>;
   model?: string;
   text?: string;
+  /** Moves the id and value to that side, when they stand in the way where they are. */
+  nameSide?: NameSide;
 }
 
 /** The longest wire `levelGrounds` draws. */
@@ -43,6 +57,7 @@ export class Sketch {
   private sim?: SimSettings;
   private probeRefs: string[] = [];
   private logicRefs: string[] = [];
+  private serialLines: SerialProbe[] = [];
   private grounds = 0;
   private labels = 0;
 
@@ -55,9 +70,11 @@ export class Sketch {
       kind,
       at,
       rot: o.rot ?? 0,
+      ...(o.flip ? { flip: true } : {}),
       params: { ...defaultParams(kind), ...o.params },
       ...(o.text ? { text: o.text } : {}),
       ...(o.model ? { model: o.model } : {}),
+      ...(o.nameSide ? { nameSide: o.nameSide } : {}),
     });
     return this;
   }
@@ -76,7 +93,7 @@ export class Sketch {
     const k = /^\d+$/.test(name) ? Number(name) - 1 : (pinNamesOf(part)?.indexOf(name) ?? -1);
     const off = pinOffsets(part)[k];
     if (!off) throw new Error(`${part.id} has no pin ${name}`);
-    return [part, add(part.at, rotate(off, part.rot)), k];
+    return [part, add(part.at, orient(part, off)), k];
   }
 
   private point = (at: At): Pt => (typeof at === "string" ? this.pin(at) : at);
@@ -114,7 +131,7 @@ export class Sketch {
     pinOffsets(part).forEach((off, k) => {
       const net = nets[k];
       if (!net) return;
-      const at = add(part.at, rotate(off, part.rot));
+      const at = add(part.at, orient(part, off));
       this.parts.push(
         net === "0"
           ? { id: `G_${id}_${k}`, kind: "ground", at, rot: 0, params: {} }
@@ -174,13 +191,19 @@ export class Sketch {
     return this;
   }
 
+  /** A line the Serial tab reads when the example opens: net `at`, typed text going out on `sendTo`. */
+  serial(at: string, baud: number, sendTo?: string): this {
+    this.serialLines.push({ at, baud, ...(sendTo ? { sendTo } : {}) });
+    return this;
+  }
+
   /**
    * Labels put on a wire stand off it on a wire one grid step long, so the flag touches neither
    * the wire nor the parts on it; so do probed ones on a bare pin, whose marker needs the room.
    * One already at the free end of a wire stays, as does one with no room.
    */
   private standOff(): void {
-    const probed = new Set([...this.probeRefs, ...this.logicRefs]);
+    const probed = new Set([...this.probeRefs, ...this.logicRefs, ...this.serialLines.map((l) => l.at)]);
     for (const p of this.parts) {
       if (p.kind !== "label") continue;
       const step = rotate([GRID, 0], p.rot);
@@ -190,7 +213,7 @@ export class Sketch {
       const atEnd = on.length === 1 && onWire(back, on[0].a, on[0].b) && !onWire(to, on[0].a, on[0].b);
       const taken =
         this.wires.some((w) => onWire(to, w.a, w.b)) ||
-        this.parts.some((q) => pinOffsets(q).some((o) => eq(add(q.at, rotate(o, q.rot)), to)));
+        this.parts.some((q) => pinOffsets(q).some((o) => eq(add(q.at, orient(q, o)), to)));
       if (atEnd || taken || (!on.length && !probed.has(p.text ?? ""))) continue;
       this.wires.push({ id: `w${this.wires.length + 1}`, a: p.at, b: to });
       p.at = to;
@@ -241,6 +264,7 @@ export class Sketch {
       ...(this.sim ? { sim: this.sim } : {}),
       ...(this.probeRefs.length ? { probes: this.probeRefs } : {}),
       ...(this.logicRefs.length ? { logic: this.logicRefs } : {}),
+      ...(this.serialLines.length ? { serial: this.serialLines } : {}),
     };
   }
 }
@@ -253,7 +277,7 @@ export class Sketch {
 function outward(part: Part, k: number): Rot {
   const pins = pinOffsets(part);
   const [x, y] = pins[k];
-  const body = bodyCorners({ ...part, at: [0, 0], rot: 0 });
+  const body = bodyCorners({ ...part, at: [0, 0], rot: 0, flip: false });
   let side: number;
   if (body.length) {
     const [x0, x1] = [Math.min(...body.map((c) => c[0])), Math.max(...body.map((c) => c[0]))];
@@ -265,5 +289,5 @@ function outward(part: Part, k: number): Rot {
     const far = Math.max(...pins.map((q) => Math.abs(q[0])));
     side = far > 0 && Math.abs(x) === far ? (x < 0 ? 2 : 0) : y < 0 ? 3 : 1;
   }
-  return ((side + part.rot) % 4) as Rot;
+  return (((part.flip ? 4 - side : side) + part.rot) % 4) as Rot;
 }

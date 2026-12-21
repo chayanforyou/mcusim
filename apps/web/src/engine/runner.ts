@@ -107,8 +107,6 @@ export interface Chunk {
   ratio: number;
   /** Terminal currents per device id at `time` (into each terminal). */
   currents: Record<string, number[]>;
-  /** Serial bytes each microcontroller sent during the chunk (only those that sent any). */
-  serial?: Record<string, number[]>;
   /** Character displays whose contents changed during the chunk. */
   screens?: Record<string, Screen>;
   /** Inputs found driven beyond their supply in this chunk (each reported once per run). */
@@ -222,8 +220,9 @@ export class RealtimeRunner {
     };
     const clamped = this.clamps.check(chunk.currents);
     if (clamped.length > 0) chunk.clamped = clamped;
-    const serial = JSON.parse(this.session.takeSerial()) as Record<string, number[]>;
-    if (Object.keys(serial).length > 0) chunk.serial = serial;
+    // Serial lines are read from their wires (`lib/serialLink.ts`); the chips' own logs of sent
+    // bytes are only taken so that they do not grow.
+    this.session.takeSerial();
     const screens = JSON.parse(this.session.takeScreens()) as Record<string, Screen>;
     if (Object.keys(screens).length > 0) chunk.screens = screens;
     this.emit(chunk);

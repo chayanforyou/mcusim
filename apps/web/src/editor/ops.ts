@@ -3,7 +3,8 @@
  * undo/redo (history.ts) and autosave work on whole snapshots.
  */
 import { defaultParams, ownParams, PARTS, type PartKind } from "@/parts/registry";
-import { add, eq, key, onSegmentInterior, rotate, snap, type Pt, type Rot } from "./geometry";
+import { add, eq, key, onSegmentInterior, rotate, snapPt, type Pt, type Rot } from "./geometry";
+import { flipped, mirrored, turned, type FlipAxis, type Quarters } from "./orient";
 import { nextId } from "./ids";
 import type {
   ProbeSet,
@@ -33,9 +34,11 @@ export interface Clip {
 }
 
 export type Edit =
-  | { type: "addPart"; kind: PartKind; at: Pt; model?: string; rot?: Rot }
+  | { type: "addPart"; kind: PartKind; at: Pt; model?: string; rot?: Rot; flip?: boolean }
   | { type: "move"; selection: Selection; delta: Pt }
-  | { type: "rotate"; selection: Selection }
+  /** A quarter turn, clockwise unless `by` is −1. */
+  | { type: "rotate"; selection: Selection; by?: Quarters }
+  | { type: "flip"; selection: Selection; axis: FlipAxis }
   /** Move a handle of the wire run that wire `id` belongs to (wireRun.ts). */
   | { type: "reshapeWire"; id: string; handle: RunHandle; delta: Pt }
   | { type: "addWires"; segments: [Pt, Pt][] }
@@ -45,6 +48,8 @@ export type Edit =
   | { type: "setText"; id: string; text: string }
   /** Pick a model (or subcircuit, with its ports); clears model parameter overrides. */
   | { type: "setModel"; id: string; model: string; ports?: string[] }
+  /** Turn a part into another of its `variants`; the settings of the old kind are kept for a way back. */
+  | { type: "setKind"; id: string; kind: PartKind }
   /** Drop a model parameter override. */
   | { type: "clearParam"; id: string; key: string }
   /** Replace the document's SPICE library text. */
@@ -168,14 +173,15 @@ function dissolve(wires: Wire[], at: Pt, meets: (w: Wire) => boolean): Wire[] {
 }
 
 /**
- * Apply a point map `f` (a translation or a quarter turn) to the selection.
+ * Apply a point map `f` (a translation, a quarter turn or a flip) to the selection,
+ * and `face` to the way its parts face.
  * Whatever the moved parts were connected to stays connected: attached wires
  * follow (re-routed around other nets), grounds / labels on moved points come
  * along, and a pin or wire that leaves another part's pin gets a wire back to it. A
  * wire of the part's own nets steps aside for its other pins, so that a move
  * never shorts the part.
  */
-function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, turns: 0 | 1): Schematic {
+function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, face = (p: Part) => p): Schematic {
   const selParts = new Set(sel.parts.filter((id) => s.parts.some((p) => p.id === id)));
   const selWires = new Set(sel.wires.filter((id) => s.wires.some((w) => w.id === id)));
   if (selParts.size === 0 && selWires.size === 0) return s;
@@ -192,9 +198,7 @@ function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, turns: 0 | 1)
   }
   for (const p of s.parts) if (isTag(p) && moved.has(key(p.at))) selParts.add(p.id);
 
-  const parts = s.parts.map((p) =>
-    selParts.has(p.id) ? { ...p, at: f(p.at), rot: ((p.rot + turns) % 4) as Rot } : p,
-  );
+  const parts = s.parts.map((p) => (selParts.has(p.id) ? { ...face(p), at: f(p.at) } : p));
   // Which net everything was on, so that no route connects to a different net.
   const netAt = connectivity(s).netAt;
   const netOf = (p: Pt) => netAt.get(key(p));
@@ -268,16 +272,34 @@ function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, turns: 0 | 1)
   };
 }
 
-/** Centre to rotate a selection about: a lone part's origin, else its snapped bounding-box centre. */
-function pivot(s: Schematic, sel: Selection): Pt {
-  const parts = s.parts.filter((p) => sel.parts.includes(p.id));
-  const wires = s.wires.filter((w) => sel.wires.includes(w.id));
-  if (parts.length === 1 && wires.length === 0) return parts[0].at;
-  const pts = [...parts.flatMap((p) => [p.at, ...pinPositions(p)]), ...wires.flatMap((w) => [w.a, w.b])];
+/** Middle of the box around `pts`. */
+function middle(pts: Pt[]): Pt {
   if (pts.length === 0) return [0, 0];
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
-  return [snap((Math.min(...xs) + Math.max(...xs)) / 2), snap((Math.min(...ys) + Math.max(...ys)) / 2)];
+  const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+const selected = (s: Schematic, sel: Selection) => ({
+  parts: s.parts.filter((p) => sel.parts.includes(p.id)),
+  wires: s.wires.filter((w) => sel.wires.includes(w.id)),
+});
+
+/** Centre to turn a selection about: a lone part's origin, else its snapped bounding-box centre. */
+function pivot(s: Schematic, sel: Selection): Pt {
+  const { parts, wires } = selected(s, sel);
+  if (parts.length === 1 && wires.length === 0) return parts[0].at;
+  return snapPt(
+    middle([...parts.flatMap((p) => [p.at, ...pinPositions(p)]), ...wires.flatMap((w) => [w.a, w.b])]),
+  );
+}
+
+/**
+ * Centre to flip a selection about: the middle of its pins and wires, so that it flips in place. Half
+ * a grid step is fine (the mirror image is on the grid all the same), and flipping twice undoes it.
+ */
+function flipCentre(s: Schematic, sel: Selection): Pt {
+  const { parts, wires } = selected(s, sel);
+  return middle([...parts.flatMap(pinPositions), ...wires.flatMap((w) => [w.a, w.b])]);
 }
 
 export function apply(s: Schematic, e: Edit): Schematic {
@@ -301,6 +323,7 @@ function change(s: Schematic, e: Edit): Schematic {
         kind: e.kind,
         at: e.at,
         rot: e.rot ?? 0,
+        ...(e.flip && !def.netLabel ? { flip: true } : {}),
         params: defaultParams(e.kind),
         ...(def.netLabel
           ? {
@@ -318,13 +341,20 @@ function change(s: Schematic, e: Edit): Schematic {
     case "move":
       if (e.delta[0] === 0 && e.delta[1] === 0) return s;
       return moveNotes(
-        transform(s, e.selection, (p) => add(p, e.delta), 0),
+        transform(s, e.selection, (p) => add(p, e.delta)),
         e.selection,
         e.delta,
       );
     case "rotate": {
       const c = pivot(s, e.selection);
-      return transform(s, e.selection, (p) => add(c, rotate([p[0] - c[0], p[1] - c[1]], 1)), 1);
+      const by = e.by ?? 1;
+      const turn = (p: Pt) => add(c, rotate([p[0] - c[0], p[1] - c[1]], by === 1 ? 1 : 3));
+      return transform(s, e.selection, turn, (p) => turned(p, by));
+    }
+    case "flip": {
+      const c = flipCentre(s, e.selection);
+      const mirror = (p: Pt) => add(c, mirrored(e.axis, [p[0] - c[0], p[1] - c[1]]));
+      return transform(s, e.selection, mirror, (p) => flipped(p, e.axis));
     }
     case "reshapeWire": {
       const run = wireRun(s, e.id);
@@ -358,6 +388,16 @@ function change(s: Schematic, e: Edit): Schematic {
         params: PARTS[p.kind].family ? ownParams(p) : p.params,
         ...(e.ports ? { ports: e.ports } : {}),
       }));
+    case "setKind":
+      return mapPart(s, e.id, (p) => {
+        const text = p.text ?? PARTS[e.kind].text?.default;
+        return {
+          ...p,
+          kind: e.kind,
+          params: { ...defaultParams(e.kind), ...p.params },
+          ...(text !== undefined ? { text } : {}),
+        };
+      });
     case "clearParam":
       return mapPart(s, e.id, (p) => {
         const params = { ...p.params };

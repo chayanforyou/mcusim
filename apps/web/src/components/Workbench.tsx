@@ -10,12 +10,13 @@ import { connectivity, GROUND_NET } from "@/editor/netlist";
 import { probeKeys, probeSlots, refFor } from "@/editor/probeRefs";
 import { netTitle, probeMarkers, traceColumns } from "@/editor/probes";
 import { copy, paste, type Clip } from "@/editor/ops";
-import { samePick, turned, withLastTurn } from "@/editor/placing";
+import { flipped, turned, type FlipAxis, type Quarters } from "@/editor/orient";
+import { samePick, withLastTurn } from "@/editor/placing";
 import { downloadSchematic, parseSchematic } from "@/editor/storage";
 import { exportSchematic } from "@/lib/export/dom";
 import { decodeShare, replacingWork, shareFromHash } from "@/lib/share";
 import type { ImportedLibrary } from "@/engine/protocol";
-import { PARTS, POSITION, sliderAt, sliderValue, type Placing } from "@/parts/registry";
+import { dragFraction, PARTS, POSITION, sliderAt, sliderValue, type Placing } from "@/parts/registry";
 import { clampMessage } from "@/engine/clamp";
 import { autoWindow } from "@/engine/live";
 import { matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
@@ -62,6 +63,7 @@ import { LogoMark } from "./Logo";
 import { EmptyState } from "./ui";
 import { useDocument } from "./useDocument";
 import { useEngine } from "./useEngine";
+import { useBuzzerSound } from "./useBuzzerSound";
 import { useLiveRun } from "./useLiveRun";
 import { useInstruments } from "./instruments/useInstruments";
 import { ammeterIds, useMeters } from "./useMeters";
@@ -145,9 +147,11 @@ export function Workbench() {
   );
   const conn = useMemo(() => connectivity(shown, lib), [shown, lib]);
 
+  /** Value the slider part being dragged is at. */
+  const slid = useRef(0);
   /** Operate an interactive part (canvas, while running). */
   const actuate = useCallback(
-    (id: string, action: "down" | "up" | { drag: number }) => {
+    (id: string, action: "down" | "up" | { drag: Pt }) => {
       const part = doc.parts.find((p) => p.id === id);
       const how = part && PARTS[part.kind].interactive;
       if (!part || !how) return;
@@ -164,15 +168,19 @@ export function Workbench() {
         edit({ type: "setParam", id, key, value: part.params[key] >= 0.5 ? 0 : 1 });
       } else if (how === "slider") {
         const s = PARTS[part.kind].slider ?? POSITION;
-        const now = held[id]?.[s.key] ?? part.params[s.key];
-        if (typeof action === "object") hold({ [s.key]: sliderValue(s, sliderAt(s, now) + action.drag) });
-        else if (action === "up") {
-          if (now !== part.params[s.key]) edit({ type: "setParam", id, key: s.key, value: now });
+        // The document keeps the value it was grabbed at until it is let go.
+        const start = part.params[s.key];
+        if (typeof action === "object") {
+          slid.current = sliderValue(s, sliderAt(s, start) + dragFraction(s, action.drag, part.rot));
+          hold({ [s.key]: slid.current });
+        } else if (action === "down") slid.current = start;
+        else {
+          if (slid.current !== start) edit({ type: "setParam", id, key: s.key, value: slid.current });
           hold(null);
         }
       }
     },
-    [doc, edit, held],
+    [doc, edit],
   );
   // The probes are the document's: saved, undone and copied to a link with it.
   const traces = useMemo(
@@ -223,6 +231,7 @@ export function Workbench() {
   /** Default window of the scope and logic analyzer: the user's, else from the circuit. */
   const span = doc.sim?.window ?? autoWindow(conn.netlist);
   const readings = useMeters(doc.parts, conn.nets, live.buffer, running);
+  useBuzzerSound(doc.parts, conn.nets, live.buffer, running && !live.paused && !live.error);
   const setParam = useCallback(
     (id: string, key: string, value: number) => edit({ type: "setParam", id, key, value }),
     [edit],
@@ -252,7 +261,7 @@ export function Workbench() {
     },
     [doc, conn.nets, edit],
   );
-  /** What the Serial tab shows: a microcontroller's id or a line's net. */
+  /** The line the Serial tab shows, by its net. */
   const [serialSource, setSerialSource] = useState<string | null>(null);
   /** Why the latest probe was refused (every channel in use), shown with the warnings. */
   const [probeFull, setProbeFull] = useState<string | null>(null);
@@ -336,34 +345,17 @@ export function Workbench() {
       onClear={() => setChannels([])}
     />
   );
-  const mcus = useMemo(
-    () =>
-      conn.netlist.elements.flatMap((e) =>
-        // Chips whose engine model has a serial console (USART).
-        e.kind === "logic" && /^(atmega328p|pic1[26]f|stm32|esp8266|esp32)/i.test(e.chip) ? [e.id] : [],
-      ),
-    [conn.netlist],
-  );
   const traffic = useSerialTraffic(lines, supply, live.buffer, running, live.setInput);
   const serial = (
     <SerialMonitor
-      sources={[
-        ...mcus.map((id) => ({
-          id,
-          label: id,
-          text: live.serial[id] ?? "",
-          send: (bytes: number[]) => live.sendSerial(id, bytes),
-          clear: () => live.clearSerial(id),
-        })),
-        ...lines.map((line, k) => ({
-          id: line.net,
-          label: `${lineName(k)} · ${netTitle(doc, conn.nets, line.net)}`,
-          ...traffic[k],
-          line,
-          change: (to: Partial<SerialLine>) => setLines(lines.map((l) => (l === line ? { ...l, ...to } : l))),
-          remove: () => setLines(toggleLine(lines, line.net)),
-        })),
-      ]}
+      sources={lines.map((line, k) => ({
+        id: line.net,
+        label: `${lineName(k)} · ${netTitle(doc, conn.nets, line.net)}`,
+        ...traffic[k],
+        line,
+        change: (to: Partial<SerialLine>) => setLines(lines.map((l) => (l === line ? { ...l, ...to } : l))),
+        remove: () => setLines(toggleLine(lines, line.net)),
+      }))}
       picked={serialSource}
       onPick={setSerialSource}
       nets={nets.map((net) => ({ net, title: netTitle(doc, conn.nets, net) }))}
@@ -445,7 +437,7 @@ export function Workbench() {
   const lastPlaced = useRef<Placing | null>(null);
   const pick = (item: Placing) => {
     const next = placing && samePick(placing, item) ? null : withLastTurn(item, lastPlaced.current);
-    if (!next || next.rot === undefined) lastPlaced.current = null;
+    if (!next || (next.rot === undefined && !next.flip)) lastPlaced.current = null;
     setPlacing(next);
     setTool("select");
     setDrawer(null);
@@ -466,12 +458,16 @@ export function Workbench() {
     pasteClip();
   };
 
-  const rotateSelection = useCallback(() => {
-    if (!isEmpty(liveSelection)) edit({ type: "rotate", selection: liveSelection });
-  }, [edit, liveSelection]);
-
-  /** R: turn the part being placed, else rotate the selection. */
-  const rotateOrTurn = () => (placing ? setPlacing(turned(placing)) : rotateSelection());
+  /** Turn or flip the part being placed, else the selection. */
+  const rotate = (by: Quarters = 1) => {
+    if (placing) setPlacing(turned(placing, by));
+    else if (!isEmpty(liveSelection)) edit({ type: "rotate", selection: liveSelection, by });
+  };
+  const flip = (axis: FlipAxis) => {
+    if (placing) setPlacing(flipped(placing, axis));
+    else if (!isEmpty(liveSelection)) edit({ type: "flip", selection: liveSelection, axis });
+  };
+  const canRotate = !isEmpty(liveSelection) || !!placing;
 
   const nudge = useCallback(
     (delta: Pt) => !isEmpty(liveSelection) && edit({ type: "move", selection: liveSelection, delta }),
@@ -534,7 +530,10 @@ export function Workbench() {
       lineNote: toolKey("line"),
       label: () => pick({ kind: "label" }),
       ground: () => pick({ kind: "ground" }),
-      rotate: rotateOrTurn,
+      rotate: () => rotate(),
+      rotateLeft: () => rotate(-1),
+      flipHorizontal: () => flip("horizontal"),
+      flipVertical: () => flip("vertical"),
       delete: deleteSelection,
       undo,
       redo,
@@ -698,6 +697,9 @@ export function Workbench() {
         onCut={cutSelection}
         onPaste={pasteClip}
         onDelete={deleteSelection}
+        canRotate={canRotate}
+        onRotate={rotate}
+        onFlip={flip}
         onZoom={(step) => zoom.current?.(step)}
         onToggleRun={toggleRun}
         onToggleTheme={theme.toggle}
@@ -780,8 +782,9 @@ export function Workbench() {
             }}
             onLabel={() => pick({ kind: "label" })}
             hasSelection={!isEmpty(liveSelection)}
-            canRotate={!isEmpty(liveSelection) || !!placing}
-            onRotate={rotateOrTurn}
+            canRotate={canRotate}
+            onRotate={rotate}
+            onFlip={flip}
             onDuplicate={duplicateSelection}
             onDelete={deleteSelection}
           />

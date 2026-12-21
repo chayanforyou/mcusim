@@ -44,6 +44,7 @@ import type { PartDef } from "./registry";
 import type { Slider } from "./slider";
 import { elementPins } from "./currents";
 import { PIN, PinLead } from "./outline";
+import { SymbolText } from "./upright";
 
 /** Lead length of the sensor modules' pins (shared). */
 const L = PIN.lead;
@@ -62,9 +63,9 @@ const BOARD_MM = 0.6 * MM;
 
 /** The part number printed on a sensor. */
 const Mark = ({ y, size = 7, children }: { y: number; size?: number; children: string }) => (
-  <text y={y} textAnchor="middle" fontSize={size} stroke="none" className="fill-current select-none">
+  <SymbolText y={y} textAnchor="middle" fontSize={size} stroke="none" className="fill-current select-none">
     {children}
-  </text>
+  </SymbolText>
 );
 
 /** A small module: its board above three leads, a mounting hole in each upper corner, its name below. */

@@ -10,14 +10,14 @@ macro-models for op-amps, comparators, linear regulators and the 555. SPICE `.mo
 and `.param` text can be imported (File → Import SPICE); its models appear in the model list of
 matching parts, its subcircuits as Subcircuit parts. Parts come with model presets (1N4148,
 2N3904, 2N7000, LM358, TL072, NE555, 7805, ...) whose parameters can be changed per part; LEDs
-light up with their current. The editor places, moves, rotates and wires parts, names nets with
+light up with their current. The editor places, moves, rotates, flips and wires parts, names nets with
 labels, has undo/redo, autosaves to the browser (IndexedDB) and opens/saves JSON files. Run
 simulates in real time (pause, speed), colours wires by voltage and animates current. The scope
 probe (`P`) adds net voltages and part currents to the scope's four channels A–D, each with its
 colour and a round lettered marker on the canvas (hold, zoom, cursors, measurements, pop-out
 window; per-channel volts/div, offset and AC/DC, and a trigger, saved with the circuit). Edits during a run restart it from t = 0
 (a paused run stays paused), except operating a part: push
-buttons (hold), switches and changeovers (click) and potentiometers (drag) act on the running
+buttons (hold), switches and changeovers (click) and potentiometers (drag the way the arrow moves) act on the running
 simulation. Digital parts run event-driven next to the analog solver with bridged pins: gates,
 74HC/HCT and CD4000 chips (latches, flip-flops, counters, decoders, shift register, 7-segment
 decoder, analog switches), a clock, ADC, DAC and analog switch, plus a relay, 7-segment displays
@@ -27,9 +27,9 @@ UART, SPI and I2C decoders). An ATmega328P (bare chip, or on an Arduino Uno boar
 its D13 LED) runs Intel HEX firmware cycle by cycle at 16 MHz: AVR CPU, GPIO with pull-ups,
 external and pin-change interrupts, timers 0/1/2 (PWM, CTC, input capture), ADC, USART, SPI,
 TWI (I²C), EEPROM, watchdog and sleep. Its pins are part of the circuit (LEDs, buttons, pots,
-other chips, a second MCU); the Serial tab shows each MCU's USART output and sends typed text.
-The serial probe (`U`) puts any wire or pin there too, a software UART's included: choose its baud rate
-(8N1) and, to type back, the net to send on. All probes are saved with the circuit and stay on their wire
+other chips, a second MCU); the Serial tab shows only what a serial probe is on.
+Put one (`U`) on a TX pin or on any wire, a software UART's included; choose its baud rate
+(8N1) and, to type back, the net to send on (the RX pin). All probes are saved with the circuit and stay on their wire
 when parts are deleted or renamed.
 Load firmware from the part's properties (Load HEX…); from the Arduino IDE, Sketch → Export
 Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F2010 / 30F4013
@@ -90,7 +90,7 @@ The scope and logic analyzer lay themselves out by the size of their window: in 
 the plot takes the room and the Measurements button shows the numbers.
 
 Editor: `V` select, `W` wire, `L` net label, `P` scope probe, `Shift+P` logic probe, `U` serial probe, `R` rotate
-(also while placing a part), `Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
+(`Shift+R` the other way), `X` / `Y` flip left to right / top to bottom (all also while placing a part), `Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
 `Ctrl+Shift+Z` undo/redo, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D` copy, cut, paste, duplicate,
 `Ctrl+A` select all, `Shift+click` add to selection; `?` lists every shortcut (⌘ works for Ctrl).
 A picked part stays in hand: every click places one, until `Esc` or another pick.

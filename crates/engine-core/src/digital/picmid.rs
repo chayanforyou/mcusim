@@ -173,6 +173,8 @@ pub struct Midrange {
     /// Drives at `base` and the changes forecast since (cycle, pin, drive).
     base_drives: Vec<Drive>,
     forecast: Vec<(u64, usize, Drive)>,
+    /// What the pins were told to drive before `base`'s cycle (Float at power-on and in reset).
+    told: Vec<Drive>,
     known: Vec<bool>,
     connected: Vec<bool>,
     window: u64,
@@ -205,6 +207,7 @@ impl Midrange {
         Self {
             fcy: d.fcy(),
             base_drives: d.drives().to_vec(),
+            told: vec![Drive::Float; n],
             base: d,
             spec: None,
             forecast: Vec::new(),
@@ -241,13 +244,23 @@ impl Midrange {
         }
     }
 
-    /// Run a copy of `base` ahead and fill `io` with the forecast from `base`'s cycle on.
+    /// Run a copy of `base` ahead and fill `io` with the forecast from `base`'s cycle on, first
+    /// what the pins drive then and were not told.
     fn speculate(&mut self, io: &mut Io<'_>) {
         let from = self.base.cycle();
         let mut spec = self.base.clone();
         let fosc = 4.0 * self.fcy;
+        self.forecast = (0..self.told.len())
+            .filter(|&k| self.told[k] != self.base_drives[k])
+            .map(|k| (from, k, self.base_drives[k]))
+            .collect();
+        let mut changes: Vec<_> = self
+            .forecast
+            .iter()
+            .map(|e| (e.0 as f64 / self.fcy, e.1, io_drive(e.2)))
+            .collect();
         if self.halted {
-            io.forecast = Some((from as f64 / self.fcy, Vec::new()));
+            io.forecast = Some((from as f64 / self.fcy, changes));
             self.spec = Some(spec);
             return;
         }
@@ -255,14 +268,14 @@ impl Midrange {
             self.halted = true;
         }
         let events = spec.take_events();
-        io.forecast = Some((
-            from as f64 / self.fcy,
+        changes.extend(
             events
                 .iter()
-                .map(|e| (e.t as f64 / fosc, e.pin, io_drive(e.drive)))
-                .collect(),
-        ));
-        self.forecast = events.iter().map(|e| (e.t / 4, e.pin, e.drive)).collect();
+                .map(|e| (e.t as f64 / fosc, e.pin, io_drive(e.drive))),
+        );
+        io.forecast = Some((from as f64 / self.fcy, changes));
+        self.forecast
+            .extend(events.iter().map(|e| (e.t / 4, e.pin, e.drive)));
         if !self.halted {
             io.wake = Some(spec.cycle() as f64 / self.fcy);
         }
@@ -280,7 +293,11 @@ impl Midrange {
 
     /// Make `d` the committed state with the inputs in `io`.
     fn commit(&mut self, mut d: Pic, io: &Io<'_>) {
-        self.base_drives = d.drives().to_vec();
+        // The new forecast replaces the old one from here on.
+        let from = d.cycle();
+        for &(_, k, drive) in self.forecast.iter().filter(|e| e.0 < from) {
+            self.told[k] = drive;
+        }
         for k in 0..self.known.len() {
             if self.connected[k] {
                 self.known[k] = io.inputs[k];
@@ -294,7 +311,7 @@ impl Midrange {
         // What the new inputs change at once (a pulled-up line read back).
         d.take_events();
         d.forget_serial(self.emitted);
-        self.forecast.clear();
+        self.base_drives = d.drives().to_vec();
         self.base = d;
     }
 }
@@ -361,6 +378,7 @@ impl Logic for Midrange {
         d.reset(false);
         d.take_events();
         self.base_drives = d.drives().to_vec();
+        self.told.fill(Drive::Float);
         self.forecast.clear();
         self.halted = self.empty;
         self.spec = None;

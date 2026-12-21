@@ -99,7 +99,7 @@ test("an ESP32 DevKit runs an app image and echoes over the serial monitor", asy
   await page.getByRole("tab", { name: "Serial" }).click();
   await page.getByRole("button", { name: "Run" }).click();
   const output = page.getByTestId("serial-output");
-  await expect(output).toContainText("timer 4\nUready\n", { timeout: 30_000 });
+  await expect(output).toContainText("timer 4\nready\n", { timeout: 30_000 });
   await expect(output).toContainText("hello esp32 80 MHz\n240 MHz, delay 240\nfrom flash 42\n");
 
   const input = page.getByRole("textbox", { name: "Serial input" });

@@ -80,4 +80,19 @@ describe("waveform sources", () => {
     const broken = { ...s, parts: s.parts.map((p, i) => (i === 0 ? { ...p, text: "oops" } : p)) };
     expect(() => parseSchematic(JSON.stringify(broken))).toThrow(/not a time and a value/);
   });
+
+  it("a part's variants list it, share its pins and prefix, and name the same variants", () => {
+    for (const def of Object.values(PARTS)) {
+      if (!def.variants) continue;
+      expect(def.variants.map((v) => v.kind)).toContain(def.kind);
+      for (const v of def.variants) {
+        const { pins, prefix, variants } = PARTS[v.kind];
+        expect({ pins, prefix, variants }).toEqual({
+          pins: def.pins,
+          prefix: def.prefix,
+          variants: def.variants,
+        });
+      }
+    }
+  });
 });

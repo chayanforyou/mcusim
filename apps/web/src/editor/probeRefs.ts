@@ -6,6 +6,7 @@
 import { PARTS, pinNamesOf } from "@/parts/registry";
 import type { Part, ProbeSet, Schematic } from "./model";
 import { connectivity, isGroundName } from "./netlist";
+import { pinOf } from "./pinRef";
 
 /** Nets on each part's pins (`Connectivity.nets`). */
 type Nets = Record<string, string[]>;
@@ -33,9 +34,8 @@ function keyOf(s: Schematic, nets: Nets, known: Set<string>, ref: string): strin
   if (isCurrent(ref)) return part ? ref : null;
   let net: string | undefined = ref;
   if (ref.indexOf(".") > 0) {
-    const pin = ref.slice(ref.indexOf(".") + 1);
-    const k = /^\d+$/.test(pin) ? Number(pin) - 1 : part ? (pinNamesOf(part)?.indexOf(pin) ?? -1) : -1;
-    net = part ? nets[part.id]?.[k] : undefined;
+    const at = pinOf(s.parts, ref);
+    net = at ? nets[at.part.id]?.[at.pin] : undefined;
   }
   return net && known.has(net) && !isGroundName(net) ? `v:${net}` : null;
 }

@@ -122,11 +122,6 @@ export class EngineClient {
     expect(await this.call({ type: "liveInput", element, index, value }), "ok");
   }
 
-  /** Send bytes to the serial port of microcontroller `element` in the running circuit. */
-  async sendLiveSerial(element: string, bytes: number[]): Promise<void> {
-    expect(await this.call({ type: "liveSerial", element, bytes }), "ok");
-  }
-
   dispose() {
     this.worker.terminate();
     this.pending.clear();

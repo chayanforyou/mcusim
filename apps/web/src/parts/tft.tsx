@@ -20,6 +20,7 @@ import type { ElementSpec } from "@/engine/protocol";
 import { displayLayout } from "./displayLayout";
 import { PinRow, shortName } from "./outline";
 import type { PartDef } from "./registry";
+import { Upright } from "./upright";
 
 const MM = 20 / 2.54;
 
@@ -203,24 +204,26 @@ export function TftArt({
       <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={6} fill="var(--surface)" />
       <PinRow pins={tftPins(part)} names={names.map(shortName)} side="bottom" />
       <rect x={vx0 - 6} y={vy0 - 6} width={vx1 - vx0 + 12} height={vy1 - vy0 + 12} rx={3} strokeWidth={1.2} />
-      <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
-        <canvas
-          ref={canvas}
-          width={t.w}
-          height={t.h}
-          data-testid={part ? `tft-${part.id}` : undefined}
-          data-on={showing && lit ? "" : undefined}
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "block",
-            imageRendering: "pixelated",
-            background: "#000",
-            visibility: showing ? "visible" : "hidden",
-            filter: `${frame?.invert ? "invert(1) " : ""}brightness(${lit ? 1 : 0.12})`,
-          }}
-        />
-      </foreignObject>
+      <Upright box={view}>
+        <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
+          <canvas
+            ref={canvas}
+            width={t.w}
+            height={t.h}
+            data-testid={part ? `tft-${part.id}` : undefined}
+            data-on={showing && lit ? "" : undefined}
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "block",
+              imageRendering: "pixelated",
+              background: "#000",
+              visibility: showing ? "visible" : "hidden",
+              filter: `${frame?.invert ? "invert(1) " : ""}brightness(${lit ? 1 : 0.12})`,
+            }}
+          />
+        </foreignObject>
+      </Upright>
       {!showing && <rect x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0} fill="#111" stroke="none" />}
     </g>
   );

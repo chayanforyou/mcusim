@@ -54,21 +54,9 @@ describe("probe markers", () => {
   });
 
   it("draw a scope channel round in its colour and a logic channel square in the logic colour", () => {
-    const svg = renderToStaticMarkup(createElement(ProbeMarkers, { markers, k: 1 }));
+    const svg = renderToStaticMarkup(createElement(ProbeMarkers, { markers }));
     expect(svg).toMatch(/data-probe-marker="scope" data-channel="A"><circle[^>]*fill="var\(--trace-0\)"/);
     expect(svg).toMatch(/data-probe-marker="logic" data-channel="0"><rect[^>]*fill="var\(--probe-logic\)"/);
     expect(svg).not.toContain("--selected");
-  });
-
-  it("keep their screen size down to 50 %", () => {
-    const r = (k: number) =>
-      Number(
-        /<circle[^>]* r="([\d.]+)"/.exec(
-          renderToStaticMarkup(createElement(ProbeMarkers, { markers, k })),
-        )![1],
-      );
-    expect(r(0.5)).toBe(2 * r(1));
-    expect(r(0.25)).toBe(r(0.5));
-    expect(r(2)).toBe(r(1));
   });
 });

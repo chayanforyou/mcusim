@@ -19,21 +19,27 @@ export function commonGroup(): PaletteGroup {
 /** Entries that can be placed (planned ones are listed but have no kind yet). */
 export const placeableIn = (items: CatalogItem[]) => items.filter((i) => i.kind).length;
 
-/** Number of parts that can be placed (each catalog entry once). */
-export const placeableCount = () => CATALOG.reduce((n, g) => n + placeableIn(g.items), 0);
+/** The catalog as it is listed: without the entries that only a search brings up. */
+const LISTED: PaletteGroup[] = CATALOG.map((g) => ({ ...g, items: g.items.filter((i) => !i.searchOnly) }));
+
+/** Number of parts that can be placed (each listed entry once). */
+export const placeableCount = () => LISTED.reduce((n, g) => n + placeableIn(g.items), 0);
+
+/** Whether `query` finds `i` of group `g`; a search-only entry must be asked for by its own name. */
+const matches = (i: CatalogItem, g: PaletteGroup, query: string) =>
+  i.searchOnly
+    ? [i.name, ...(i.keywords ?? "").split(" ")].some((w) => w.toLowerCase().startsWith(query))
+    : `${i.name} ${g.category} ${g.keywords ?? ""} ${i.keywords ?? ""}`.toLowerCase().includes(query);
 
 /**
  * Groups shown for `query` (already trimmed and lower-cased). With no query the common group
  * leads the catalog; while searching it is left out, so no part is listed twice.
  */
 export function paletteGroups(query: string): PaletteGroup[] {
-  if (!query) return [commonGroup(), ...CATALOG];
-  return CATALOG.map((g) => ({
-    ...g,
-    items: g.items.filter((i) =>
-      `${i.name} ${g.category} ${g.keywords ?? ""} ${i.keywords ?? ""}`.toLowerCase().includes(query),
-    ),
-  })).filter((g) => g.items.length > 0);
+  if (!query) return [commonGroup(), ...LISTED];
+  return CATALOG.map((g) => ({ ...g, items: g.items.filter((i) => matches(i, g, query)) })).filter(
+    (g) => g.items.length > 0,
+  );
 }
 
 /** Categories the user opened (true) or closed (false); the rest follow `openByDefault`. */

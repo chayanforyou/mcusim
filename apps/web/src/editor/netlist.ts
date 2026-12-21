@@ -11,8 +11,10 @@
 import type { ImportedLibrary, Netlist } from "@/engine/protocol";
 import { resolveModel } from "@/parts/models";
 import { modelOverrides, PARTS, pinOffsets } from "@/parts/registry";
-import { add, key, onSegmentInterior, rotate, type Pt } from "./geometry";
+import { add, key, onSegmentInterior, type Pt } from "./geometry";
+import { orient } from "./orient";
 import type { Part, Schematic, Wire } from "./model";
+import { pinOf } from "./pinRef";
 
 export const GROUND_NET = "gnd";
 
@@ -21,7 +23,7 @@ export const isGroundName = (name: string) => name === "0" || name.toLowerCase()
 
 /** World positions of a part's pins. */
 export function pinPositions(p: Part): Pt[] {
-  return pinOffsets(p).map((off) => add(p.at, rotate(off, p.rot)));
+  return pinOffsets(p).map((off) => add(p.at, orient(p, off)));
 }
 
 export interface Connectivity {
@@ -187,7 +189,14 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
     nets[p.id] = ks.map((k) => nameOf(uf.find(k)));
   }
   // A part with an open pin is reported and left out: it would leave a
-  // floating node. Parts whose pins may stay open (unused IC pins) are kept.
+  // floating node. Parts whose pins may stay open (unused IC pins) are kept; one of those pins
+  // that a serial probe reads or sends on is in use, as if wired.
+  const serialPins = new Set(
+    (s.serial ?? []).flatMap((l) => {
+      const at = [l.at, l.sendTo].flatMap((ref) => (ref && pinOf(s.parts, ref)) || []);
+      return at.map(({ part, pin }) => `${part.id}.${pin}`);
+    }),
+  );
   const wired = new Set(s.wires.map((w) => uf.find(key(w.a))));
   for (const p of s.parts) {
     const def = PARTS[p.kind];
@@ -203,7 +212,7 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
           if (!m) throw new Error(`model "${p.model}" not found (import its SPICE library)`);
           model = m.params;
         }
-        const unconnected = open.map((n) => n - 1);
+        const unconnected = open.map((n) => n - 1).filter((k) => !serialPins.has(`${p.id}.${k}`));
         elements.push(...def.toElements(p, nets[p.id], { model, lib, open: unconnected }));
       } catch (e) {
         warnings.push(`${p.id}: ${e instanceof Error ? e.message : String(e)} (left out of the simulation)`);

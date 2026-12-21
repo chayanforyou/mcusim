@@ -24,6 +24,40 @@ describe("motors", () => {
     expect((w[w.length - 1] * 60) / (2 * Math.PI)).toBeCloseTo(11500, -1);
   });
 
+  it.each([
+    ["130", 3, 0.7],
+    ["tt", 6, 1.8],
+    ["rs385", 12, 1.6],
+  ])("dry friction stops a switched-off %s in either direction, and holds it", (model, volts, stopped) => {
+    for (const sign of [1, -1]) {
+      // Fed through a relay that opens at 0.5 s: the motor is then on an open circuit.
+      const s = circuit([
+        V(sign * volts, "v"),
+        { kind: "relay", nets: ["g", "0", "v", "", "m"] },
+        {
+          kind: "pulseVoltage",
+          nets: ["g", "0"],
+          params: { v1: 5, v2: 0, period: 0, width: 9, rise: 1e-6, fall: 1e-6, delay: 0.5 },
+        },
+        { kind: "dcMotor", id: "M1", model, nets: ["m", "0"] },
+      ]);
+      const r = tran(netlistOf(s), 0.6 + stopped, 1e-4);
+      const w = r.nodeVoltages["M1:w"].map((x) => x * sign);
+      const at = (t: number) => (w[r.time.findIndex((u) => u >= t)] * 60) / (2 * Math.PI);
+      expect(at(0.55)).toBeGreaterThan(100);
+      // Below 1 rpm, where the drawn rotor stands still, and not dragged backwards.
+      expect(Math.abs(at(0.5 + stopped))).toBeLessThan(1);
+      expect(Math.min(...w)).toBeGreaterThan(-0.05);
+    }
+  });
+
+  it("a motor fed less than its friction current does not turn", () => {
+    // The 130's no-load current is 0.11 A, its winding 1.36 Ω: 0.1 V drives 0.073 A.
+    const s = circuit([V(0.1, "v"), { kind: "dcMotor", id: "M1", model: "130", nets: ["v", "0"] }]);
+    const w = tran(netlistOf(s), 0.3, 1e-4).nodeVoltages["M1:w"];
+    expect(Math.abs((w.at(-1)! * 60) / (2 * Math.PI))).toBeLessThan(1);
+  });
+
   it("a motor switched off behind a flyback diode settles without ringing", () => {
     // RS-385 on 12 V behind an IRF540N, gate off at 20 ms. Its current dies
     // through D1 about 1 ms later; then the winding and the switch's and

@@ -11,10 +11,15 @@ const RPM = Object.fromEntries(DC_MOTORS.map((m) => [m.name, m.rpm])) as Record<
 >;
 const rad = (rpm: number) => (rpm * 2 * Math.PI) / 60;
 /**
- * A preset motor without load turns at no-load speed × (its average voltage /
- * rated voltage): its friction current grows with speed, so the IR drop scales too.
+ * Speed of a preset motor without load at `volts`, a straight line in the voltage: no-load speed at
+ * the rated voltage, zero where the winding drops all of it at the dry friction's current (95 % of
+ * the no-load current). That drop at the no-load current is 4 % of the rated voltage for the
+ * RS-385 (0.2 A of 5 A stall), 5 % for the others.
  */
-const noLoad = (model: keyof typeof RPM, volts: number, rated: number) => (rad(RPM[model]) * volts) / rated;
+const noLoad = (model: keyof typeof RPM, volts: number, rated: number) => {
+  const start = 0.95 * (model === "rs385" ? 0.04 : 0.05) * rated;
+  return (rad(RPM[model]) * (volts - start)) / (rated - start);
+};
 
 /** Shaft speed (rad/s) of motor `m` at the end of a `t` s run of `s`, sampled every `dt`. */
 function speedAfter(s: Schematic, t: number, m = "M1", dt = 1e-3) {

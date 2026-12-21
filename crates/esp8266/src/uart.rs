@@ -320,6 +320,28 @@ impl Uart {
         self.tx_level != before
     }
 
+    /// The CPU clock changed at `now`, from `old` to `new` CPU cycles per APB cycle: a frame under
+    /// way keeps its bit rate, which comes from APB.
+    pub fn rescale(&mut self, now: u64, old: u64, new: u64) {
+        if old == new {
+            return;
+        }
+        let at = |t: u64| match t {
+            u64::MAX => t,
+            _ if t >= now => now + (t - now) * new / old,
+            _ => now.saturating_sub((now - t) * new / old),
+        };
+        for step in &mut self.tx {
+            step.1 = at(step.1);
+        }
+        if let Some((start, bit)) = &mut self.rx {
+            *start = at(*start);
+            *bit = *bit * new / old;
+        }
+        self.tout_at = at(self.tout_at);
+        self.inbox_at = at(self.inbox_at);
+    }
+
     /// The RX pin changed to `level` at `now`.
     pub fn rx_edge(&mut self, level: bool, now: u64, cpu_div: u64) {
         let fell = self.rx_level && !level;
@@ -358,6 +380,19 @@ impl Uart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_keeps_its_bit_rate_when_the_cpu_clock_changes() {
+        let mut u = Uart::new();
+        u.write(0x14, 100, 0, 1);
+        u.write(0x00, 0x55, 0, 1);
+        u.service(100, 1, true);
+        // Half way through bit 0 (100–200 at 1 cycle per APB cycle) the CPU goes three times as fast.
+        u.rescale(150, 1, 3);
+        assert_eq!(u.next_event(), 150 + 3 * 50);
+        u.service(300, 3, true);
+        assert_eq!(u.next_event(), 300 + 3 * 100);
+    }
 
     #[test]
     fn sends_8n1_and_receives_a_console_byte() {

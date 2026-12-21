@@ -14,20 +14,19 @@ export const ENDINGS = [
   { label: "CR + LF", short: "CRLF", value: "\r\n" },
 ] as const;
 
-/** One thing the monitor can show: a microcontroller's own port, or a line with a serial probe on it. */
+/** One line the monitor can show: a net with a serial probe on it. */
 export interface SerialSource {
   id: string;
   label: string;
   /** Received text. */
   text: string;
-  /** Frames read wrong (a line's). */
-  errors?: number;
+  /** Frames read wrong. */
+  errors: number;
   send(bytes: number[]): void;
   clear(): void;
-  /** A probed line's settings; a microcontroller's port has none. */
-  line?: SerialLine;
-  change?(to: Partial<SerialLine>): void;
-  remove?(): void;
+  line: SerialLine;
+  change(to: Partial<SerialLine>): void;
+  remove(): void;
 }
 
 interface Props {
@@ -41,12 +40,15 @@ interface Props {
   running: boolean;
 }
 
+/** Share of unreadable characters that suggests a wrong baud rate; fewer are glitches. */
+const ERROR_SHARE = 0.1;
+
 /** Text to bytes, one byte per character (Latin-1, as a UART sees it). */
 export const toBytes = (text: string) => [...text].map((c) => c.charCodeAt(0) & 0xff);
 
 /**
- * Serial monitor: what each microcontroller's USART and each probed line sent, and a field to type
- * into it. A probed line has its baud rate and the net that typed text goes out on.
+ * Serial monitor: what each line with a serial probe carried, and a field to type into it. A line
+ * has its baud rate and the net that typed text goes out on.
  */
 export function SerialMonitor(p: Props) {
   const source = p.sources.find((s) => s.id === p.picked) ?? p.sources[0];
@@ -62,10 +64,10 @@ export function SerialMonitor(p: Props) {
   }, [shown]);
 
   if (!source) {
-    return <DockEmpty icon={Terminal}>Add a microcontroller, or put a serial probe on a wire</DockEmpty>;
+    return <DockEmpty icon={Terminal}>Put a serial probe on a wire or on a chip&apos;s TX pin</DockEmpty>;
   }
   const { line } = source;
-  const canSend = p.running && (!line || line.sendTo !== null);
+  const canSend = p.running && line.sendTo !== null;
   const send = () => {
     if (!canSend) return;
     source.send(toBytes(text + ending));
@@ -76,51 +78,45 @@ export function SerialMonitor(p: Props) {
   return (
     <div className="flex h-full flex-col gap-1.5">
       <div className="flex items-center gap-1">
-        {(p.sources.length > 1 || line) && (
-          <select
-            value={source.id}
-            onChange={(e) => p.onPick(e.target.value)}
-            aria-label="Serial device"
-            className={`${field} px-2.5`}
-          >
-            {p.sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
+        <select
+          value={source.id}
+          onChange={(e) => p.onPick(e.target.value)}
+          aria-label="Serial device"
+          className={`${field} px-2.5`}
+        >
+          {p.sources.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <select
+          value={line.baud}
+          onChange={(e) => source.change({ baud: Number(e.target.value) })}
+          aria-label="Baud rate"
+          title="Baud rate"
+          className={`${field} px-2.5 font-mono`}
+        >
+          {BAUDS.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        <select
+          value={line.sendTo ?? ""}
+          onChange={(e) => source.change({ sendTo: e.target.value || null })}
+          aria-label="Send on"
+          title="The net typed text goes out on (the receiving pin); choosing one restarts the run"
+          className={`${field} px-2.5`}
+        >
+          <option value="">Listen only</option>
+          {p.nets
+            .filter((n) => n.net !== line.net)
+            .map((n) => (
+              <option key={n.net} value={n.net}>
+                Send on {n.title}
               </option>
             ))}
-          </select>
-        )}
-        {line && (
-          <>
-            <select
-              value={line.baud}
-              onChange={(e) => source.change?.({ baud: Number(e.target.value) })}
-              aria-label="Baud rate"
-              title="Baud rate"
-              className={`${field} px-2.5 font-mono`}
-            >
-              {BAUDS.map((b) => (
-                <option key={b}>{b}</option>
-              ))}
-            </select>
-            <select
-              value={line.sendTo ?? ""}
-              onChange={(e) => source.change?.({ sendTo: e.target.value || null })}
-              aria-label="Send on"
-              title="The net typed text goes out on (the receiving pin); choosing one restarts the run"
-              className={`${field} px-2.5`}
-            >
-              <option value="">Listen only</option>
-              {p.nets
-                .filter((n) => n.net !== line.net)
-                .map((n) => (
-                  <option key={n.net} value={n.net}>
-                    Send on {n.title}
-                  </option>
-                ))}
-            </select>
-          </>
-        )}
+        </select>
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
           onSubmit={(e) => {
@@ -132,11 +128,7 @@ export function SerialMonitor(p: Props) {
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={
-              line && !line.sendTo
-                ? "Choose a net to send on"
-                : p.running
-                  ? `Send to ${line?.sendTo ?? source.id}`
-                  : "Run to send"
+              !line.sendTo ? "Choose a net to send on" : p.running ? `Send to ${line.sendTo}` : "Run to send"
             }
             aria-label="Serial input"
             disabled={!canSend}
@@ -162,11 +154,9 @@ export function SerialMonitor(p: Props) {
         <IconButton label="Clear output" onClick={source.clear} className="size-8">
           <Eraser size={15} />
         </IconButton>
-        {source.remove && (
-          <IconButton label="Remove line" onClick={source.remove} className="size-8">
-            <X size={15} />
-          </IconButton>
-        )}
+        <IconButton label="Remove line" onClick={source.remove} className="size-8">
+          <X size={15} />
+        </IconButton>
       </div>
       <div className="relative min-h-0 flex-1">
         <pre
@@ -179,7 +169,7 @@ export function SerialMonitor(p: Props) {
           {shown}
         </pre>
         {!shown && <DockEmpty icon={Terminal} overlay />}
-        {!!source.errors && (
+        {source.errors > ERROR_SHARE * shown.length && (
           <p className="absolute right-2 bottom-1.5 rounded bg-panel px-1.5 text-xs text-muted">
             {source.errors} unreadable: check the baud rate
           </p>

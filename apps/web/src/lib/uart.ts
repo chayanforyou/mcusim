@@ -30,18 +30,23 @@ export interface UartFrame {
   error?: "parity" | "framing";
 }
 
+/** Shortest space that may be a start bit, in bit times (a baud rate is off by a few percent at most). */
+const SHORTEST_START = 0.9;
+
 export const frameBits = (l: UartLine) => 1 + l.bits + (l.parity === "none" ? 0 : 1) + l.stop;
 
 /**
  * Frames in `d` (digitised over [t0, t1]). `resume` is where the next call
  * should start: the start of a frame cut off at t1, else after the last frame.
+ * `glitches` counts the pulses too short for a start bit that no frame followed (a pin while its
+ * port is set up): they are passed over, so the frames after them are read right.
  */
 export function decodeUart(
   d: Digital,
   t0: number,
   t1: number,
   l: UartLine,
-): { frames: UartFrame[]; resume: number } {
+): { frames: UartFrame[]; resume: number; glitches: number } {
   const tb = 1 / l.baud;
   const n = frameBits(l);
   const mark = !l.invert;
@@ -59,12 +64,13 @@ export function decodeUart(
   const isMark = (t: number) => levelAt(t) === mark;
 
   const frames: UartFrame[] = [];
+  let glitches = 0;
   let resume = t0;
   let after = t0;
-  for (const e of d.edges) {
+  for (const [i, e] of d.edges.entries()) {
     // A start bit: mark → space, not inside the frame just read.
     if (e.t < after || e.high === mark) continue;
-    if (e.t + n * tb > t1) return { frames, resume: e.t - tb / 4 };
+    if (e.t + n * tb > t1) return { frames, resume: e.t - tb / 4, glitches };
     const at = (k: number) => e.t + (k + 0.5) * tb;
     let value = 0;
     for (let k = 0; k < l.bits; k++) if (isMark(at(1 + k))) value |= 1 << k;
@@ -76,10 +82,16 @@ export function decodeUart(
     }
     const firstStop = n - l.stop;
     for (let k = firstStop; k < n; k++) if (!isMark(at(k))) error = "framing";
+    const rise = d.edges.at(i + 1)?.t ?? t1;
+    if (error === "framing" && rise - e.t < SHORTEST_START * tb) {
+      glitches++;
+      resume = rise;
+      continue;
+    }
     frames.push({ t: e.t, end: e.t + n * tb, value, ...(error ? { error } : {}) });
     // Resynchronise from the middle of the first stop bit.
     after = at(firstStop);
     resume = after;
   }
-  return { frames, resume: Math.max(resume, t1 - tb / 4) };
+  return { frames, resume: Math.max(resume, t1 - tb / 4), glitches };
 }

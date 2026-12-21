@@ -46,6 +46,23 @@ describe("measure", () => {
     expect(freq(0, 1e-8, 1e-9)).toBeCloseTo(50, 2);
   });
 
+  it("a level that flips at every sample is solver ringing, not a wave", () => {
+    const t = Array.from({ length: 1000 }, (_, i) => i * 25e-6);
+    expect(
+      measure(
+        t,
+        t.map((_, i) => 0.85 + (i % 2) * 1e-4),
+      )!.freq,
+    ).toBeNull();
+    // Four samples a period is a wave.
+    expect(
+      measure(
+        t,
+        t.map((_, i) => (i % 4 < 2 ? 0 : 5)),
+      )!.freq,
+    ).toBeCloseTo(10e3, 0);
+  });
+
   it("handles flat, single and missing data", () => {
     expect(measure([0, 1], [2, 2])).toEqual({ min: 2, max: 2, avg: 2, rms: 2, freq: null });
     expect(measure([0], [-3])).toEqual({ min: -3, max: -3, avg: -3, rms: 3, freq: null });

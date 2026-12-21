@@ -31,6 +31,16 @@ describe("palette groups", () => {
     expect(paletteGroups("zzzz")).toEqual([]);
   });
 
+  it("lists one voltage source, and brings up a waveform when it is searched for", () => {
+    const names = (q: string) => paletteGroups(q).flatMap((g) => g.items.map((i) => i.name));
+    const sources = (q: string) => names(q).filter((n) => n.toLowerCase().includes("voltage source"));
+    expect(sources("")).toEqual(["Voltage source", "Voltage source"]); // common and Sources
+    expect(sources("voltage source")).toEqual(["Voltage source"]);
+    expect(names("sine")).toContain("Sine voltage source");
+    expect(names("square")).toContain("Pulse voltage source");
+    expect(names("pwl")).toEqual(["PWL voltage source"]);
+  });
+
   it("counts placeable parts", () => {
     expect(placeableCount()).toBeGreaterThan(COMMON_KINDS.length);
   });

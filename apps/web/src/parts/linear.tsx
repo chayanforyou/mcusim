@@ -25,6 +25,7 @@ import type { Part } from "@/editor/model";
 import type { ElementSpec } from "@/engine/protocol";
 import type { PartDef } from "./registry";
 import { elementPins } from "./currents";
+import { SymbolText, Upright } from "./upright";
 
 export const IN_AMPS = [
   {
@@ -232,13 +233,13 @@ export function LinearSymbol({ kind }: { kind: string }) {
         <>
           <path d="M-40 -50V50L50 0Z" className="fill-panel" />
           <path d="M-60 -20H-40M-60 20H-40M-60 -40H-40M-60 40H-40M50 0H60M0 -60V-28M0 60V28M20 40V17" />
-          <text x={-34} y={-17} fontSize={10} stroke="none" className="fill-current select-none">
+          <SymbolText x={-34} y={-17} fontSize={10} stroke="none" className="fill-current select-none">
             −
-          </text>
-          <text x={-34} y={24} fontSize={10} stroke="none" className="fill-current select-none">
+          </SymbolText>
+          <SymbolText x={-34} y={24} fontSize={10} stroke="none" className="fill-current select-none">
             +
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={-34}
             y={-37}
             fontSize={PIN.name}
@@ -246,8 +247,8 @@ export function LinearSymbol({ kind }: { kind: string }) {
             className="fill-[var(--part)] font-mono select-none"
           >
             RG
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={-34}
             y={43}
             fontSize={PIN.name}
@@ -255,8 +256,8 @@ export function LinearSymbol({ kind }: { kind: string }) {
             className="fill-[var(--part)] font-mono select-none"
           >
             RG
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={23}
             y={36}
             fontSize={PIN.name}
@@ -264,7 +265,7 @@ export function LinearSymbol({ kind }: { kind: string }) {
             className="fill-[var(--part)] font-mono select-none"
           >
             REF
-          </text>
+          </SymbolText>
         </>
       );
     case "sampleHold":
@@ -273,9 +274,9 @@ export function LinearSymbol({ kind }: { kind: string }) {
           <rect x={-40} y={-30} width={80} height={60} className="fill-panel" />
           <path d="M-60 -20H-40M-60 20H-40M40 0H60M20 30V40M-20 30V40M0 -40V-30M0 30V60" />
           <path d="M-30 -20H-14L-2 -28M2 -20H12M12 -26V-14M16 -26V-14" strokeWidth={1} />
-          <text x={-36} y={23} fontSize={7} stroke="none" className="fill-current select-none">
+          <SymbolText x={-36} y={23} fontSize={7} stroke="none" className="fill-current select-none">
             S/H
-          </text>
+          </SymbolText>
         </>
       );
     case "tl431":
@@ -292,8 +293,10 @@ export function LinearSymbol({ kind }: { kind: string }) {
         <>
           <rect x={-30} y={-30} width={60} height={60} className="fill-panel" />
           <path d="M-40 -20H-30M-40 20H-30M30 0H40" />
-          <path d="M-14 6V-6H-6V6H2V-6H10V6" strokeWidth={1} />
-          <text
+          <Upright box={[-14, -6, 10, 6]}>
+            <path d="M-14 6V-6H-6V6H2V-6H10V6" strokeWidth={1} />
+          </Upright>
+          <SymbolText
             x={0}
             y={22}
             textAnchor="middle"
@@ -302,7 +305,7 @@ export function LinearSymbol({ kind }: { kind: string }) {
             className="fill-current select-none"
           >
             VCO
-          </text>
+          </SymbolText>
         </>
       );
     default:

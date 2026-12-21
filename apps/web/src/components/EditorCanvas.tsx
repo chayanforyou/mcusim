@@ -45,7 +45,7 @@ import {
   type SpaceEvent,
   type SpaceState,
 } from "@/lib/shortcuts";
-import { chromeInsets, fitView, type View } from "@/lib/fitView";
+import { fitClear, type View } from "@/lib/fitView";
 import { formatSI } from "@/lib/units";
 import { defaultParams, PARTS, type Placing } from "@/parts/registry";
 import { bodyCorners, drawnCorners, HIT_PAD, PartView, SYMBOL_REACH } from "@/parts/symbols";
@@ -121,8 +121,8 @@ interface Props {
   running: boolean;
   /** The run is paused: the current dots and turning motors stand still. */
   paused: boolean;
-  /** Operate an interactive part: pointer down / up on it, or dragged by `drag` (fraction of its range). */
-  onActuate(id: string, action: "down" | "up" | { drag: number }): void;
+  /** Operate an interactive part: pointer down / up on it, or dragged by `drag` since (1 = full range). */
+  onActuate(id: string, action: "down" | "up" | { drag: Pt }): void;
   /** Net voltages while running. */
   voltages: Record<string, number> | null;
   /** Terminal currents per part while running (into each pin). */
@@ -152,7 +152,7 @@ type Gesture =
   | { mode: "drag"; selection: Selection; from: Pt; delta: Pt }
   | { mode: "reshape"; run: WireRun; handle: RunHandle; from: Pt; delta: Pt; result: Reshaped | null }
   | { mode: "pinch"; dist: number }
-  | { mode: "actuate"; id: string }
+  | { mode: "actuate"; id: string; /** Where it was pressed. */ from: Pt }
   | { mode: "note"; kind: ShapeKind; from: Pt; to: Pt }
   | { mode: "resize"; note: Note; handle: number; to: Pt };
 
@@ -164,8 +164,8 @@ interface TextEdit {
   text: string;
 }
 
-/** World distance a slider (potentiometer) is dragged for its full range. */
-const SLIDER_SPAN = 120;
+/** A slider part (potentiometer, sensor) is dragged this far for its full range: in the drawing, and at least on screen. */
+const SLIDER_SPAN = { world: 80, px: 120 };
 
 const toggle = (ids: string[], id: string) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
 
@@ -242,23 +242,31 @@ export function EditorCanvas(p: Props) {
             [x - SYMBOL_REACH, y - SYMBOL_REACH],
             [x + SYMBOL_REACH, y + SYMBOL_REACH],
           ]);
-    const pts = [
-      ...p.doc.parts.flatMap((q) => [...drawnCorners(q), ...reach(q)]),
-      ...p.doc.wires.flatMap((w) => [w.a, w.b]),
-      ...(p.doc.notes ?? []).flatMap(noteBounds),
-    ];
-    const xs = pts.map((q) => q[0]);
-    const ys = pts.map((q) => q[1]);
-    const bounds: [number, number, number, number] | null = pts.length
-      ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
-      : null;
+    // A text note as wide as it is drawn: its width by character count is a third too much.
+    const noteExtent = (n: Note): [Pt, Pt] => {
+      const drawn =
+        n.kind === "text" && el.querySelector<SVGTextElement>(`[data-note="${CSS.escape(n.id)}"]`);
+      if (!drawn) return noteBounds(n);
+      const { x, y, width, height } = drawn.getBBox();
+      return [
+        [x, y],
+        [x + width, y + height],
+      ];
+    };
+    const boxes = [
+      ...p.doc.parts.map((q) => [...drawnCorners(q), ...reach(q)]),
+      ...p.doc.wires.map((w) => [w.a, w.b]),
+      ...(p.doc.notes ?? []).map(noteExtent),
+    ].map((pts) => {
+      const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const;
+    });
     // Floating chrome over the canvas, measured where it is now (the tool panels can be moved).
     const chrome = [...(el.closest("main") ?? document).querySelectorAll(CHROME)].map((c) => {
       const b = c.getBoundingClientRect();
       return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
     });
-    const insets = chromeInsets(r.width, r.height, chrome);
-    setView(fitView(bounds, r.width, r.height, insets, { margin: FIT.margin, minK: MIN_K, maxK: FIT.maxK }));
+    setView(fitClear(boxes, r.width, r.height, chrome, { margin: FIT.margin, minK: MIN_K, maxK: FIT.maxK }));
   }, [p.doc]);
 
   /** Zoom about the canvas's centre, or fit. */
@@ -508,7 +516,7 @@ export function EditorCanvas(p: Props) {
     const only = target.parts.length === 1 ? p.doc.parts.find((q) => q.id === target.parts[0]) : undefined;
     if (p.running && only && PARTS[only.kind].interactive && !e.shiftKey) {
       p.onActuate(only.id, "down");
-      return setGesture({ mode: "actuate", id: only.id });
+      return setGesture({ mode: "actuate", id: only.id, from: world });
     }
     if (e.shiftKey) {
       p.onSelect({
@@ -570,7 +578,9 @@ export function EditorCanvas(p: Props) {
       const to = snapPt(world);
       if (!eq(to, gesture.to)) setGesture({ ...gesture, to });
     } else if (gesture.mode === "actuate") {
-      p.onActuate(gesture.id, { drag: (s[0] - prev[0]) / view.k / SLIDER_SPAN });
+      const full = Math.max(SLIDER_SPAN.world, SLIDER_SPAN.px / view.k);
+      const [x, y] = gesture.from;
+      p.onActuate(gesture.id, { drag: [(world[0] - x) / full, (world[1] - y) / full] });
     } else if (gesture.mode === "pinch" && pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -703,6 +713,7 @@ export function EditorCanvas(p: Props) {
           kind: p.placing.kind,
           at: cursor,
           rot: p.placing.rot ?? 0,
+          flip: p.placing.flip,
           params: defaultParams(p.placing.kind),
           text: "net",
           model: p.placing.model ?? PARTS[p.placing.kind].types?.[0].name,
@@ -788,7 +799,7 @@ export function EditorCanvas(p: Props) {
               className="text-[var(--part)]"
             />
           ))}
-          {p.markers && <ProbeMarkers markers={p.markers} k={view.k} />}
+          {p.markers && <ProbeMarkers markers={p.markers} />}
           <NoteSelection notes={notes.filter((n) => sel.notes?.includes(n.id))} k={view.k} />
           {shownRun && <WireHandles run={shownRun} k={view.k} />}
           {wireStart && cursor && (

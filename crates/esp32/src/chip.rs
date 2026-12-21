@@ -390,18 +390,19 @@ impl System {
     /// Change a clock register: keep the timers' counts, and run the cycles
     /// from here at the new clock.
     fn set_clock(&mut self, f: impl FnOnce(&mut Self)) {
-        let (now, d) = (self.now, self.cpu_div());
+        let (now, old) = (self.now, self.cpu_div());
         for g in &mut self.timg {
-            g.rebase(now, d);
+            g.rebase(now, old);
         }
         let before = self.cpu_hz();
         f(self);
         // REF_TICK stays 1 MHz: APB cycles per tick.
         let apb = if self.pll() { 80 } else { 40 };
+        let (mhz, d) = (u64::from(self.cpu_mhz()), self.cpu_div());
         for u in &mut self.uarts {
             u.ref_tick = Some(apb);
+            u.rescale(now, old, d);
         }
-        let (mhz, d) = (u64::from(self.cpu_mhz()), self.cpu_div());
         self.ledc.set_clocks(now, mhz, d);
         if self.cpu_hz() != before {
             let t = self.time_of(now);
@@ -1198,10 +1199,12 @@ impl Esp32 {
                 end = (self.sys.epochs.len(), self.sys.cycle_at(t));
             }
             let until = end.1;
-            if now >= until {
+            // The last instruction may end past `until`; what is due by then still happens.
+            let due = now.min(until);
+            if now >= until && self.sys.next > due {
                 return;
             }
-            if self.sys.analog.sample_due().is_some_and(|at| at <= now)
+            if self.sys.analog.sample_due().is_some_and(|at| at <= due)
                 && self.stop_on_sample
                 && !self.sample_allowed
             {
@@ -1210,7 +1213,7 @@ impl Esp32 {
             }
             self.sys.now = now;
             self.sys.cur = k;
-            if self.sys.next <= now {
+            if self.sys.next <= due {
                 // Each event happens at its own cycle, even when the last
                 // instruction ran past it.
                 let at = self.sys.next;
@@ -1297,7 +1300,12 @@ impl Esp32 {
             h.push_back((k, cpu.pc()));
         }
         if ROM.contains(&cpu.pc()) {
-            match rom::call(cpu, &mut self.sys, bound) {
+            let step = rom::call(cpu, &mut self.sys, bound);
+            // Pins the call changed (a byte started on TX) change now, before the time it takes.
+            if self.sys.dirty {
+                self.sys.refresh(self.sys.now);
+            }
+            match step {
                 Ok(Step::Return(c)) => cpu.stall(c),
                 Ok(Step::Stay(n)) => {
                     if !cpu.poll_interrupt(&mut self.sys) {

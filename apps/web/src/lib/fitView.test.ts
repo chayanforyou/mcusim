@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chromeInsets, fitView, NO_INSETS } from "./fitView";
+import { chromeInsets, fitClear, fitView, NO_INSETS } from "./fitView";
 
 const OPTS = { margin: 28, minK: 0.25, maxK: 1.5 };
 
@@ -58,5 +58,41 @@ describe("fitView", () => {
 
   it("clamps the zoom to its range", () => {
     expect(fitView([0, 0, 1e6, 1e6], 1000, 600, NO_INSETS, OPTS).k).toBe(0.25);
+  });
+});
+
+describe("fitClear", () => {
+  const panel = { left: 900, top: 8, right: 1270, bottom: 78 };
+  const seen = (b: readonly number[], v: { x: number; y: number; k: number }) => [
+    b[0] * v.k + v.x,
+    b[1] * v.k + v.y,
+    b[2] * v.k + v.x,
+    b[3] * v.k + v.y,
+  ];
+
+  it("centres the drawing in the whole canvas when it has nothing under the panel", () => {
+    // A title at the top left, the circuit below it: the panel's corner is empty.
+    const title = [0, 0, 300, 40] as const;
+    const circuit = [0, 100, 1000, 600] as const;
+    const v = fitClear([title, circuit], 1280, 612, [panel], OPTS);
+    expect(v.k).toBeCloseTo((612 - 56) / 600);
+    expect(seen(title, v)[1]).toBeCloseTo(28);
+    expect(seen(circuit, v)[3]).toBeCloseTo(612 - 28);
+  });
+
+  it("keeps clear of the panel, inside the margin, when the drawing reaches its corner", () => {
+    const all = [0, 0, 1200, 500] as const;
+    const v = fitClear([all], 1280, 612, [panel], OPTS);
+    const [x0, y0, x1, y1] = seen(all, v);
+    expect(x1 < panel.left || y0 > panel.bottom).toBe(true);
+    expect(x0).toBeGreaterThanOrEqual(28 - 1e-6);
+    expect(y1).toBeLessThanOrEqual(612 - 28 + 1e-6);
+    expect(v.k).toBeGreaterThanOrEqual(
+      fitView([...all], 1280, 612, chromeInsets(1280, 612, [panel]), OPTS).k,
+    );
+  });
+
+  it("puts the origin at the free centre of an empty document", () => {
+    expect(fitClear([], 1000, 600, [], OPTS)).toEqual({ k: 1, x: 500, y: 300 });
   });
 });

@@ -53,6 +53,8 @@ export function measure(t: ArrayLike<number>, v: ArrayLike<number>, floor = 0): 
  * (measured on the DC examples: up to 1e-8).
  */
 const STEADY = 1e-6;
+/** Fewer samples than this per period is the solver flipping about a steady level at every step. */
+const MIN_SAMPLES = 3.5;
 
 /** Rising crossings of the mid level; the signal must first dip 10 % below it (noise immunity). */
 function frequency(
@@ -67,6 +69,8 @@ function frequency(
   const mid = (max + min) / 2;
   const lo = mid - range * 0.1;
   const crossings: number[] = [];
+  let first = 0;
+  let last = 0;
   let armed = false;
   for (let i = 1; i < v.length; i++) {
     const [a, b] = [v[i - 1], v[i]];
@@ -75,8 +79,11 @@ function frequency(
     if (armed && a < mid && b >= mid) {
       crossings.push(t[i - 1] + ((mid - a) / (b - a)) * (t[i] - t[i - 1]));
       armed = false;
+      first ||= i;
+      last = i;
     }
   }
-  if (crossings.length < 2) return null;
-  return (crossings.length - 1) / (crossings[crossings.length - 1] - crossings[0]);
+  const periods = crossings.length - 1;
+  if (periods < 1 || last - first < MIN_SAMPLES * periods) return null;
+  return periods / (crossings[crossings.length - 1] - crossings[0]);
 }

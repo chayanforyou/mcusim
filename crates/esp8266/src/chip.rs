@@ -781,6 +781,8 @@ impl System {
                     let t = self.time_of(now);
                     self.dport[k] = v;
                     self.epochs.push((now, t, self.cpu_hz()));
+                    let new = self.cpu_div();
+                    self.uarts.iter_mut().for_each(|u| u.rescale(now, d, new));
                 }
                 self.dport[k] = v;
             }
@@ -1031,10 +1033,12 @@ impl Esp8266 {
                 end = (self.sys.epochs.len(), self.sys.cycle_at(t));
             }
             let until = end.1;
-            if now >= until || self.cpu.halted().is_some() {
+            // The last instruction may end past `until`; what is due by then still happens.
+            let due = now.min(until);
+            if now >= until && self.sys.next > due || self.cpu.halted().is_some() {
                 return;
             }
-            if self.sys.sar.sample_due().is_some_and(|at| at <= now)
+            if self.sys.sar.sample_due().is_some_and(|at| at <= due)
                 && self.stop_on_sample
                 && !self.sample_allowed
             {
@@ -1042,7 +1046,7 @@ impl Esp8266 {
                 return;
             }
             self.sys.now = now;
-            if self.sys.next <= now {
+            if self.sys.next <= due {
                 // Each event happens at its own cycle, even when the last
                 // instruction ran past it.
                 let at = self.sys.next;
@@ -1104,7 +1108,12 @@ impl Esp8266 {
             rom::ETS_RUN => return self.ets_run(bound),
             _ => {}
         }
-        match rom::call(&mut self.cpu, &mut self.sys, bound)? {
+        let step = rom::call(&mut self.cpu, &mut self.sys, bound)?;
+        // Pins the call changed (a byte started on TX) change now, before the time it takes.
+        if self.sys.dirty {
+            self.sys.refresh(self.sys.now);
+        }
+        match step {
             Step::Return(c) => self.cpu.stall(c),
             Step::Stay(n) => {
                 if !self.cpu.poll_interrupt(&mut self.sys) {

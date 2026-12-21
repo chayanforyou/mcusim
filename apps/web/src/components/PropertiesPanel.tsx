@@ -20,6 +20,7 @@ import {
   type Firmware,
   type ParamDef,
   type PartDef,
+  type PartKind,
   firmwareInfo,
 } from "@/parts/registry";
 import { SymbolIcon } from "@/parts/icons";
@@ -229,6 +230,21 @@ function PartEditor({
               onSelect(onlyPart(newId));
             }}
           />
+        )}
+        {def.variants && (
+          <FieldRow label="Type">
+            <select
+              value={part.kind}
+              onChange={(e) => onEdit({ type: "setKind", id: part.id, kind: e.target.value as PartKind })}
+              className={selectClass}
+            >
+              {def.variants.map((v) => (
+                <option key={v.kind} value={v.kind}>
+                  {v.title}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
         )}
         {def.types && (
           <FieldRow label="Type">

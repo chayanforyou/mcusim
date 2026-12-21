@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DIVIDER } from "./fixtures";
 import { historyReducer, initHistory } from "./history";
-import { emptySchematic, onlyPart } from "./model";
+import { PARTS } from "@/parts/registry";
+import { emptySchematic, onlyPart, type Schematic } from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { eq, onSegmentInterior } from "./geometry";
 import { apply, canRename, copy, nextId, paste, type Edit } from "./ops";
@@ -15,6 +16,21 @@ describe("ops", () => {
     expect(s.parts.map((p) => p.id)).toEqual(["R1", "R2", "C1"]);
     expect(s.parts[0].params).toEqual({ ohms: 1000 });
     expect(nextId("R", ["R1", "R7", "RX"])).toBe("R8");
+  });
+
+  it("turns a voltage source into another waveform and back, wired as before, its settings kept", () => {
+    const v = (s: Schematic) => s.parts.find((p) => p.id === "V1")!;
+    const sine = apply(DIVIDER, { type: "setKind", id: "V1", kind: "sineVoltage" });
+    expect(v(sine)).toMatchObject({ kind: "sineVoltage", params: { amplitude: 5, freq: 50 } });
+    expect(connectivity(sine).nets).toEqual(connectivity(DIVIDER).nets);
+    const tuned = apply(sine, { type: "setParam", id: "V1", key: "freq", value: 440 });
+    const dc = apply(tuned, { type: "setKind", id: "V1", kind: "dcVoltage" });
+    expect(connectivity(dc).netlist).toEqual(connectivity(DIVIDER).netlist);
+    expect(v(apply(dc, { type: "setKind", id: "V1", kind: "sineVoltage" })).params.freq).toBe(440);
+    // Points come with their default, so the new source works at once; a file with it opens again.
+    const pwl = apply(dc, { type: "setKind", id: "V1", kind: "pwlVoltage" });
+    expect(v(pwl).text).toBe(PARTS.pwlVoltage.text!.default);
+    expect(parseSchematic(JSON.stringify(pwl)).parts).toEqual(pwl.parts);
   });
 
   it("keeps connectivity when a part moves, re-routing wires orthogonally", () => {

@@ -40,5 +40,6 @@
       }
     }
   ],
-  "wires": []
+  "wires": [],
+  "serial": [{ "at": "NMCU1.TX", "baud": 115200, "sendTo": "NMCU1.RX" }]
 }

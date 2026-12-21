@@ -186,12 +186,13 @@ export const LOGIC: Example[] = [
     "Buffers U1 and U2 both connect to one bus line, but only the enabled one drives it: SEL (S3) high lets A (S1) through, SEL low lets B (S2) through. The other output floats, so the two never fight.",
     (s) => {
       switchInputs(s, [{ net: "A" }, { net: "B" }, { net: "SEL" }], rows(3))
-        .add("U1", "tristate", [480, 140], { model: "high" })
+        .add("U1", "tristate", [480, 140], { model: "high", flip: true })
         .add("U2", "tristate", [480, 280], { model: "low" })
         .wire([240, 140], "U1.A")
         .wire([240, 280], "U2.A")
+        // SEL runs between the buffers: U1 has its enable below, U2 above.
         .wire([240, 420], [400, 420], [400, 200], [480, 200], "U1.EN")
-        .wire([400, 420], [480, 420], "U2.~OE")
+        .wire([480, 200], "U2.~OE")
         .wire("U1.Y", [600, 140], [600, 280], "U2.Y")
         .label([600, 140], "BUS", 3)
         .logic("A", "B", "SEL", "BUS");

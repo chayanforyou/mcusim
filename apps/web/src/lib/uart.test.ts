@@ -56,6 +56,22 @@ describe("decodeUart", () => {
     expect(frames[0].error).toBe("framing");
   });
 
+  it("passes over a pulse shorter than a start bit and reads the frames after it", () => {
+    const tb = 1 / L.baud;
+    const text = [..."hello"].map((c) => c.charCodeAt(0));
+    const line = wire(L, text, 6 * tb);
+    const glitch = [
+      { t: 0.1 * tb, high: false },
+      { t: 0.85 * tb, high: true },
+    ];
+    const r = decodeUart({ ...line, edges: [...glitch, ...line.edges] }, 0, 0.01, L);
+    expect(r.frames.map((f) => f.value)).toEqual(text);
+    expect(r.glitches).toBe(1);
+    // A line held low (a break) is no glitch.
+    const held = decodeUart({ start: true, edges: [{ t: tb, high: false }] }, 0, 0.01, L);
+    expect(held).toMatchObject({ glitches: 0, frames: [{ value: 0, error: "framing" }] });
+  });
+
   it("resumes at a frame cut off by the window", () => {
     const d = wire(L, [0x55, 0xaa], 1e-3);
     const tb = 1 / 9600;

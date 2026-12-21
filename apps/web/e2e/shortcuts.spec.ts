@@ -40,6 +40,27 @@ test("R rotates the selected part", async ({ page }) => {
     .toBe(-Math.sign(before.width - before.height));
 });
 
+test("X, Y and the toolbar buttons flip the selected part, and keep it wired", async ({ page }) => {
+  const part = page.locator('[data-part="R1"]');
+  const body = part.locator("g[transform]").first();
+  const before = (await body.getAttribute("transform"))!;
+  expect(before).not.toContain("scale");
+  await part.click();
+  await page.keyboard.press("x");
+  await expect(body).toHaveAttribute("transform", /scale/);
+  await page.getByRole("button", { name: "Flip horizontal" }).click();
+  await expect(body).toHaveAttribute("transform", before);
+  await page.getByRole("button", { name: "Flip vertical" }).click();
+  await expect(body).toHaveAttribute("transform", /scale/);
+  await page.keyboard.press("y");
+  await expect(body).toHaveAttribute("transform", before);
+  // Narrower windows have these in the Wiring panel, beside its own Rotate.
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.getByRole("button", { name: "Rotate right" }).click();
+  await page.getByRole("button", { name: "Rotate left" }).click();
+  await expect(body).toHaveAttribute("transform", before);
+});
+
 test("R turns the part being placed before it is dropped", async ({ page }) => {
   await page.getByRole("button", { name: "Capacitor" }).click();
   await page.keyboard.press("r");

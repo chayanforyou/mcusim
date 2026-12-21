@@ -6,6 +6,7 @@ import { saveName } from "@/lib/fileName";
 import { PARTS, type PartKind } from "@/parts/registry";
 import type { Pt } from "./geometry";
 import {
+  NAME_SIDES,
   DECODERS,
   SCOPE_CHANNELS,
   type ChannelSettings,
@@ -58,8 +59,10 @@ const freshId = (v: unknown, seen: Set<string>): v is string =>
  * out explicitly on load (`ParamDef.before`); no pins move.
  * 10: the relay redrawn with its coil above its contacts, the 555 with RESET
  * on the left; pins carried over by name the same way.
+ * 11: the tri-state buffer redrawn with its enable pin above; one of an older
+ * document is loaded flipped, which keeps the pin below, so no pins move.
  */
-export const GEOMETRY = 10;
+export const GEOMETRY = 11;
 
 /** `s` as it is written to a file, the autosave or a share link. */
 export const withGeometry = (s: Schematic): Schematic => ({ ...s, geometry: GEOMETRY });
@@ -111,6 +114,8 @@ export function parseSchematic(input: string | unknown): Schematic {
     const textError = PARTS[p.kind as PartKind].text?.validate(p.text ?? "");
     if (textError) throw new Error(`${where}: ${textError}`);
     if (p.pinout !== undefined && p.pinout !== "ports") throw new Error(`${where}: bad pinout`);
+    // A flag has no other face; an old tri-state buffer had its enable pin below.
+    const flip = p.kind !== "label" && (p.flip === true || (p.kind === "tristate" && geometry < 11));
     const portsLayout = p.pinout === "ports" || (oldLayout && PARTS[p.kind as PartKind].portsLayout);
     return [
       {
@@ -118,11 +123,14 @@ export function parseSchematic(input: string | unknown): Schematic {
         kind: p.kind,
         at: p.at,
         rot: p.rot!,
+        ...(flip ? { flip } : {}),
         params,
         ...(p.text ? { text: p.text } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(ports ? { ports } : {}),
         ...(portsLayout ? { pinout: "ports" as const } : {}),
+        // Only a view: an unknown side is dropped.
+        ...(NAME_SIDES.includes(p.nameSide!) ? { nameSide: p.nameSide } : {}),
       },
     ];
   });

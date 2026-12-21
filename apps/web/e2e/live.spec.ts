@@ -203,3 +203,31 @@ test("an edit leaves a paused run paused, and stopping takes the current dots aw
   await page.waitForTimeout(500);
   expect(await simTime(page)).toBe(held);
 });
+
+/** An upright potentiometer used to be dragged left and right only. */
+test("a potentiometer is dragged the way its arrow moves", async ({ page }) => {
+  await page.getByRole("button", { name: "File menu" }).click();
+  await page.getByRole("menuitem", { name: "Examples" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /DC motor and servo/ })
+    .click();
+  const pot = page.locator('[data-part="RV1"]');
+  await expect(pot).toContainText("50%");
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.getByTestId("sim-time")).toHaveText(/^[\d.]+ \S*s$/);
+  const b = (await pot.locator("path").first().boundingBox())!;
+  const drag = async (dx: number, dy: number) => {
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 6 });
+    await page.mouse.up();
+  };
+  await drag(60, 0);
+  await expect(pot).toContainText("50%");
+  await drag(0, -200);
+  await expect(pot).toContainText(/\b0%/);
+  await drag(0, 200);
+  await expect(pot).toContainText("100%");
+});

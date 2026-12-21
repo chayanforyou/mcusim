@@ -14,6 +14,7 @@ import type { Part } from "@/editor/model";
 import type { ShownScreen } from "@/engine/runner";
 import { PIN, PinRow } from "./outline";
 import type { PartDef } from "./registry";
+import { Upright } from "./upright";
 
 const MM = 20 / 2.54;
 
@@ -101,22 +102,24 @@ export function Hub75Art({ part, screen }: { part?: Part; screen?: ShownScreen }
     <g>
       <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={4} fill="var(--surface)" />
       <PinRow pins={HEADER.map((_, k): Pt => [0, 20 * k])} names={HEADER.map((n) => n.trim())} side="left" />
-      <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
-        <canvas
-          ref={canvas}
-          width={t.w}
-          height={t.h}
-          data-testid={part ? `hub75-${part.id}` : undefined}
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "block",
-            imageRendering: "pixelated",
-            background: "#111",
-            visibility: frame ? "visible" : "hidden",
-          }}
-        />
-      </foreignObject>
+      <Upright box={view}>
+        <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
+          <canvas
+            ref={canvas}
+            width={t.w}
+            height={t.h}
+            data-testid={part ? `hub75-${part.id}` : undefined}
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "block",
+              imageRendering: "pixelated",
+              background: "#111",
+              visibility: frame ? "visible" : "hidden",
+            }}
+          />
+        </foreignObject>
+      </Upright>
     </g>
   );
 }

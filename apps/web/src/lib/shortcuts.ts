@@ -18,6 +18,9 @@ export type ShortcutId =
   | "ellipseNote"
   | "lineNote"
   | "rotate"
+  | "rotateLeft"
+  | "flipHorizontal"
+  | "flipVertical"
   | "delete"
   | "undo"
   | "redo"
@@ -87,6 +90,15 @@ export const SHORTCUTS: readonly Shortcut[] = [
     combos: [k("r")],
     repeat: true,
   },
+  {
+    id: "rotateLeft",
+    label: "Rotate the other way",
+    group: "Edit",
+    combos: [k("r", { shift: true })],
+    repeat: true,
+  },
+  { id: "flipHorizontal", label: "Flip left to right", group: "Edit", combos: [k("x")] },
+  { id: "flipVertical", label: "Flip top to bottom", group: "Edit", combos: [k("y")] },
   { id: "delete", label: "Delete selection", group: "Edit", combos: [k("delete"), k("backspace")] },
   { id: "undo", label: "Undo", group: "Edit", combos: [mod("z")], repeat: true },
   { id: "redo", label: "Redo", group: "Edit", combos: [mod("z", true), mod("y")], repeat: true },

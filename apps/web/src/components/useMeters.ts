@@ -10,12 +10,14 @@ import { counterReading, meterReading, powerReading, type MeterInput } from "@/l
 
 const REFRESH_MS = 250;
 
+/** Voltage column of `net`; undefined for ground (zero). */
+export const col = (net: string | undefined) => (net && net !== GROUND_NET ? `v:${net}` : undefined);
+
 /** What each meter part reads, by part id (a wattmeter: its voltage pair and current column). */
 export function meterInputs(
   parts: Part[],
   nets: Record<string, string[]>,
 ): Record<string, MeterInput & { current?: string }> {
-  const col = (net: string | undefined) => (net && net !== GROUND_NET ? `v:${net}` : undefined);
   const out: Record<string, MeterInput & { current?: string }> = {};
   for (const p of parts) {
     if (p.kind === "ammeter") out[p.id] = { pos: `i:${p.id}` };

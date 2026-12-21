@@ -22,6 +22,7 @@ import type { ElementSpec } from "@/engine/protocol";
 import { elementPins } from "./currents";
 import { PIN, PinLead, PinName } from "./outline";
 import type { PartDef } from "./registry";
+import { SymbolText } from "./upright";
 
 /** A smooth step from 0 to 1 as `x` crosses 0, over about ±2·`w` (Newton needs a slope). */
 const step = (x: string, w: number) => `(0.5 + 0.5 * tanh((${x}) / ${w}))`;
@@ -174,7 +175,7 @@ export function GateDriverSymbol({ part, kind }: { part?: Part; kind: string }) 
           </PinName>
         </g>
       ))}
-      <text
+      <SymbolText
         x={0}
         y={bottom - 6}
         textAnchor="middle"
@@ -183,7 +184,7 @@ export function GateDriverSymbol({ part, kind }: { part?: Part; kind: string }) 
         className="fill-current select-none"
       >
         {part ? def.summary!(part) : kind.toUpperCase()}
-      </text>
+      </SymbolText>
     </>
   );
 }

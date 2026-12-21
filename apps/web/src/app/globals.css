@@ -16,6 +16,8 @@
 }
 /* Room for the edit and zoom buttons in the toolbar (`ROOMY` in components/useMedia.ts). */
 @custom-variant roomy (@media (min-width: 1100px));
+/* Room for the turn and flip buttons too (`SPACIOUS`). */
+@custom-variant spacious (@media (min-width: 1340px));
 /* A phone held upright: the editor asks to be turned sideways. */
 @custom-variant phone-portrait (@media (orientation: portrait) and (max-width: 767px) and (pointer: coarse));
 

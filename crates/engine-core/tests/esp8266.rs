@@ -9,8 +9,11 @@ use engine_core::digital::Mixed;
 use engine_core::{ElementSpec, Netlist, Source, Waveform};
 
 mod common;
+#[path = "common/uart.rs"]
+mod uart;
 
 use common::{base64, chip, dc, r};
+use uart::uart;
 
 fn firmware(name: &str) -> String {
     common::firmware(&format!("esp8266/tests/firmware/{name}"))
@@ -94,7 +97,8 @@ fn esp8266_runs_its_program_in_a_circuit() {
     };
     let mut m = Mixed::new(&Netlist { elements: el }, &p).unwrap();
     let node = |n: &str| m.circuit().node_names.iter().position(|x| x == n).unwrap();
-    let (frc, led) = (node("frc"), node("led"));
+    let (frc, led, tx) = (node("frc"), node("led"), node("tx"));
+    let (mut tx_edges, mut tx_high) = (Vec::new(), false);
     let (mut edges, mut last) = (Vec::new(), false);
     let mut led_high = 0.0f64;
     m.advance(63e-3, usize::MAX, &[], |t, x, _| {
@@ -104,9 +108,24 @@ fn esp8266_runs_its_program_in_a_circuit() {
         }
         last = hi;
         led_high = led_high.max(x[led]);
+        if (x[tx] > 1.65) != tx_high {
+            tx_high = !tx_high;
+            tx_edges.push(t);
+        }
         true
     })
     .unwrap();
+    // GPIO1 carries what the program printed, from the first bit on and across the change of the
+    // CPU clock (the first edge is the line going idle high).
+    let wire = uart(&tx_edges[1..], 1.0 / 115_200.0);
+    assert!(
+        wire.starts_with("boot 80\ndiv -14 -2 333333 4886718\n"),
+        "{wire:?}"
+    );
+    assert!(
+        wire.ends_with("frc1 4\ncpu 160\nready\ngpio 1\n"),
+        "{wire:?}"
+    );
     assert!(m.serial_input("U1", b"ok!"));
     m.advance(66e-3, usize::MAX, &[], |_, _, _| true).unwrap();
     let out: String = m

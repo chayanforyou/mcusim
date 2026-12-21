@@ -18,10 +18,12 @@ import { SensorArt, sensorBounds } from "./sensors";
 import { BuzzerSymbol, LedBarSymbol, RgbLedSymbol, sounding } from "./indicators";
 import { FuseSymbol } from "./protection";
 import { TristateSymbol } from "./tristate";
+import { PartFrame, SymbolText, Upright } from "./upright";
 import type { ShownScreen as Screen } from "@/engine/runner";
 import { memo, type ReactNode } from "react";
-import { add, rotate, type Pt } from "@/editor/geometry";
-import type { Part } from "@/editor/model";
+import { orient, orientTransform } from "@/editor/orient";
+import { add, type Pt } from "@/editor/geometry";
+import type { NameSide, Part } from "@/editor/model";
 import { COUNTER_MODES, POWER_MODES } from "@/lib/meter";
 import { formatSI } from "@/lib/units";
 import { pinPositions } from "@/editor/netlist";
@@ -117,7 +119,7 @@ const DIODE = (
   </>
 );
 
-/** Text inside a symbol (rotates with it). */
+/** Text inside a symbol (turns with it, never mirrored or on its head). */
 function Tag({
   x,
   y,
@@ -130,7 +132,7 @@ function Tag({
   anchor?: "start" | "middle" | "end";
 }) {
   return (
-    <text
+    <SymbolText
       x={x}
       y={y}
       textAnchor={anchor}
@@ -138,7 +140,7 @@ function Tag({
       className="fill-current font-mono text-[9px] select-none"
     >
       {children}
-    </text>
+    </SymbolText>
   );
 }
 
@@ -360,6 +362,9 @@ const SEGMENT_PATHS = [
   "M-12 -12H12",
 ];
 
+/** Extent of a seven-segment part's digit with its decimal point. */
+const DIGIT: Box = [-13, -49, 28, 28];
+
 /** The symbol body for `kind` in local coordinates (`part` for parts drawn per instance). */
 export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: Part; state?: SymbolState }) {
   switch (kind) {
@@ -428,19 +433,25 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     case "sineVoltage":
       return (
         <Source>
-          <path d="M-10 0C-10 -9 -5 -9 -5 0S0 9 0 0S5 -9 5 0S10 9 10 0" />
+          <Upright box={[-18, -18, 18, 18]}>
+            <path d="M-10 0C-10 -9 -5 -9 -5 0S0 9 0 0S5 -9 5 0S10 9 10 0" />
+          </Upright>
         </Source>
       );
     case "pulseVoltage":
       return (
         <Source>
-          <path d="M-11 6H-6V-6H1V6H6V-6H11" />
+          <Upright box={[-18, -18, 18, 18]}>
+            <path d="M-11 6H-6V-6H1V6H6V-6H11" />
+          </Upright>
         </Source>
       );
     case "pwlVoltage":
       return (
         <Source>
-          <path d="M-11 7L-5 -6L2 -2L10 -8" />
+          <Upright box={[-18, -18, 18, 18]}>
+            <path d="M-11 7L-5 -6L2 -2L10 -8" />
+          </Upright>
         </Source>
       );
     case "dcCurrent":
@@ -534,7 +545,11 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <path d="M-40 -20H-28M-40 20H-28M28 0H40M0 -40V-15M0 40V15" />
           <path d="M-28 -30L28 0L-28 30Z" className="fill-panel" />
           <path d="M-23 -20h6M-23 20h6M-20 17v6" />
-          {kind === "comparator" && <path d="M-6 5h5v-10h5" strokeWidth={1.5} />}
+          {kind === "comparator" && (
+            <Upright box={[-6, -5, 4, 5]}>
+              <path d="M-6 5h5v-10h5" strokeWidth={1.5} />
+            </Upright>
+          )}
         </>
       );
     case "regulator":
@@ -736,28 +751,30 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-panel"
             style={liveFace(state)}
           />
-          {SEGMENTS.map((s, k) => {
-            const glow = brightness(Math.abs(state.currents?.[k] ?? 0));
-            const on = glow > 0;
-            const style = {
-              stroke: on ? color : undefined,
-              opacity: on ? 0.35 + 0.65 * glow : 0.15,
-              filter: on ? `drop-shadow(0 0 ${2 + 4 * glow}px ${color})` : undefined,
-            };
-            return s === "dp" ? (
-              <circle key={s} cx={24} cy={24} r={2.5} strokeWidth={3} style={style} data-segment={s} />
-            ) : (
-              <path
-                key={s}
-                d={SEGMENT_PATHS[k]}
-                transform="translate(6 0)"
-                strokeWidth={5}
-                style={style}
-                data-segment={s}
-                data-lit={on || undefined}
-              />
-            );
-          })}
+          <Upright box={DIGIT}>
+            {SEGMENTS.map((s, k) => {
+              const glow = brightness(Math.abs(state.currents?.[k] ?? 0));
+              const on = glow > 0;
+              const style = {
+                stroke: on ? color : undefined,
+                opacity: on ? 0.35 + 0.65 * glow : 0.15,
+                filter: on ? `drop-shadow(0 0 ${2 + 4 * glow}px ${color})` : undefined,
+              };
+              return s === "dp" ? (
+                <circle key={s} cx={24} cy={24} r={2.5} strokeWidth={3} style={style} data-segment={s} />
+              ) : (
+                <path
+                  key={s}
+                  d={SEGMENT_PATHS[k]}
+                  transform="translate(6 0)"
+                  strokeWidth={5}
+                  style={style}
+                  data-segment={s}
+                  data-lit={on || undefined}
+                />
+              );
+            })}
+          </Upright>
           {SEGMENTS.map((s, k) => (
             <PinName key={s} x={-40 + PIN.gap} y={-80 + 20 * k} anchor="start">
               {s}
@@ -783,22 +800,24 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-panel"
             style={liveFace(state)}
           />
-          {Array.from({ length: MATRIX * MATRIX }, (_, k) => {
-            const [r, c] = [Math.floor(k / MATRIX), k % MATRIX];
-            const glow = brightness(leds?.[k]);
-            return (
-              <circle
-                key={k}
-                cx={-60 + 20 * c}
-                cy={-80 + 20 * r}
-                r={6}
-                strokeWidth={1}
-                fill={glow > 0 ? color : "none"}
-                opacity={glow > 0 ? 0.35 + 0.65 * glow : 0.3}
-                data-lit={glow > 0 || undefined}
-              />
-            );
-          })}
+          <Upright box={[-80, -100, 100, 80]}>
+            {Array.from({ length: MATRIX * MATRIX }, (_, k) => {
+              const [r, c] = [Math.floor(k / MATRIX), k % MATRIX];
+              const glow = brightness(leds?.[k]);
+              return (
+                <circle
+                  key={k}
+                  cx={-60 + 20 * c}
+                  cy={-80 + 20 * r}
+                  r={6}
+                  strokeWidth={1}
+                  fill={glow > 0 ? color : "none"}
+                  opacity={glow > 0 ? 0.35 + 0.65 * glow : 0.3}
+                  data-lit={glow > 0 || undefined}
+                />
+              );
+            })}
+          </Upright>
         </>
       );
     }
@@ -860,7 +879,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <path d="M-60 0H-40" />
           <rect x={-40} y={-24} width={80} height={48} rx={4} className="fill-panel" />
           <rect x={-34} y={-18} width={68} height={22} rx={2} strokeWidth={1.2} />
-          <text
+          <SymbolText
             x={0}
             y={-6}
             fontSize={10}
@@ -871,8 +890,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             data-testid={part ? `reading-${part.id}` : undefined}
           >
             {text}
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={0}
             y={14}
             fontSize={9}
@@ -882,7 +901,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-current font-mono select-none"
           >
             {COUNTER_MODES[part?.params.mode ?? 0]?.label.toUpperCase()}
-          </text>
+          </SymbolText>
         </>
       );
     }
@@ -897,13 +916,21 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
         <>
           <path d="M0 -40V-24M0 24V40" />
           <rect x={-30} y={-24} width={60} height={48} rx={4} className="fill-panel" />
-          <path d={glyph} transform="translate(6 -4)" />
-          <text x={-22} y={14} fontSize={9} stroke="none" className="fill-current font-mono select-none">
+          <Upright box={[-8, -14, 6, 6]}>
+            <path d={glyph} transform="translate(6 -4)" />
+          </Upright>
+          <SymbolText
+            x={-22}
+            y={14}
+            fontSize={9}
+            stroke="none"
+            className="fill-current font-mono select-none"
+          >
             FG
-          </text>
-          <text x={6} y={-30} fontSize={10} stroke="none" className="fill-current select-none">
+          </SymbolText>
+          <SymbolText x={6} y={-30} fontSize={10} stroke="none" className="fill-current select-none">
             +
-          </text>
+          </SymbolText>
         </>
       );
     }
@@ -917,7 +944,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <path d={leads(36)} />
           <rect x={-36} y={-24} width={72} height={48} rx={6} className="fill-panel" />
           <rect x={-30} y={-18} width={60} height={22} rx={2} strokeWidth={1.2} />
-          <text
+          <SymbolText
             x={0}
             y={-6}
             fontSize={r === undefined ? 13 : 11}
@@ -928,8 +955,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             data-testid={part ? `reading-${part.id}` : undefined}
           >
             {r === undefined ? unit : r === null ? "----" : formatSI(r, unit, 3)}
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={0}
             y={14}
             fontSize={9}
@@ -939,8 +966,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-current font-mono select-none"
           >
             {`${unit} ${part?.params.ac ? "AC" : "DC"}`}
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={-44}
             y={-6}
             fontSize={10}
@@ -949,7 +976,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-current select-none"
           >
             +
-          </text>
+          </SymbolText>
         </>
       );
     }
@@ -963,7 +990,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <path d="M-60 0H-44M44 0H60M0 -60V-30M0 30V60" />
           <rect x={-44} y={-30} width={88} height={60} rx={6} className="fill-panel" />
           <rect x={-38} y={-22} width={76} height={24} rx={2} strokeWidth={1.2} />
-          <text
+          <SymbolText
             x={0}
             y={-10}
             fontSize={r === undefined ? 13 : 11}
@@ -974,8 +1001,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             data-testid={part ? `reading-${part.id}` : undefined}
           >
             {text}
-          </text>
-          <text
+          </SymbolText>
+          <SymbolText
             x={0}
             y={16}
             fontSize={9}
@@ -985,16 +1012,16 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             className="fill-current font-mono select-none"
           >
             {mode.label.toUpperCase()}
-          </text>
+          </SymbolText>
           {(
             [
               ["I+", -58, 14],
               ["V+", 6, -42],
             ] as const
           ).map(([t, x, y]) => (
-            <text key={t} x={x} y={y} fontSize={9} stroke="none" className="fill-current select-none">
+            <SymbolText key={t} x={x} y={y} fontSize={9} stroke="none" className="fill-current select-none">
               {t}
-            </text>
+            </SymbolText>
           ))}
         </>
       );
@@ -1029,7 +1056,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     case "glcd":
       return <GlcdArt part={part} screen={state.screen} backlight={state.currents?.[18] ?? 0} />;
     case "dcMotor":
-      return <DcMotorArt speed={state.currents?.[2]} paused={state.paused} rot={part?.rot ?? 0} />;
+      return <DcMotorArt speed={state.currents?.[2]} paused={state.paused} part={part} />;
     case "servo":
       return <ServoArt part={part} angle={state.currents?.[3]} />;
     case "stepper":
@@ -1104,7 +1131,9 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
         <>
           <path d="M20 0H40" />
           <rect x={-20} y={-14} width={40} height={28} rx={3} className="fill-panel" />
-          <path d="M-12 6H-6V-6H2V6H8V-6H12" />
+          <Upright box={[-12, -6, 12, 6]}>
+            <path d="M-12 6H-6V-6H2V6H8V-6H12" />
+          </Upright>
         </>
       );
     case "aswitch":
@@ -1219,7 +1248,7 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
   vcvs: [44, -4],
   vccs: [44, -4],
   spdt: [-24, -30],
-  potentiometer: [-12, -28, "end"],
+  potentiometer: [-26, -28, "end"],
   relay: [28, -14],
   sevenSeg: [-40, -124],
   ledMatrix: [-80, -124],
@@ -1233,9 +1262,9 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
   rgbLed: [24, -26],
   ledBar: [-20, -136],
   tl431: [18, -22],
-  tristate: [-20, -42],
+  tristate: [12, -26],
   servo: [20, -36],
-  stepper: [-24, -88],
+  stepper: [34, -44],
   clock: [-20, -36],
   aswitch: [12, 28],
   freqCounter: [-40, -32],
@@ -1312,7 +1341,7 @@ export function designatorBoxes(part: Part, d: Designator): Box[] {
 function boardDesignator(part: Part): Designator {
   const value = part.text?.trim() ? null : "no program";
   const { art } = BOARDS[part.kind]!;
-  const [cx, cy] = add(part.at, rotate(art.slots[part.rot % 2], part.rot));
+  const [cx, cy] = add(part.at, orient(part, art.slots[part.rot % 2]));
   const top = GLYPH.ascent * TEXT.id;
   const bottom = value ? LINE + GLYPH.descent * TEXT.value : GLYPH.descent * TEXT.id;
   return { at: [cx, cy - (bottom - top) / 2], anchor: "middle", value };
@@ -1370,7 +1399,7 @@ export function boardInkAt(part: Part): { title: Box; taken: Box[] } | null {
   const entry = BOARDS[part.kind];
   if (!entry) return null;
   const corners = (b: Box) =>
-    [b[0], b[2]].flatMap((x) => [b[1], b[3]].map((y) => add(part.at, rotate([x, y], part.rot))));
+    [b[0], b[2]].flatMap((x) => [b[1], b[3]].map((y) => add(part.at, orient(part, [x, y]))));
   const ink = boardInk(entry.board, entry.art);
   const title = boundsOf(ink.title.flatMap(corners));
   const rings = entry.board.pins.map(({ at: [x, y] }): Box => [x - 4, y - 4, x + 4, y + 4]);
@@ -1405,12 +1434,13 @@ const TWO_PIN_HALF: Partial<Record<PartKind, number>> = {
   bCurrent: 20,
   solar: 40,
   soilProbe: 40,
+  buzzer: 40,
 };
 const twoPinHalf = (kind: PartKind) => TWO_PIN_HALF[kind] ?? 14;
 
 /**
  * A designator laid out for rotation 0 at `local` (part frame, `anchor`
- * alignment), placed for the part's rotation. Text stays upright, so rotating
+ * alignment), placed for the way the part faces. Text stays upright, so turning
  * the anchor point alone would swing the block across the body. Instead the
  * block's rotation-0 box is turned as a region, and the upright block is set
  * in that region against its edge nearest the part: left- or right-aligned
@@ -1418,11 +1448,11 @@ const twoPinHalf = (kind: PartKind) => TWO_PIN_HALF[kind] ?? 14;
  */
 function placed(part: Part, local: Pt, anchor: Designator["anchor"], text: Text): Designator {
   const { value, slider } = text;
-  const at = add(part.at, rotate(local, part.rot));
-  if (part.rot === 0) return { at, anchor, ...text };
+  const at = add(part.at, orient(part, local));
+  if (part.rot === 0 && !part.flip) return { at, anchor, ...text };
   const block = (d: Designator) => boundsOf(designatorBoxes(part, d).flatMap(boxCorners));
   const [x0, y0, x1, y1] = block({ at: local, anchor, value, slider });
-  const region = boundsOf(boxCorners([x0, y0, x1, y1]).map((c) => add(part.at, rotate(c, part.rot))));
+  const region = boundsOf(boxCorners([x0, y0, x1, y1]).map((c) => add(part.at, orient(part, c))));
   const [cx, cy] = [(region[0] + region[2]) / 2 - part.at[0], (region[1] + region[3]) / 2 - part.at[1]];
   // Baseline offsets of an upright block whose first baseline is at 0.
   const [, top, , bottom] = block({ at: [0, 0], anchor: "middle", ...text });
@@ -1446,11 +1476,31 @@ type Text = Pick<Designator, "value" | "slider">;
 const linesBelow = ({ value, slider }: Text) =>
   (value ? LINE : 0) + (slider !== undefined ? SLIDER.dy + SLIDER.knob : 0);
 
+/** The id and value on side `side` of the part's body (a two-pin symbol's, else its pins' and drawing's extent). */
+function besideBody(part: Part, side: NameSide, text: Text): Designator {
+  const [x, y] = part.at;
+  const h = twoPinHalf(part.kind);
+  const pins = pinPositions(part);
+  const symbol: Pt[] = [
+    [x - h, y - h],
+    [x + h, y + h],
+  ];
+  const [x0, y0, x1, y1] = boundsOf(
+    isTwoPin(part, pins) ? symbol : [...symbol, ...pins, ...bodyCorners(part)],
+  );
+  const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
+  if (side === "left") return { at: [x0 - 12, cy - 3], anchor: "end", ...text };
+  if (side === "right") return { at: [x1 + 12, cy - 3], anchor: "start", ...text };
+  return side === "above"
+    ? { at: [cx, y0 - 4 - linesBelow(text)], anchor: "middle", ...text }
+    : { at: [cx, y1 + 14], anchor: "middle", ...text };
+}
+
 /**
  * Where `PartView` writes a part's id and value; null for net labels (the
  * flag is the name) and ground symbols (the symbol says it all, as in most
  * schematic editors, and ground rows under chips stay clear). Two-pin parts: centred above the body when horizontal,
- * left-aligned to its right when vertical.
+ * left-aligned to its right when vertical. `Part.nameSide` overrides the place.
  */
 export function designatorAt(part: Part): Designator | null {
   const def = PARTS[part.kind];
@@ -1463,6 +1513,7 @@ export function designatorAt(part: Part): Designator | null {
     ? { value, slider: Math.min(1, Math.max(0, sliderAt(s, part.params[s.key]))) }
     : { value };
   const [x, y] = part.at;
+  if (part.nameSide) return besideBody(part, part.nameSide, text);
   if (isTwoPin(part, pins)) {
     return pins[0][1] === pins[1][1]
       ? { at: [x, y - twoPinHalf(part.kind) - 4 - linesBelow(text)], anchor: "middle", ...text }
@@ -1528,7 +1579,7 @@ function samePartProps(a: PartViewProps, b: PartViewProps) {
 }
 
 /**
- * A placed part: rotated symbol plus its id and main value. Memoised: the canvas
+ * A placed part: its symbol turned and flipped plus its id and main value. Memoised: the canvas
  * re-renders on every pointer move and live tick, most parts do not change.
  */
 export const PartView = memo(function PartView({
@@ -1568,8 +1619,10 @@ export const PartView = memo(function PartView({
         {part.kind === "label" ? (
           <NetFlag part={part} />
         ) : (
-          <g transform={`translate(${x} ${y}) rotate(${part.rot * 90})`}>
-            <SymbolBody kind={part.kind} part={part} state={state} />
+          <g transform={`translate(${x} ${y}) ${orientTransform(part)}`}>
+            <PartFrame facing={part}>
+              <SymbolBody kind={part.kind} part={part} state={state} />
+            </PartFrame>
           </g>
         )}
         {/* Generous invisible hit area. */}
@@ -1682,8 +1735,6 @@ export function bodyCorners(part: Part): Pt[] {
   if (part.kind === "label") return flagExtent(part);
   const body = bodyBounds(part.kind, part);
   return body
-    ? [body[0], body[2]].flatMap((bx) =>
-        [body[1], body[3]].map((by) => add(part.at, rotate([bx, by], part.rot))),
-      )
+    ? [body[0], body[2]].flatMap((bx) => [body[1], body[3]].map((by) => add(part.at, orient(part, [bx, by]))))
     : [];
 }

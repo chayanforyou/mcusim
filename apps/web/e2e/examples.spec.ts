@@ -124,30 +124,28 @@ test("an example opens filling the canvas, with its probes on the scope", async 
   await expect(page.getByRole("cell", { name: "V(cap)", exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: "V(out)", exact: true })).toBeVisible();
 
-  // Fitted: the drawing reaches within a small margin of the free canvas's limiting side.
+  // Fitted: the drawing fills the canvas's limiting side, in its middle, clear of the tool panels.
   const canvas = (await page.getByTestId("canvas").boundingBox())!;
-  // Floating chrome: the tool panels at the top right.
-  const chrome = await page
-    .locator("[data-canvas-chrome]")
-    .evaluateAll((els) =>
-      els.filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().bottom),
+  const rects = (selector: string) =>
+    page.locator(selector).evaluateAll((els) =>
+      els
+        .filter((e) => e.checkVisibility())
+        .map((e) => e.getBoundingClientRect())
+        .map(({ left, top, right, bottom }) => ({ left, top, right, bottom })),
     );
-  // Wiring's bottom; Drawing, a column down the right edge, takes width instead.
-  const panelBottom = Math.min(...chrome);
-  const canvasBottom = canvas.y + canvas.height;
-  const boxes = await page
-    .locator("[data-part], [data-note]")
-    .evaluateAll((els) =>
-      els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]),
-    );
-  const [top, bottom] = [Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[3]))];
-  const [left, right] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[2]))];
-  expect(top).toBeGreaterThan(panelBottom);
-  expect(left).toBeGreaterThan(canvas.x);
-  expect(right).toBeLessThan(canvas.x + canvas.width);
-  expect(bottom).toBeLessThan(canvasBottom);
-  const free = { w: canvas.width, h: canvasBottom - panelBottom };
-  expect(Math.max((right - left) / free.w, (bottom - top) / free.h)).toBeGreaterThan(0.75);
+  const [drawn, chrome] = [await rects("[data-part], [data-note]"), await rects("[data-canvas-chrome]")];
+  for (const d of drawn)
+    for (const c of chrome)
+      expect(d.right < c.left || d.left > c.right || d.bottom < c.top || d.top > c.bottom).toBe(true);
+  const [top, bottom] = [Math.min(...drawn.map((d) => d.top)), Math.max(...drawn.map((d) => d.bottom))];
+  const [left, right] = [Math.min(...drawn.map((d) => d.left)), Math.max(...drawn.map((d) => d.right))];
+  const above = top - canvas.y;
+  const below = canvas.y + canvas.height - bottom;
+  expect(Math.min(above, below, left - canvas.x, canvas.x + canvas.width - right)).toBeGreaterThan(0);
+  // In the middle, or right under the Wiring panel where the circuit reaches below it.
+  const panel = Math.min(...chrome.map((c) => c.bottom)) - canvas.y;
+  expect(above).toBeLessThan(Math.max(below, panel) + 30);
+  expect(Math.max((right - left) / canvas.width, (bottom - top) / canvas.height)).toBeGreaterThan(0.75);
 
   // Another example without probes starts with an empty scope (nothing carried over).
   await openExamples(page);

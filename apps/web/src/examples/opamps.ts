@@ -233,7 +233,7 @@ export const OP_AMPS: Example[] = [
         .add("V2", "dcVoltage", [220, 320], { params: { volts: 2.2 } })
         .add("R1", "resistor", [320, 220], { params: { ohms: 10e3 } })
         .add("R2", "resistor", [440, 140], { params: { ohms: 100e3 } })
-        .add("R3", "resistor", [320, 260], { params: { ohms: 10e3 } })
+        .add("R3", "resistor", [320, 260], { params: { ohms: 10e3 }, nameSide: "below" })
         .add("R4", "resistor", [380, 340], { rot: 1, params: { ohms: 100e3 } })
         .add("VM1", "voltmeter", [600, 300], { rot: 1 })
         .wire("V1.1", "R1.1")
@@ -312,7 +312,7 @@ export const OP_AMPS: Example[] = [
         .add("R1", "resistor", [280, 260], { params: { ohms: 10e3 } })
         .add("R2", "resistor", [400, 260], { params: { ohms: 10e3 } })
         .add("C1", "capacitor", [440, 120], { params: { farads: 22e-9 } })
-        .add("C2", "capacitor", [460, 320], { rot: 1, params: { farads: 10e-9 } })
+        .add("C2", "capacitor", [460, 320], { rot: 1, params: { farads: 10e-9 }, nameSide: "left" })
         .wire("FG1.out", [160, 260], "R1.1")
         .ground("FG1.com")
         .wire("R1.2", "R2.1")
@@ -347,7 +347,11 @@ export const OP_AMPS: Example[] = [
         .add("R1", "resistor", [160, 240], { rot: 1, params: { ohms: 10e3 } })
         .add("R2", "resistor", [160, 360], { rot: 1, params: { ohms: 10e3 } })
         // Upside down: end 2 to the rail, end 1 to ground, the wiper straight down to U1's wire.
-        .add("RV1", "potentiometer", [300, 140], { rot: 2, params: { ohms: 10e3, position: 0.3 } })
+        .add("RV1", "potentiometer", [300, 160], {
+          rot: 2,
+          params: { ohms: 10e3, position: 0.3 },
+          nameSide: "above",
+        })
         .add("U1", "comparator", [440, 280], { model: "LM393" })
         .add("R3", "resistor", [520, 140], { rot: 1, params: { ohms: 330 } })
         .add("D1", "led", [520, 240], { rot: 1, model: "Red" })
@@ -359,8 +363,8 @@ export const OP_AMPS: Example[] = [
         .wire("R1.2", "R2.1")
         .ground("R2.2")
         .wire([160, 300], "U1.1")
-        .wire("RV1.1", [380, 140])
-        .ground([380, 140])
+        .wire("RV1.1", [380, 160])
+        .ground([380, 160])
         .wire("RV1.2", [300, 260], "U1.2")
         .ground("U1.5")
         .wire("R3.2", "D1.anode")
@@ -383,10 +387,9 @@ export const OP_AMPS: Example[] = [
       "R1, R2, R3 and TH1 form a bridge that balances at 25 °C.",
       "U1 amplifies only the difference a − b, six times: drag TH1's temperature.",
     ],
+    supplyLabels: "the ±12 V rails would run round the whole circuit",
     build: () => {
       const s = new Sketch("bridge-in-amp.mcusim")
-        .add("VP", "dcVoltage", [0, 160], { params: { volts: 12 } })
-        .add("VN", "dcVoltage", [0, 280], { params: { volts: 12 } })
         .add("V1", "dcVoltage", [100, 260], { params: { volts: 5 } })
         .add("R1", "resistor", [220, 180], { rot: 1, params: { ohms: 10e3 } })
         .add("R2", "resistor", [220, 300], { rot: 1, params: { ohms: 10e3 } })
@@ -412,17 +415,13 @@ export const OP_AMPS: Example[] = [
         .wire("U1.4", "RG.2")
         .wire("U1.6", [620, 320], [660, 320])
         .ground([660, 320])
-        // ±12 V for U1: the positive rail along the top, the negative one along the bottom.
-        .wire("VP.1", [0, 60], [600, 60], "U1.7")
-        .wire("VN.2", [0, 440], [600, 440], "U1.8")
-        .wire("VP.2", "VN.1")
-        .wire([0, 220], [40, 220])
-        .ground([40, 220])
+        .label("U1.7", "vcc")
+        .label("U1.8", "vee")
         .wire("U1.5", "VM1.1")
         .ground("VM1.2")
         .label([720, 260], "out", 3)
         .probes("b", "out");
-      return s.done();
+      return rails(s, [-20, 140]).done();
     },
   },
   {

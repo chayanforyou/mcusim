@@ -101,9 +101,6 @@ scope.onmessage = async (e) => {
       case "liveInput":
         live?.session.setInput(req.element, req.index, req.value);
         return reply({ id: req.id, type: "ok" });
-      case "liveSerial":
-        live?.session.sendSerial(req.element, new Uint8Array(req.bytes));
-        return reply({ id: req.id, type: "ok" });
     }
   } catch (err) {
     reply({ id: req.id, type: "error", message: err instanceof Error ? err.message : String(err) });

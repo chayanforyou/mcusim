@@ -121,6 +121,21 @@ describe("connectivity", () => {
     expect(c.netlist.elements).toEqual([]);
   });
 
+  it("takes an unwired chip pin with a serial probe on it for a wired one", () => {
+    const uno = doc([
+      part({ id: "U1", kind: "arduinoUno", at: [0, 0], params: defaultParams("arduinoUno") }),
+    ]);
+    const wired = (s: Schematic) => {
+      const { netlist, nets } = connectivity(s);
+      const pins = JSON.stringify(netlist.elements);
+      return nets.U1.filter((net) => pins.includes(`"${net}"`));
+    };
+    expect(wired(uno)).toEqual([]);
+    const probed = { ...uno, serial: [{ at: "U1.D1", baud: 9600, sendTo: "U1.D0" }] };
+    const { nets } = connectivity(probed);
+    expect(wired(probed).sort()).toEqual([nets.U1[0], nets.U1[1]].sort());
+  });
+
   it("treats a label named like the engine's ground node as ground", () => {
     for (const name of ["GND", "gnd", " Gnd ", "0"]) {
       const c = connectivity(

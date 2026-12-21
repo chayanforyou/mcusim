@@ -6,6 +6,7 @@
  */
 import type { ReactNode } from "react";
 import type { Pt } from "@/editor/geometry";
+import { SymbolText } from "./upright";
 
 /** A rectangle as [x0, y0, x1, y1]. */
 export type Box = [number, number, number, number];
@@ -130,20 +131,20 @@ export function Text({
 }) {
   const fill = { ink: "fill-current", muted: "fill-muted", part: "fill-[var(--part)]" }[tone];
   return (
-    <text
+    <SymbolText
       x={x}
       y={y}
-      dy={`${OUTLINE_DY}em`}
+      dy={OUTLINE_DY}
       fontSize={size}
       textAnchor={anchor}
       stroke="none"
-      transform={turn ? `rotate(${turn} ${x} ${y})` : undefined}
+      turn={turn}
       className={`${fill} font-mono select-none ${bold ? "font-bold" : ""}`}
       data-testid={testId}
       data-pin-name={pinName ? "" : undefined}
     >
       {children}
-    </text>
+    </SymbolText>
   );
 }
 

@@ -4,14 +4,15 @@
  * - Buzzer, active (with its own oscillator, sounds on DC): a polarity diode
  *   and 140 Ω, so about 30 mA at 5 V; shown sounding from 10 mA forward.
  *   Passive (magnetic, needs a square wave): 16 Ω and 1 mH; shown sounding
- *   while 5 mA or more flows either way. No audio: the symbol shows sound waves.
+ *   while 5 mA or more flows either way. The symbol shows sound waves, and a running circuit is
+ *   heard (`lib/buzzerTone.ts`).
  * - RGB LED, common cathode or common anode: three LEDs with the red, green
  *   and blue LED models; the symbol mixes the three colours by brightness.
  * - LED bar graph: ten LEDs of one colour, anodes on the left, cathodes on
  *   the right (as the usual 20-pin DIP bar); unwired segments are left out.
  *
  * Assumed: typical figures (an active 5 V buzzer draws ~30 mA; passive
- * transducers ~16 Ω); a buzzer's tone and loudness are not modelled.
+ * transducers ~16 Ω; an active one whistles at about 2.3 kHz); loudness is not modelled.
  */
 import { PIN } from "./outline";
 import type { Pt } from "@/editor/geometry";
@@ -19,6 +20,7 @@ import type { Part } from "@/editor/model";
 import type { ElementSpec, ModelParams } from "@/engine/protocol";
 import { PRESETS } from "./models";
 import type { PartDef } from "./registry";
+import { SymbolText } from "./upright";
 
 const ledModel = (name: string): ModelParams => PRESETS.led.find((m) => m.name === name)!.params;
 const ledColor = (name: string) => PRESETS.led.find((m) => m.name === name)?.color ?? "#ff3b30";
@@ -26,10 +28,10 @@ const ledColor = (name: string) => PRESETS.led.find((m) => m.name === name)?.col
 const glow = (i: number | undefined) => (i !== undefined && i > 1e-6 ? Math.min(1, Math.sqrt(i / 20e-3)) : 0);
 
 export const BUZZERS = [
-  { name: "active", title: "Active 5 V (sounds on DC, ~30 mA)", on: 10e-3 },
-  { name: "passive", title: "Passive magnetic, 16 Ω (needs a square wave)", on: 5e-3 },
+  { name: "active", title: "Active 5 V (sounds on DC, ~30 mA)", on: 10e-3, ohms: 140 },
+  { name: "passive", title: "Passive magnetic, 16 Ω (needs a square wave)", on: 5e-3, ohms: 16 },
 ];
-const buzzerType = (p?: Part) => BUZZERS.find((t) => t.name === p?.model) ?? BUZZERS[0];
+export const buzzerType = (p?: Part) => BUZZERS.find((t) => t.name === p?.model) ?? BUZZERS[0];
 
 /** Polarity diode of the active buzzer. */
 const POLARITY: ModelParams = { IS: 1e-12, N: 1.5, RS: 0.5 };
@@ -48,14 +50,15 @@ export const buzzer: PartDef = {
   summary: (p) => buzzerType(p).name,
   toElements: (p, [plus, minus]): ElementSpec[] => {
     const n = `${p.id}:n`;
-    return buzzerType(p).name === "passive"
+    const { name, ohms } = buzzerType(p);
+    return name === "passive"
       ? [
-          { kind: "resistor", id: `${p.id}:R`, a: plus, b: n, ohms: 16 },
+          { kind: "resistor", id: `${p.id}:R`, a: plus, b: n, ohms },
           { kind: "inductor", id: `${p.id}:L`, a: n, b: minus, henries: 1e-3 },
         ]
       : [
           { kind: "diode", id: `${p.id}:D`, anode: plus, cathode: n, model: POLARITY },
-          { kind: "resistor", id: `${p.id}:R`, a: n, b: minus, ohms: 140 },
+          { kind: "resistor", id: `${p.id}:R`, a: n, b: minus, ohms },
         ];
   },
   currentElement: "R",
@@ -72,13 +75,14 @@ export function sounding(p: Part, i: number | undefined): boolean {
   return t.name === "passive" ? Math.abs(i) >= t.on : i >= t.on;
 }
 
+/** A half-disc whose curved side takes both leads; the flat side, facing away, gives the sound. */
 export function BuzzerSymbol({ on }: { on: boolean }) {
   return (
     <>
-      <path d="M-40 0H-14M14 0H40" />
-      <path d="M-16 8H16V4A16 16 0 0 0 -16 4Z" className="fill-panel" />
-      <path d="M-22 -10h6M-19 -13v6" strokeWidth={1} />
-      {on && <path d="M20 -14a10 10 0 0 1 0 12M25 -19a17 17 0 0 1 0 22" strokeWidth={1.2} />}
+      <path d="M-40 0H-10V-15M40 0H10V-15" />
+      <path d="M-20 -32A20 20 0 0 0 20 -32Z" className="fill-panel" />
+      <path d="M-27 -10h6M-24 -13v6" strokeWidth={1} />
+      {on && <path d="M-7 -36a10 10 0 0 1 14 0M-11 -40a16 16 0 0 1 22 0" strokeWidth={1.2} />}
     </>
   );
 }
@@ -146,7 +150,7 @@ export function RgbLedSymbol({ fwd }: { fwd?: number[] }) {
       <circle r={18} className="fill-panel" style={mix ? { fill: mix } : undefined} />
       <path d="M-10 -9L6 0L-10 9ZM7 -9V9" />
       {["R", "G", "B"].map((c, k) => (
-        <text
+        <SymbolText
           key={c}
           x={-16}
           y={-17 + 20 * k}
@@ -155,7 +159,7 @@ export function RgbLedSymbol({ fwd }: { fwd?: number[] }) {
           className="fill-[var(--part)] font-mono select-none"
         >
           {c}
-        </text>
+        </SymbolText>
       ))}
     </>
   );

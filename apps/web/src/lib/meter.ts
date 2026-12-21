@@ -16,7 +16,7 @@ export interface MeterInput {
 }
 
 /** Signal value at sample `i`; NaN if a column is missing. */
-function valueAt(buf: TraceBuffer, m: MeterInput, i: number) {
+export function valueAt(buf: TraceBuffer, m: MeterInput, i: number) {
   return (m.pos ? buf.value(m.pos, i) : 0) - (m.neg ? buf.value(m.neg, i) : 0);
 }
 

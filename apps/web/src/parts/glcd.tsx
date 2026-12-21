@@ -22,6 +22,7 @@ import type { ShownScreen } from "@/engine/runner";
 import { displayLayout } from "./displayLayout";
 import { PinRow, shortName } from "./outline";
 import type { PartDef } from "./registry";
+import { Upright } from "./upright";
 
 const MM = 20 / 2.54;
 
@@ -208,23 +209,25 @@ export function GlcdArt({
         side="bottom"
       />
       <rect x={vx0 - 6} y={vy0 - 6} width={vx1 - vx0 + 12} height={vy1 - vy0 + 12} rx={3} strokeWidth={1.2} />
-      <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
-        <canvas
-          ref={canvas}
-          width={128}
-          height={64}
-          data-testid={part ? `glcd-${part.id}` : undefined}
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "block",
-            imageRendering: "pixelated",
-            filter: `brightness(${0.55 + 0.45 * lit})`,
-            // Blank until the controller has drawn something, like the other displays.
-            visibility: dots ? "visible" : "hidden",
-          }}
-        />
-      </foreignObject>
+      <Upright box={view}>
+        <foreignObject x={vx0} y={vy0} width={vx1 - vx0} height={vy1 - vy0}>
+          <canvas
+            ref={canvas}
+            width={128}
+            height={64}
+            data-testid={part ? `glcd-${part.id}` : undefined}
+            style={{
+              width: "100%",
+              height: "100%",
+              display: "block",
+              imageRendering: "pixelated",
+              filter: `brightness(${0.55 + 0.45 * lit})`,
+              // Blank until the controller has drawn something, like the other displays.
+              visibility: dots ? "visible" : "hidden",
+            }}
+          />
+        </foreignObject>
+      </Upright>
     </g>
   );
 }

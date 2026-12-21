@@ -10,6 +10,7 @@ import type { ReactElement, ReactNode } from "react";
 import type { Pt } from "@/editor/geometry";
 import type { Board } from "./boards";
 import { GLYPH, OUTLINE_DY, PIN, textBox, type Box } from "./outline";
+import { SymbolText } from "./upright";
 
 /** Lit colour of the on-board "L" LED. */
 const LED_COLOR = "#ffb020";
@@ -95,19 +96,19 @@ function Text({
   children: ReactNode;
 }) {
   return (
-    <text
+    <SymbolText
       x={x}
       y={y}
       fontSize={size}
       textAnchor={anchor}
-      dy={`${OUTLINE_DY}em`}
+      dy={OUTLINE_DY}
       stroke="none"
-      transform={rotate ? `rotate(-90 ${x} ${y})` : undefined}
+      turn={rotate ? -90 : undefined}
       className="fill-[var(--part)] font-mono select-none"
       data-pin-name={pin ? "" : undefined}
     >
       {children}
-    </text>
+    </SymbolText>
   );
 }
 

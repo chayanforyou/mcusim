@@ -81,7 +81,7 @@ export const BASICS: Example[] = [
     build: () =>
       loop("led-potentiometer.mcusim", "dcVoltage", 5)
         .add("R1", "resistor", [220, 120], { params: { ohms: 220 } })
-        .add("RV1", "potentiometer", [340, 120], { params: { ohms: 1e3, position: 0.3 } })
+        .add("RV1", "potentiometer", [340, 120], { params: { ohms: 1e3, position: 0.3 }, nameSide: "below" })
         .add("AM1", "ammeter", [460, 120])
         .add("D1", "led", [560, 200], { rot: 1, model: "Red" })
         .wire("V1.1", [100, 120], "R1.1")

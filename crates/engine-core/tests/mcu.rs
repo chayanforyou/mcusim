@@ -6,6 +6,11 @@ use engine_core::analysis::transient::TranParams;
 use engine_core::digital::Mixed;
 use engine_core::{ElementSpec, Netlist, Source, Waveform};
 
+#[path = "common/uart.rs"]
+mod uart;
+
+use uart::uart;
+
 /// Intel HEX text for program `words`.
 fn hex(words: &[u16]) -> String {
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -337,6 +342,33 @@ fn spi_master_and_slave_exchange_bytes() {
             "got a5\ngot 1a\ngot 2a\ngot 3a\n",
             "rx 01\nrx 02\nrx 03\nrx 04\n"
         )
+    );
+}
+
+/// The SPI master prints between bytes that interrupt its run-ahead at any cycle: each edge of
+/// its serial line must still reach the pin.
+#[test]
+fn usart_pin_carries_every_byte_while_spi_interrupts_the_forecast() {
+    let pins = |tx| {
+        let mut p = vec![
+            ("PB2", "ss"),
+            ("PB3", "mosi"),
+            ("PB4", "miso"),
+            ("PB5", "sck"),
+        ];
+        p.extend(tx);
+        p
+    };
+    let elements = vec![
+        mcu_running("M", "spi_master", &pins(Some(("PD1", "tx")))),
+        mcu_running("S", "spi_slave", &pins(None)),
+    ];
+    let mut m = Mixed::new(&Netlist { elements }, &params(4e-3)).unwrap();
+    let w = run(&mut m, 4e-3, &["tx"]);
+    // The first crossing is the line going idle high.
+    assert_eq!(
+        uart(&crossings(&w, 0, 2.5)[1..], 2e-6),
+        "got a5\ngot 1a\ngot 2a\ngot 3a\n"
     );
 }
 

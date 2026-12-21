@@ -46,7 +46,7 @@ const AHEAD = 128;
 /** A line's state for one run: kept while the Serial tab is closed or shows something else. */
 export interface SerialSession {
   rx: number[];
-  /** Frames with a parity or framing error. */
+  /** Frames with a parity or framing error, and glitches. */
   errors: number;
   /** Decoding continues from here (simulated s). */
   resume: number;
@@ -99,11 +99,11 @@ export function pumpSerial(
   if (buffer.has(`v:${rx}`)) {
     const th = { low: 0.3 * l.high, high: 0.7 * l.high };
     const d = digitize(buffer, `v:${rx}`, Math.max(s.resume, buffer.time(0)), now, th);
-    const { frames, resume } = decodeUart(d, s.resume, now, l);
-    if (frames.length) {
+    const { frames, resume, glitches } = decodeUart(d, s.resume, now, l);
+    if (frames.length || glitches) {
       s.rx.push(...frames.map((f) => f.value));
       if (s.rx.length > KEEP) s.rx.splice(0, s.rx.length - KEEP);
-      s.errors += frames.filter((f) => f.error).length;
+      s.errors += glitches + frames.filter((f) => f.error).length;
       changed = true;
     }
     s.resume = resume;

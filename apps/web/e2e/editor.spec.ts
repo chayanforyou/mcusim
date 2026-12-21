@@ -22,6 +22,20 @@ test("runs the divider and edits a value", async ({ page }) => {
   await expect(page.getByText("6 V", { exact: true }).first()).toBeVisible();
 });
 
+test("one voltage source changes its waveform in the side panel and stays wired", async ({ page }) => {
+  await page.locator('[data-part="V1"]').click();
+  const type = page.getByRole("combobox", { name: "Type" });
+  await expect(type.locator("option")).toHaveText(["DC", "Sine (AC)", "Pulse / square", "PWL (points)"]);
+  await type.selectOption({ label: "Pulse / square" });
+  await expect(page.getByLabel("High level")).toBeVisible();
+  await type.selectOption({ label: "PWL (points)" });
+  await type.selectOption({ label: "DC" });
+  // Nothing selected: the panel lists the nets' voltages.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.getByText("4 V", { exact: true }).first()).toBeVisible();
+});
+
 test("places a part, undoes and redoes it, and keeps it after reload", async ({ page }) => {
   await page.getByRole("button", { name: "Capacitor" }).click();
   const canvas = page.getByTestId("canvas");

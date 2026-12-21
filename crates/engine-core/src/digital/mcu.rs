@@ -260,16 +260,14 @@ impl Avr {
 
     /// Speculate from `base` and fill `io` with the forecast: `late`
     /// (changes at or after `from` already known: what the inputs caused
-    /// at once, and what a re-run passed) and every change after `from`.
+    /// at once, and what a re-run passed) and every change after `base`.
     fn speculate(&mut self, io: &mut Io<'_>, from: u64, late: Vec<PinEvent>) {
         let mut spec = self.base.clone();
         let until = self.base.cycle() + self.window;
         let (events, sampled) = self.run(&mut spec, until);
         let clock = self.base.clock();
-        let events: Vec<PinEvent> = late
-            .into_iter()
-            .chain(events.into_iter().filter(|e| e.cycle > from))
-            .collect();
+        // All of them are news, also one at `from` itself (the first instruction's).
+        let events: Vec<PinEvent> = late.into_iter().chain(events).collect();
         let forecast = events
             .iter()
             .filter_map(|e| {

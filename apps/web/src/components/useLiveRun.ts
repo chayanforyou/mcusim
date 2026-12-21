@@ -20,17 +20,9 @@ export interface LiveValues {
   currents: Record<string, number[]>;
 }
 
-/** How often the React UI (wire colours, time, serial, displays) refreshes; the scope redraws on its own. */
+/** How often the React UI (wire colours, time, displays) refreshes; the scope redraws on its own. */
 const UI_MS = 100;
 const NO_SCREENS: Record<string, ShownScreen> = {};
-/** Serial output kept per microcontroller (characters). */
-const SERIAL_KEEP = 64 * 1024;
-
-/** `log` with `bytes` appended to `id`'s text (Latin-1), trimmed to the newest `SERIAL_KEEP`. */
-export function appendSerial(log: Record<string, string>, id: string, bytes: number[]) {
-  const text = (log[id] ?? "") + String.fromCharCode(...bytes);
-  return { ...log, [id]: text.length > SERIAL_KEEP ? text.slice(-SERIAL_KEEP) : text };
-}
 
 /**
  * Runs `netlist` in real time while `active`. A change to the netlist
@@ -58,7 +50,6 @@ export function useLiveRun(
   /** The next run takes one tick, then waits paused (Step pressed while stopped). */
   const [stepIn, setStepIn] = useState(false);
   const [speedOverride, setSpeedOverride] = useState<number | null>(null);
-  const [serial, setSerial] = useState<Record<string, string>>({});
   const [screens, setScreens] = useState<Record<string, ShownScreen>>({});
   /** Inputs driven beyond their supply during this run (`engine/clamp.ts`). */
   const [clamped, setClamped] = useState<Clamped[]>([]);
@@ -98,7 +89,6 @@ export function useLiveRun(
     setError(null);
     setPaused(active && (stepIn || paused));
     if (!active) setStepIn(false);
-    setSerial({});
     setScreens({});
     setClamped([]);
   }
@@ -107,20 +97,14 @@ export function useLiveRun(
     if (!active || !key || !settings) return;
     buffer.clear();
     let pending: LiveValues | null = null;
-    // Serial output and display changes since the last flush, in arrival order.
-    let sent: Record<string, number[]>[] = [];
+    // Display changes since the last flush, in arrival order.
     let shown: Record<string, Screen>[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       timer = null;
       if (pending) setValues(pending);
-      const [s, d] = [sent, shown];
-      [sent, shown] = [[], []];
-      if (s.length > 0) {
-        setSerial((log) =>
-          s.flatMap(Object.entries).reduce((l, [id, bytes]) => appendSerial(l, id, bytes), log),
-        );
-      }
+      const d = shown;
+      shown = [];
       if (d.length > 0) setScreens((old) => d.reduce(mergeScreens, old));
     };
     const off = live.listen((e) => {
@@ -129,7 +113,6 @@ export function useLiveRun(
         return;
       }
       buffer.append(e.columns, e.rows);
-      if (e.serial) sent.push(e.serial);
       if (e.screens) shown.push(e.screens);
       if (e.clamped) {
         const found = e.clamped;
@@ -187,14 +170,11 @@ export function useLiveRun(
 
   return {
     buffer,
-    serial,
     screens: active ? screens : NO_SCREENS,
-    sendSerial: (element: string, bytes: number[]) => void live.sendSerial(element, bytes),
     setInput: useCallback(
       (element: string, index: number, value: number) => void live.setInput(element, index, value),
       [live],
     ),
-    clearSerial: (element: string) => setSerial((log) => ({ ...log, [element]: "" })),
     clamped: active ? clamped : [],
     values: active ? values : null,
     error: active ? error : null,

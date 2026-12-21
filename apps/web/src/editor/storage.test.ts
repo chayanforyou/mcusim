@@ -2,8 +2,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ipsExample } from "@/examples/ips";
 import { DIVIDER } from "./fixtures";
-import { connectivity } from "./netlist";
-import { AUTOSAVE_BACKUP, loadAutosave, parseSchematic, withGeometry, type KeyStore } from "./storage";
+import type { Part } from "./model";
+import { connectivity, pinPositions } from "./netlist";
+import {
+  AUTOSAVE_BACKUP,
+  GEOMETRY,
+  loadAutosave,
+  parseSchematic,
+  withGeometry,
+  type KeyStore,
+} from "./storage";
 
 const FIXTURES = new URL("../../e2e/fixtures/", import.meta.url);
 
@@ -165,6 +173,27 @@ const memStore = (init: Record<string, unknown> = {}, fail: { get?: boolean; put
   };
   return { data, store };
 };
+
+describe("the side of a part's name", () => {
+  it("is kept, and dropped when it is not a side", () => {
+    const side = (nameSide: unknown) => {
+      const s = base();
+      return parseSchematic({ ...s, parts: s.parts.map((p) => ({ ...p, nameSide })) }).parts[0].nameSide;
+    };
+    expect(side("left")).toBe("left");
+    expect(side("up")).toBeUndefined();
+  });
+});
+
+describe("a tri-state buffer's enable pin", () => {
+  it("stays below in files from before it moved, and is above in new ones", () => {
+    const u: Part = { id: "U1", kind: "tristate", at: [0, 0], rot: 0, params: { vcc: 5 } };
+    const enable = (geometry: number) =>
+      pinPositions(parseSchematic({ ...base(), geometry, parts: [u] }).parts[0])[1];
+    expect(enable(10)).toEqual([0, 40]);
+    expect(enable(GEOMETRY)).toEqual([0, -40]);
+  });
+});
 
 describe("loadAutosave", () => {
   it("opens a valid autosave", async () => {

@@ -23,7 +23,7 @@ export const tristate: PartDef = {
   openPins: true,
   pins: [
     [-40, 0],
-    [0, 40],
+    [0, -40],
     [40, 0],
   ],
   pinNames: (p) => ["A", activeLow(p.model) ? "~OE" : "EN", "Y"],
@@ -57,13 +57,13 @@ export const tristate: PartDef = {
   },
 };
 
-/** Buffer triangle with the enable lead from below (a bubble for active low). */
+/** Buffer triangle with the enable lead from above (a bubble for active low). */
 export function TristateSymbol({ low }: { low: boolean }) {
   return (
     <>
       <path d="M-40 0H-20M20 0H40" />
-      <path d={`M0 40V${low ? 18 : 10}`} />
-      {low && <circle cx={0} cy={14} r={4} className="fill-panel" />}
+      <path d={`M0 -40V${low ? -18 : -10}`} />
+      {low && <circle cx={0} cy={-14} r={4} className="fill-panel" />}
       <path d="M-20 -20V20L20 0Z" className="fill-panel" />
     </>
   );

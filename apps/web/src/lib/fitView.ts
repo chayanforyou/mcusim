@@ -1,7 +1,7 @@
 /**
- * "Fit to view": the zoom and offset that show a circuit's bounds in the part
- * of the canvas that floating chrome (the tool panels, the zoom buttons) leaves
- * free. Pure maths; the canvas measures the rects.
+ * "Fit to view": the zoom and offset that show a whole circuit clear of the
+ * floating chrome (the tool panels, the zoom buttons). Pure maths; the canvas
+ * measures the rects.
  */
 
 /** Screen = world * k + (x, y). */
@@ -87,4 +87,76 @@ export function fitView(
   const fits = Math.min(room(w) / Math.max(x1 - x0, 1), room(h) / Math.max(y1 - y0, 1));
   const k = Math.min(maxK, Math.max(minK, fits));
   return { k, x: cx - ((x0 + x1) / 2) * k, y: cy - ((y0 + y1) / 2) * k };
+}
+
+/** A box around something drawn, in world units: [x0, y0, x1, y1]. */
+type WorldBox = readonly [number, number, number, number];
+
+/** Zooms tried between the whole canvas's fit and the one clear of every band, and places tried each way. */
+const ZOOMS = 16;
+const SHIFTS = 8;
+/**
+ * Zoom (as a share of the largest) worth giving up to be nearer the middle, per canvas width and
+ * height off it: a gap above the drawing shows more than one beside it.
+ */
+const OFF_CENTRE = { x: 0.5, y: 1.5 } as const;
+/** Screen pixels kept between the drawing and the chrome. */
+const CLEAR = 8;
+
+/**
+ * A view of `boxes` that none of them shares with `chrome`, as large and as near the middle of the
+ * canvas as that allows: a panel in a corner takes only its own place when the drawing has nothing
+ * there. Falls back to `fitView` clear of the chrome's whole bands (`chromeInsets`).
+ */
+export function fitClear(
+  boxes: WorldBox[],
+  width: number,
+  height: number,
+  chrome: Rect[],
+  opts: FitOptions,
+): View {
+  const banded = (bounds: [number, number, number, number] | null) =>
+    fitView(bounds, width, height, chromeInsets(width, height, chrome), opts);
+  if (boxes.length === 0) return banded(null);
+  const bounds: [number, number, number, number] = [
+    Math.min(...boxes.map((b) => b[0])),
+    Math.min(...boxes.map((b) => b[1])),
+    Math.max(...boxes.map((b) => b[2])),
+    Math.max(...boxes.map((b) => b[3])),
+  ];
+  const safe = banded(bounds);
+  const largest = fitView(bounds, width, height, NO_INSETS, opts).k;
+  const hits = ({ k, x, y }: View) =>
+    chrome.some((r) =>
+      boxes.some(
+        (b) =>
+          b[0] * k + x < r.right + CLEAR &&
+          b[2] * k + x > r.left - CLEAR &&
+          b[1] * k + y < r.bottom + CLEAR &&
+          b[3] * k + y > r.top - CLEAR,
+      ),
+    );
+  const [x0, y0, x1, y1] = bounds;
+  let best = { view: safe, score: -Infinity };
+  for (let i = 0; i <= ZOOMS; i++) {
+    const k = largest + ((safe.k - largest) * i) / ZOOMS;
+    // How far the drawing can move from the middle before it enters the margin.
+    const slack = (size: number, drawn: number) => Math.max(0, (size - drawn * k) / 2 - opts.margin);
+    const [sx, sy] = [slack(width, x1 - x0), slack(height, y1 - y0)];
+    const steps = Array.from({ length: 2 * SHIFTS + 1 }, (_, n) => n / SHIFTS - 1);
+    const cost = ([dx, dy]: number[]) =>
+      (OFF_CENTRE.x * Math.abs(dx)) / width + (OFF_CENTRE.y * Math.abs(dy)) / height;
+    const place = ([dx, dy]: number[]): View => ({
+      k,
+      x: width / 2 + dx - ((x0 + x1) / 2) * k,
+      y: height / 2 + dy - ((y0 + y1) / 2) * k,
+    });
+    const shift = steps
+      .flatMap((u) => steps.map((v) => [u * sx, v * sy]))
+      .sort((a, b) => cost(a) - cost(b))
+      .find((d) => !hits(place(d)));
+    const score = shift ? k / largest - cost(shift) : -Infinity;
+    if (shift && score > best.score) best = { view: place(shift), score };
+  }
+  return best.view;
 }

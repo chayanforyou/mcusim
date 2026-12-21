@@ -18,7 +18,6 @@ async function run(page: Page, name: string, done: RegExp) {
   await expect(page.getByText("No warnings.")).toBeVisible();
   await page.getByRole("tab", { name: "Serial" }).click();
   await page.getByRole("button", { name: "Run" }).click();
-  await page.getByLabel("Serial device").selectOption("UNO1");
   await expect(page.getByTestId("serial-output")).toContainText(done, { timeout: 20_000 });
   // The whole run so far in view, held.
   await page.getByRole("tab", { name: "Logic" }).click();

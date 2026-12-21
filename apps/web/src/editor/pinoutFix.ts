@@ -68,7 +68,8 @@
  * - A new pin whose place a wire or another part's pin already touches would
  *   join that net unseen: a red note there asks the user to check it.
  */
-import { add, eq, GRID, key, onSegmentInterior, rotate, type Pt, type Rot } from "./geometry";
+import { add, eq, GRID, key, onSegmentInterior, type Pt, type Rot } from "./geometry";
+import { orient } from "./orient";
 import type { Note, Part, Wire } from "./model";
 import { connectivity, GROUND_NET, pinPositions } from "./netlist";
 import { pinNamesOf, pinOffsets } from "@/parts/registry";
@@ -280,7 +281,7 @@ export function oldPinPlaces(p: Part, revision = 2): (Pt | null)[] | null {
 }
 
 /** Canvas point of offset `o` of part `p`. */
-const place = (p: Part, o: Pt): Pt => add(p.at, rotate(o, p.rot));
+const place = (p: Part, o: Pt): Pt => add(p.at, orient(p, o));
 
 /** Pins of `p` added by a correction after `revision`: name and canvas place. */
 function addedOf(p: Part, revision: number) {
@@ -306,7 +307,7 @@ function movesOf(p: Part, revision: number): Move[] {
     if (!from || eq(from, to)) return [];
     const repeated = names.filter((n) => n === names[k]).length > 1;
     const net = `${p.id}.${names[k]}${repeated ? `.${k + 1}` : ""}`;
-    const rot = rotToward(rotate(fix.out(offsets[k], p), p.rot));
+    const rot = rotToward(orient(p, fix.out(offsets[k], p)));
     return [{ part: p, name: names[k], net, from, to, rot }];
   });
 }

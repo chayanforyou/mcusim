@@ -1,8 +1,8 @@
 /**
  * Real-time clock modules on I2C (engine chips `ds1307`, `ds3231`): the
- * "Tiny RTC" DS1307 board (27 × 28 mm) and the ZS-042 DS3231 board
- * (38 × 22 mm), as outlines at true scale (0.1" = 20) with their header on
- * the left: the Tiny RTC's 7-pin header SQ DS
+ * "Tiny RTC" DS1307 board (27 × 28 mm, drawn 20.32 mm high to stay compact)
+ * and the ZS-042 DS3231 board (38 × 22 mm), as outlines at scale
+ * (0.1" = 20) with their header on the left: the Tiny RTC's 7-pin header SQ DS
  * SCL SDA VCC GND BAT (DS: the unfitted DS18B20's data, BAT: the coin cell;
  * neither is modelled) and the ZS-042's 6-pin header 32K SQW SCL SDA VCC GND.
  * Both orders are de-facto: Last Minute Engineers' DS1307 and DS3231 pinouts,
@@ -19,6 +19,7 @@ import type { Part } from "@/editor/model";
 import type { Pt } from "@/editor/geometry";
 import { PIN, PinRow } from "./outline";
 import type { PartDef } from "./registry";
+import { SymbolText } from "./upright";
 
 const MM = 20 / 2.54;
 
@@ -27,7 +28,7 @@ export const RTC_TYPES = [
     name: "ds1307",
     title: "DS1307 (Tiny RTC)",
     pins: ["SQ", "DS", "SCL", "SDA", "VCC", "GND", "BAT"],
-    board: [27, 28],
+    board: [27, 20.32],
   },
   {
     name: "ds3231",
@@ -139,7 +140,7 @@ export function RtcArt({ part }: { part?: Part }) {
   const [x0, y0, x1, y1] = rtcBoard(part);
   const t = rtcType(part);
   const ds3231 = t.name === "ds3231";
-  const cell = ds3231 ? { cx: x1 - 70, r: 63 } : { cx: (x0 + x1) / 2 + 20, r: 80 };
+  const cell = ds3231 ? { cx: x1 - 70, r: 63 } : { cx: (x0 + x1) / 2 + 20, r: 66 };
   return (
     <g>
       <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={6} fill="var(--surface)" />
@@ -147,7 +148,7 @@ export function RtcArt({ part }: { part?: Part }) {
       {/* Coin cell holder (CR2032 / LIR2032), drawn underneath on the real boards' far side. */}
       <circle cx={cell.cx} cy={(y0 + y1) / 2} r={cell.r} strokeWidth={1} opacity={0.35} />
       <rect x={x0 + 46} y={(y0 + y1) / 2 - 22} width={44} height={44} rx={2} strokeWidth={1.2} />
-      <text
+      <SymbolText
         x={x0 + 68}
         y={(y0 + y1) / 2 + 3}
         fontSize={8}
@@ -156,7 +157,7 @@ export function RtcArt({ part }: { part?: Part }) {
         className="fill-current select-none"
       >
         {ds3231 ? "3231" : "1307"}
-      </text>
+      </SymbolText>
     </g>
   );
 }

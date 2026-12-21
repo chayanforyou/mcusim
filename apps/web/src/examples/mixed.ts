@@ -230,9 +230,10 @@ export const MIXED_SIGNAL: Example[] = [
       "U1 follows the 50 Hz sine while the clock is high; when it falls, C1 holds the last value.",
       "The output is a staircase copy of the input.",
     ],
+    supplyLabels: "the ±12 V rails would run round the whole circuit",
     build: () =>
       new Sketch("sample-and-hold.mcusim")
-        // ±12 V: V1 over V2 (turned over, so its −12 V pin is at the bottom), joined at ground.
+        // ±12 V (vcc, vee): V1 over V2 (turned over, so its −12 V pin is at the bottom), joined at ground.
         .add("V1", "dcVoltage", [0, 160], { params: { volts: 12 } })
         .add("V2", "dcVoltage", [0, 280], { rot: 2, params: { volts: -12 } })
         .add("FG1", "funcGen", [120, 260], { params: { wave: 0, freq: 50, amplitude: 2 } })
@@ -242,8 +243,10 @@ export const MIXED_SIGNAL: Example[] = [
         .wire("V1.2", "V2.2")
         .wire([0, 220], [60, 220])
         .ground([60, 220])
-        .wire("V1.1", [0, 60], [360, 60], "U1.V+")
-        .wire("V2.1", [0, 480], [360, 480], "U1.V−")
+        .label("V1.1", "vcc")
+        .label("U1.V+", "vcc")
+        .label("V2.1", "vee")
+        .label("U1.V−", "vee")
         .wire("FG1.out", "U1.IN")
         .label("FG1.out", "in")
         .ground("FG1.com")
@@ -275,49 +278,60 @@ export const MIXED_SIGNAL: Example[] = [
     supplyLabels: "ten comparators each with their own supply pins",
     build: () => {
       const s = source(new Sketch("led-bar-graph.mcusim"), [40, 140])
-        .add("RV1", "potentiometer", [220, 120], { rot: 1 })
-        .add("BAR1", "ledBar", [1020, 700], { model: "Red" })
-        .wire("V1.1", [40, 40], [120, 40], [220, 40], "RV1.end 1")
+        .add("RV1", "potentiometer", [180, 120], { rot: 1 })
+        .add("BAR1", "ledBar", [1280, 440], { model: "Red" })
+        .wire("V1.1", [40, 40], [120, 40], [180, 40], "RV1.end 1")
         .label([80, 40], "vcc", 3)
         .ground("RV1.end 2");
-      // The divider down x = 120, tap k (k steps up) level with comparator k's + input; the
-      // potentiometer's voltage runs down x = 300 to every − input.
-      const tap = (k: number) => 260 + 120 * (10 - k);
-      const inputs: Pt[] = [];
+      // Two columns of five: the divider on the left of each, tap k (k steps up) level with comparator
+      // k's + input, and the potentiometer's voltage down a bus to every − input.
       let above: At = [120, 40];
-      for (let j = 1; j <= 11; j++) {
-        s.add(`RD${j}`, "resistor", [120, tap(11 - j) - 60], { rot: 1, params: { ohms: 1e3 } }).wire(
-          above,
-          `RD${j}.1`,
-        );
-        above = `RD${j}.2`;
+      for (const [x, first] of [
+        [120, 10],
+        [600, 5],
+      ]) {
+        const inputs: Pt[] = [];
+        for (let k = first; k > first - 5; k--) {
+          const y = 260 + 120 * (first - k);
+          const rd = `RD${11 - k}`;
+          s.add(rd, "resistor", [x, y - 60], { rot: 1, params: { ohms: 1e3 } })
+            .wire(above, `${rd}.1`)
+            .add(`U${k}`, "comparator", [x + 220, y - 20], { model: "LM339" })
+            .wire(`${rd}.2`, [x, y], `U${k}.in +`)
+            .label(`U${k}.V+`, "vcc", 2)
+            .ground(`U${k}.V−`)
+            .label(`U${k}.out`, `o${k}`)
+            // Segment 1 is drawn at the top, so the highest threshold drives it.
+            .label(`BAR1.K${11 - k}`, `o${k}`, 0);
+          above = [x, y];
+          const [, minus] = s.pin(`U${k}.in −`);
+          inputs.push([x + 100, minus]);
+          s.wire([x + 100, minus], `U${k}.in −`);
+        }
+        s.wire([x + 100, 120], ...inputs);
+        if (first === 10) {
+          // On to the top of the second column.
+          s.wire(above, [x, 800], [x + 400, 800], [x + 400, 160]);
+          above = [x + 400, 160];
+        }
       }
-      s.ground("RD11.2");
-      for (let k = 10; k >= 1; k--) {
-        s.add(`U${k}`, "comparator", [420, tap(k) - 20], { model: "LM339" })
-          .wire(`RD${11 - k}.2`, [120, tap(k)], `U${k}.in +`)
-          .label(`U${k}.V+`, "vcc", 2)
-          .ground(`U${k}.V−`)
-          .label(`U${k}.out`, `o${k}`)
-          // Segment 1 is drawn at the top, so the highest threshold drives it.
-          .label(`BAR1.K${11 - k}`, `o${k}`, 0);
-        const [, y] = s.pin(`U${k}.in −`);
-        inputs.push([300, y]);
-        s.wire([300, y], `U${k}.in −`);
-      }
-      s.wire("RV1.wiper", [300, 120], ...inputs).label([300, 180], "vin", 0);
+      s.add("RD11", "resistor", [600, 800], { rot: 1, params: { ohms: 1e3 } })
+        .wire(above, "RD11.1")
+        .ground("RD11.2")
+        .wire("RV1.wiper", [700, 120])
+        .label([460, 120], "vin", 3);
       const segments = Array.from({ length: 10 }, (_, k) => k + 1);
       const bar = segments.map((k) => `BAR1.A${k}`);
       resistorRows(
         s,
         segments.map((k) => `R${k}`),
         470,
-        740,
+        1000,
         bar,
-        800,
+        1060,
       );
       return s
-        .label([740, s.pin("R1.1")[1]], "vcc", 3)
+        .label([1000, s.pin("R1.1")[1]], "vcc", 3)
         .probes("vin")
         .done();
     },

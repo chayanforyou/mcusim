@@ -3,19 +3,23 @@
  *
  * - DC motor (`dcMotor`): armature resistance Ra and inductance La in series
  *   with a back-EMF Ke·ω; the shaft is an analog of its own: ω (rad/s) is
- *   the voltage of an internal node with inertia J as a capacitor, friction
- *   b as a resistor and the torque Kt·I fed in as a current (Kt = Ke). From
+ *   the voltage of an internal node with inertia J as a capacitor, viscous
+ *   friction b as a resistor, dry friction Tc as a current against the motion
+ *   and the torque Kt·I fed in as a current (Kt = Ke). From
  *   the rated voltage V, no-load speed ω0, stall current Is and mechanical
  *   time constant τm: Ra = V/Is, no-load current I0 (the preset's, else 5 % of Is),
- *   Ke = (V − Ra·I0)/ω0, b = Ke·I0/ω0, J = τm·Ke²/Ra, La = Ra · 1 ms.
+ *   Ke = (V − Ra·I0)/ω0, J = τm·Ke²/Ra, La = Ra · 1 ms. The no-load torque
+ *   Ke·I0 is friction: 95 % dry (Tc) and 5 % viscous (b·ω0), so a motor that
+ *   is switched off runs down almost steadily and stops, and one fed less
+ *   than Tc / Ke stands still. Tc eases in over `REST` around zero speed.
  *   Rp across La stands for the armature's iron (eddy-current) and brush
  *   losses, which make a real winding lossy at high frequency: without it,
  *   once a flyback diode stops conducting, La rang with the switch's and
  *   diode's capacitance for milliseconds (Q ≈ 450). Rp = ½·√(La / 1 nF)
  *   damps that ring critically for 1 nF across the motor; it carries no
  *   current at DC, so steady speed and current are unchanged.
- *   Derived from the datasheet figures: Ra, Ke, b, J. Assumed typical: I0,
- *   La's 1 ms time constant, the 1 nF behind Rp.
+ *   Derived from the datasheet figures: Ra, Ke, Tc + b·ω0, J. Assumed: the
+ *   95 % share; typical I0, La's 1 ms time constant, the 1 nF behind Rp.
  * - Servo (`servo`, engine chip `servo`): SG90 / MG996R; leads GND, VCC, SIG.
  * - Stepper (`stepper`, engine chip `stepper`): 28BYJ-48, 5 V, 50 Ω coils
  *   from the red common wire to A–D (energised when a driver pulls the
@@ -30,10 +34,11 @@
  * draws a fixed 10 mA; no load torque on any shaft.
  */
 import { useEffect, useRef } from "react";
-import type { Pt, Rot } from "@/editor/geometry";
+import type { Pt } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import type { ElementSpec } from "@/engine/protocol";
 import type { PartDef } from "./registry";
+import { useFlipped } from "./upright";
 
 const MM = 20 / 2.54;
 
@@ -64,6 +69,11 @@ const CUSTOM = "custom";
 /** Capacitance across a motor's terminals (switch plus diode) its loss resistance damps critically. Assumed typical. */
 const TERMINAL_FARADS = 1e-9;
 
+/** Share of the no-load friction torque that is dry (brushes, bearings), the same at any speed. */
+const DRY = 0.95;
+/** Speed (rad/s) around zero over which dry friction eases in; half a turn per minute. */
+const REST = 0.05;
+
 /** Electrical and mechanical constants of DC motor `p`. */
 export function motorConstants(p: Part) {
   const custom = p.model === CUSTOM;
@@ -79,7 +89,8 @@ export function motorConstants(p: Part) {
     la,
     rp: 0.5 * Math.sqrt(la / TERMINAL_FARADS),
     ke,
-    b: (ke * i0) / w0,
+    dry: DRY * ke * i0,
+    b: ((1 - DRY) * ke * i0) / w0,
     j: (tau * ke * ke) / ra,
   };
 }
@@ -107,7 +118,7 @@ export const dcMotor: PartDef = {
   ],
   summary: (p) => (p.model === CUSTOM ? `${p.params.volts} V · ${p.params.rpm} rpm` : presetOf(p).title),
   toElements: (p, [a, b]) => {
-    const { ra, la, rp, ke, b: friction, j } = motorConstants(p);
+    const { ra, la, rp, ke, dry, b: friction, j } = motorConstants(p);
     const n = (s: string) => `${p.id}:${s}`;
     return [
       { kind: "resistor", id: n("Ra"), a, b: n("a1"), ohms: ra },
@@ -116,6 +127,13 @@ export const dcMotor: PartDef = {
       { kind: "behavioralVoltage", id: n("E"), pos: n("a2"), neg: b, expr: `${ke} * V(${n("w")})` },
       { kind: "capacitor", id: n("J"), a: n("w"), b: "0", farads: j },
       { kind: "resistor", id: n("Rf"), a: n("w"), b: "0", ohms: 1 / friction },
+      {
+        kind: "behavioralCurrent",
+        id: n("Tc"),
+        pos: n("w"),
+        neg: "0",
+        expr: `${dry} * tanh(V(${n("w")}) / ${REST})`,
+      },
       // The torque starts just after t = 0, so a run starts with the shaft at rest.
       {
         kind: "behavioralCurrent",
@@ -275,10 +293,16 @@ function useSpin(turns: number) {
  * DC motor: its case, a rotor with two bands around the hub with M, and the speed below. The rotor
  * turns with `speed` (rad/s, + is clockwise) and stands still while the run is `paused`.
  */
-export function DcMotorArt({ speed, paused, rot = 0 }: { speed?: number; paused?: boolean; rot?: Rot }) {
+export function DcMotorArt({ speed, paused, part }: { speed?: number; paused?: boolean; part?: Part }) {
+  const rot = part?.rot ?? 0;
+  // The speed stands below, or beside an upright motor: on the left, under the name if that is there.
+  const [x, y, anchor] =
+    rot % 2 === 0
+      ? ([0, 44, "middle"] as const)
+      : ([-36, part?.nameSide === "left" ? 22 : 4, "end"] as const);
   const rpm = ((speed ?? 0) * 60) / (2 * Math.PI);
   const turns = drawnTurns(rpm);
-  const rotor = useSpin(paused ? 0 : turns);
+  const rotor = useSpin(paused ? 0 : part?.flip ? -turns : turns);
   const colour = turns ? "var(--accent)" : "currentColor";
   return (
     <g>
@@ -288,17 +312,17 @@ export function DcMotorArt({ speed, paused, rot = 0 }: { speed?: number; paused?
       <g ref={rotor} fill="none" stroke={colour} opacity={turns ? 1 : 0.5} data-testid="motor-rotor">
         <path d={BANDS} strokeWidth={7} />
       </g>
-      {/* Texts stay upright; the speed reads below the motor, or left of it when it stands upright. */}
-      <g transform={`rotate(${-90 * rot})`}>
+      {/* Texts stay upright. */}
+      <g transform={`${part?.flip ? "scale(1 -1) " : ""}rotate(${-90 * rot})`}>
         <text y={5} fontSize={14} textAnchor="middle" stroke="none" className="fill-current select-none">
           M
         </text>
         {speed !== undefined && (
           <text
-            x={rot % 2 ? -34 : 0}
-            y={rot % 2 ? 4 : 44}
+            x={x}
+            y={y}
             fontSize={10}
-            textAnchor={rot % 2 ? "end" : "middle"}
+            textAnchor={anchor}
             stroke="none"
             className="fill-current select-none"
             data-testid="motor-rpm"
@@ -328,6 +352,8 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
   const y0 = 20 - h / 2;
   const shaft: Pt = [x0 + w - h / 2, 20];
   const a = angle ?? part?.params.start ?? 90;
+  // A flip mirrors the drawing, not the way the horn turns.
+  const drawn = useFlipped() ? -a : a;
   return (
     <g>
       {[0, 20, 40].map((y) => (
@@ -343,7 +369,7 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
       />
       <rect x={x0} y={y0} width={w} height={h} rx={3} fill="var(--surface)" />
       <g
-        transform={`translate(${shaft[0]} ${shaft[1]}) rotate(${-a})`}
+        transform={`translate(${shaft[0]} ${shaft[1]}) rotate(${-drawn})`}
         data-angle={a.toFixed(1)}
         data-testid={part ? `servo-${part.id}` : undefined}
       >
@@ -358,45 +384,50 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
   );
 }
 
+/** Drawn at half scale, like the other motors, so that it does not dwarf the circuit around it. */
+const STEPPER_MM = MM / 2;
+
 /**
  * Centre of the stepper's can: the left mounting ear starts where the leads
  * end (x 30). The earlier drawing centred the can 14 mm past x 30, so its
  * ear covered the pins; moved right so the pins stay visible.
  */
-const STEPPER_C: Pt = [30 + 21 * MM, 40];
+const STEPPER_C: Pt = [30 + 21 * STEPPER_MM, 40];
 /** Drawn extent of the stepper: the can and its mounting ears. */
 export const STEPPER_BOUNDS: [number, number, number, number] = [
   30,
-  40 - 14 * MM,
-  30 + 42 * MM,
-  40 + 14 * MM,
+  40 - 14 * STEPPER_MM,
+  30 + 42 * STEPPER_MM,
+  40 + 14 * STEPPER_MM,
 ];
 
-/** 28BYJ-48 front view at true scale: the 28 mm can, mounting ears and the shaft flat at `angle`. */
+/** 28BYJ-48 front view: the 28 mm can, mounting ears and the shaft flat at `angle`. */
 export function StepperArt({ angle }: { angle?: number }) {
-  const r = 14 * MM;
+  const r = 14 * STEPPER_MM;
   const c = STEPPER_C;
+  // A flip mirrors the drawing, not the way the shaft turns.
+  const drawn = (useFlipped() ? -1 : 1) * (angle ?? 0);
   return (
     <g>
       {[0, 20, 40, 60, 80].map((y) => (
         <line key={y} x1={0} y1={y} x2={30} y2={c[1]} strokeWidth={1.2} opacity={0.7} />
       ))}
       <rect
-        x={c[0] - 21 * MM}
-        y={c[1] - 3.5 * MM}
-        width={42 * MM}
-        height={7 * MM}
-        rx={3.5 * MM}
+        x={c[0] - 21 * STEPPER_MM}
+        y={c[1] - 3.5 * STEPPER_MM}
+        width={42 * STEPPER_MM}
+        height={7 * STEPPER_MM}
+        rx={3.5 * STEPPER_MM}
         fill="var(--surface)"
       />
       <circle cx={c[0]} cy={c[1]} r={r} fill="var(--surface)" />
       <g
-        transform={`translate(${c[0]} ${c[1] - 8 * MM}) rotate(${-(angle ?? 0)})`}
+        transform={`translate(${c[0]} ${c[1] - 8 * STEPPER_MM}) rotate(${-drawn})`}
         data-angle={(angle ?? 0).toFixed(2)}
       >
-        <circle r={4.5 * MM} fill="var(--surface)" />
-        <path d={`M${-2.5 * MM} 0H${2.5 * MM}`} strokeWidth={3} />
-        <circle cx={2.5 * MM} r={3} stroke="none" className="fill-current" />
+        <circle r={4.5 * STEPPER_MM} fill="var(--surface)" />
+        <path d={`M${-2.5 * STEPPER_MM} 0H${2.5 * STEPPER_MM}`} strokeWidth={3} />
+        <circle cx={2.5 * STEPPER_MM} r={3} stroke="none" className="fill-current" />
       </g>
     </g>
   );

@@ -138,5 +138,6 @@
       "text": "cs"
     }
   ],
-  "wires": []
+  "wires": [],
+  "serial": [{ "at": "UNO1.D1", "baud": 500000 }]
 }

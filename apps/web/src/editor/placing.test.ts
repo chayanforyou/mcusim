@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { pinPositions } from "./netlist";
 import { apply } from "./ops";
 import { emptySchematic, onlyPart } from "./model";
-import { samePick, turned, withLastTurn } from "./placing";
+import { flipped, turned } from "./orient";
+import { samePick, withLastTurn } from "./placing";
 
 describe("placing turns", () => {
   it("turns a quarter at a time and wraps", () => {
@@ -23,6 +24,7 @@ describe("placing turns", () => {
       rot: 3,
     });
     expect(withLastTurn({ kind: "capacitor" }, { kind: "resistor", rot: 3 })).toEqual({ kind: "capacitor" });
+    expect(withLastTurn({ kind: "npn" }, flipped({ kind: "npn" }, "vertical"))).toMatchObject({ flip: true });
     expect(withLastTurn({ kind: "resistor" }, null)).toEqual({ kind: "resistor" });
   });
 });

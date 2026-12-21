@@ -22,8 +22,6 @@ export interface LiveControls {
   setProbes(probes: string[]): Promise<void>;
   /** Set an input of the running circuit (a switch position, a wiper). */
   setInput(element: string, index: number, value: number): Promise<void>;
-  /** Send bytes to a microcontroller's serial port. */
-  sendSerial(element: string, bytes: number[]): Promise<void>;
   /** Receive the live run's events; returns the unsubscribe function. */
   listen(fn: (e: LiveEvent) => void): () => void;
 }
@@ -63,7 +61,6 @@ export function useEngine() {
       setSpeed: async (speed) => client.current?.setLiveSpeed(speed),
       setProbes: async (probes) => client.current?.setLiveProbes(probes),
       setInput: async (element, index, value) => client.current?.setLiveInput(element, index, value),
-      sendSerial: async (element, bytes) => client.current?.sendLiveSerial(element, bytes),
       listen: (fn) => {
         const c = get();
         c.onLive = fn;

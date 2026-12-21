@@ -7,8 +7,11 @@ use engine_core::digital::{Mixed, Screen};
 use engine_core::{ElementSpec, Netlist, Source, Waveform};
 
 mod common;
+#[path = "common/uart.rs"]
+mod uart;
 
 use common::{chip, dc, firmware, r};
+use uart::uart;
 
 #[test]
 fn esp32_runs_its_program_in_a_circuit() {
@@ -61,6 +64,8 @@ fn esp32_runs_its_program_in_a_circuit() {
     let mut m = Mixed::new(&Netlist { elements: el }, &p).unwrap();
     let node = |n: &str| m.circuit().node_names.iter().position(|x| x == n).unwrap();
     let (tim, led, dac) = (node("tim"), node("led"), node("dac"));
+    let tx = node("tx");
+    let (mut tx_edges, mut tx_high) = (Vec::new(), false);
     let (mut edges, mut last) = (Vec::new(), false);
     let mut led_high = 0.0f64;
     let mut dac_v = 0.0;
@@ -72,9 +77,19 @@ fn esp32_runs_its_program_in_a_circuit() {
         last = hi;
         led_high = led_high.max(x[led]);
         dac_v = x[dac];
+        if (x[tx] > 1.65) != tx_high {
+            tx_high = !tx_high;
+            tx_edges.push(t);
+        }
         true
     })
     .unwrap();
+    // GPIO1 carries what the program printed, from the first bit on and across the change of the
+    // CPU clock (the first edge is the line going idle high; the console has UART1's "U" too).
+    assert_eq!(
+        uart(&tx_edges[1..], 1.0 / 115_200.0),
+        "hello esp32 80 MHz\n240 MHz, delay 240\nfrom flash 42\ndiv -123456789\ntimer 4\ni2c ack_err 1\nspi3 00563412 done 1\nledc 256 raw 101\nadc 1104 1875\nready\n"
+    );
     // DAC1 at 128 / 256 of 3.3 V behind ROUT (40 Ω) into 10 kΩ.
     let want = 1.65 * 10e3 / (10e3 + 40.0);
     assert!((dac_v - want).abs() < 1e-4, "{dac_v} {want}");

@@ -263,8 +263,6 @@ export type EngineRequest = { id: number } & (
   | { type: "liveProbes"; probes: string[] }
   /** Change an input of the running circuit (a switch flipped, a pot turned). */
   | { type: "liveInput"; element: string; index: number; value: number }
-  /** Bytes typed into the serial monitor of a microcontroller. */
-  | { type: "liveSerial"; element: string; bytes: number[] }
 );
 
 /** Settings of a live (open-ended, real-time) transient run. */

@@ -1150,7 +1150,10 @@ mod tests {
         assert!(now > 0.0);
         // The speculation ends just after `now`, inside the slack.
         let stop = now * (1.0 + 5e-13);
-        let machine = Late { time: 0.0, stop };
+        let machine = Late {
+            time: now / 2.0,
+            stop,
+        };
         m.chips.push(Chip {
             id: "U1".into(),
             logic: Box::new(super::super::ahead::Ahead::new(machine, false)),

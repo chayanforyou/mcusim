@@ -8,6 +8,8 @@ export interface Part {
   /** Origin on the grid. */
   at: Pt;
   rot: Rot;
+  /** Mirrored top to bottom before it is turned (`orient.ts`). */
+  flip?: boolean;
   /** Numeric parameters by key (see the part's `params` in the registry). */
   params: Record<string, number>;
   /** Text payload: a net label's name, a PWL table, an expression. */
@@ -22,7 +24,12 @@ export interface Part {
    * their old places so wires stay attached. New parts leave it out.
    */
   pinout?: "ports";
+  /** Side of the drawing that the id and value stand on, as seen on the canvas (default: by kind). */
+  nameSide?: NameSide;
 }
+
+export const NAME_SIDES = ["left", "right", "above", "below"] as const;
+export type NameSide = (typeof NAME_SIDES)[number];
 
 /** A straight wire segment between two grid points. */
 export interface Wire {

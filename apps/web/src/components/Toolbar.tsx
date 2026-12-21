@@ -33,6 +33,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import type { FlipAxis, Quarters } from "@/editor/orient";
 import { MAX_SPEED, SPEEDS, speedLabel } from "@/engine/live";
 import { EXPORT_FORMATS, EXPORT_HINTS, type ExportFormat } from "@/lib/export/files";
 import { bareName, renamed } from "@/lib/fileName";
@@ -40,6 +41,7 @@ import { keyHint, keyTip, type ShortcutId } from "@/lib/shortcuts";
 import { formatSI } from "@/lib/units";
 import { Logo } from "./Logo";
 import { Menu, type MenuEntry } from "./Menu";
+import { FlipHorizontalIcon, FlipVerticalIcon, RotateLeftIcon, RotateRightIcon } from "./OrientIcons";
 import { IconButton } from "./ui";
 import type { EngineStatus } from "./useEngine";
 import { useMac } from "./useKeys";
@@ -100,6 +102,10 @@ interface Props {
   onPaste(): void;
   onDelete(): void;
   onZoom(step: ZoomStep): void;
+  /** A selection or a part being placed can be turned and flipped. */
+  canRotate: boolean;
+  onRotate(by: Quarters): void;
+  onFlip(axis: FlipAxis): void;
   onToggleRun(): void;
   onToggleTheme(): void;
   onTogglePalette(): void;
@@ -248,7 +254,7 @@ export function Toolbar(p: Props) {
   );
 }
 
-/** Clipboard, delete and zoom, where the toolbar has room (`ROOMY`). */
+/** Clipboard, delete, zoom, turn and flip, where the toolbar has room (`ROOMY`, `SPACIOUS`). */
 function EditButtons(p: Props) {
   const mac = useMac();
   const button = (id: ShortcutId, name: string, icon: React.ReactNode, run: () => void, enabled = true) => (
@@ -266,6 +272,25 @@ function EditButtons(p: Props) {
       {button("zoomOut", "Zoom out", <ZoomOut size={16} />, () => p.onZoom("out"))}
       {button("zoomIn", "Zoom in", <ZoomIn size={16} />, () => p.onZoom("in"))}
       {button("fit", "Fit to view", <Maximize size={16} />, () => p.onZoom("fit"))}
+      <div className="hidden items-center gap-0.5 spacious:flex">
+        <span className="mx-1 h-5 w-px bg-line" />
+        {button("rotateLeft", "Rotate left", <RotateLeftIcon size={16} />, () => p.onRotate(-1), p.canRotate)}
+        {button("rotate", "Rotate right", <RotateRightIcon size={16} />, () => p.onRotate(1), p.canRotate)}
+        {button(
+          "flipHorizontal",
+          "Flip horizontal",
+          <FlipHorizontalIcon size={16} />,
+          () => p.onFlip("horizontal"),
+          p.canRotate,
+        )}
+        {button(
+          "flipVertical",
+          "Flip vertical",
+          <FlipVerticalIcon size={16} />,
+          () => p.onFlip("vertical"),
+          p.canRotate,
+        )}
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@
  */
 import type { ShownScreen as Screen, TextScreen } from "@/engine/runner";
 import { Frame, nameDepth, PIN, PinRow, Window, type Box } from "./outline";
+import { SymbolText, Upright } from "./upright";
 
 /** Module pins, header order (pin 1 first; as Newhaven NHD-0216K1Z). */
 export const LCD_PINS = [
@@ -129,47 +130,49 @@ export function LcdArt({
         />
       )}
       <Window box={l.view} />
-      {Array.from({ length: rows }, (_, r) =>
-        Array.from({ length: cols }, (_, c) => {
-          const x = l.text[0] + c * px;
-          const y = l.text[1] + r * py;
-          const code = text?.rows[r]?.[c] ?? 0x20;
-          const custom = code < 16;
-          return (
-            <g key={`${r},${c}`} stroke="none" data-testid={r === 0 && c === 0 ? "lcd-cell" : undefined}>
-              {on && <rect x={x} y={y} width={cw} height={ch} fill={INK} fillOpacity={0.07} />}
-              {on && custom && (
-                <Dots
-                  x={x}
-                  y={y}
-                  w={cw}
-                  h={ch}
-                  bits={text!.cgram.slice((code & 7) * 8, (code & 7) * 8 + 8)}
-                />
-              )}
-              {on && !custom && (
-                <text
-                  x={x + cw / 2}
-                  y={y + ch / 2}
-                  dy="0.35em"
-                  fontSize={ch * 0.95}
-                  textAnchor="middle"
-                  fill={INK}
-                  className="font-mono select-none"
-                >
-                  {glyph(code)}
-                </text>
-              )}
-              {on && text?.cursor?.[0] === r && text.cursor[1] === c && (
-                <rect x={x} y={y + ch - 2} width={cw} height={1.5} fill={INK} />
-              )}
-              {on && text?.blink?.[0] === r && text.blink[1] === c && (
-                <rect x={x} y={y} width={cw} height={ch} fill={INK} fillOpacity={0.6} />
-              )}
-            </g>
-          );
-        }),
-      )}
+      <Upright box={l.view}>
+        {Array.from({ length: rows }, (_, r) =>
+          Array.from({ length: cols }, (_, c) => {
+            const x = l.text[0] + c * px;
+            const y = l.text[1] + r * py;
+            const code = text?.rows[r]?.[c] ?? 0x20;
+            const custom = code < 16;
+            return (
+              <g key={`${r},${c}`} stroke="none" data-testid={r === 0 && c === 0 ? "lcd-cell" : undefined}>
+                {on && <rect x={x} y={y} width={cw} height={ch} fill={INK} fillOpacity={0.07} />}
+                {on && custom && (
+                  <Dots
+                    x={x}
+                    y={y}
+                    w={cw}
+                    h={ch}
+                    bits={text!.cgram.slice((code & 7) * 8, (code & 7) * 8 + 8)}
+                  />
+                )}
+                {on && !custom && (
+                  <SymbolText
+                    x={x + cw / 2}
+                    y={y + ch / 2}
+                    dy={0.35}
+                    fontSize={ch * 0.95}
+                    textAnchor="middle"
+                    fill={INK}
+                    className="font-mono select-none"
+                  >
+                    {glyph(code)}
+                  </SymbolText>
+                )}
+                {on && text?.cursor?.[0] === r && text.cursor[1] === c && (
+                  <rect x={x} y={y + ch - 2} width={cw} height={1.5} fill={INK} />
+                )}
+                {on && text?.blink?.[0] === r && text.blink[1] === c && (
+                  <rect x={x} y={y} width={cw} height={ch} fill={INK} fillOpacity={0.6} />
+                )}
+              </g>
+            );
+          }),
+        )}
+      </Upright>
     </g>
   );
 }

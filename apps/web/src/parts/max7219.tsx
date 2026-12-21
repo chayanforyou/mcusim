@@ -42,6 +42,7 @@ import type { Pt } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import { GLYPH, nameDepth, PIN, PinLead, PinName, PinRow, shortName } from "./outline";
 import type { PartDef } from "./registry";
+import { Upright } from "./upright";
 
 /** Face of a running module. */
 const FACE = { fill: "#141414" };
@@ -303,48 +304,50 @@ export function Max7219Art({ part, screen }: { part?: Part; screen?: Screen }) {
     return (
       <g>
         {header}
-        {Array.from({ length: n }, (_, k) => {
-          const bx = x0 + k * SEG_W;
-          return (
-            <g key={k}>
-              <rect x={bx} y={y0} width={SEG_W} height={SEG_H} rx={3} fill="var(--surface)" style={face} />
-              {Array.from({ length: 8 }, (_, d) => {
-                const v = digits[k * 8 + d] ?? 0;
-                // Two 4-digit 0.36" displays, 7.62 mm digit pitch.
-                const dx = bx + 46 + d * 60 + (d >= 4 ? 30 : 0);
-                return (
-                  <g
-                    key={d}
-                    transform={`translate(${dx} ${-36}) skewX(-8)`}
-                    strokeWidth={6}
-                    strokeLinecap="round"
-                  >
-                    {SEGMENTS.map(([bit, path]) => {
-                      const on = level > 0 && (v >> bit) & 1;
-                      return (
-                        <path
-                          key={bit}
-                          d={path}
-                          stroke={on ? lit : dark}
-                          opacity={on ? level : 0.12}
-                          data-lit={on ? "" : undefined}
-                        />
-                      );
-                    })}
-                    <circle
-                      cx={44}
-                      cy={70}
-                      r={3.5}
-                      stroke="none"
-                      fill={level > 0 && v & 0x80 ? lit : dark}
-                      opacity={level > 0 && v & 0x80 ? level : 0.12}
-                    />
-                  </g>
-                );
-              })}
-            </g>
-          );
-        })}
+        <Upright box={[x0, y0, x0 + n * SEG_W, y1]}>
+          {Array.from({ length: n }, (_, k) => {
+            const bx = x0 + k * SEG_W;
+            return (
+              <g key={k}>
+                <rect x={bx} y={y0} width={SEG_W} height={SEG_H} rx={3} fill="var(--surface)" style={face} />
+                {Array.from({ length: 8 }, (_, d) => {
+                  const v = digits[k * 8 + d] ?? 0;
+                  // Two 4-digit 0.36" displays, 7.62 mm digit pitch.
+                  const dx = bx + 46 + d * 60 + (d >= 4 ? 30 : 0);
+                  return (
+                    <g
+                      key={d}
+                      transform={`translate(${dx} ${-36}) skewX(-8)`}
+                      strokeWidth={6}
+                      strokeLinecap="round"
+                    >
+                      {SEGMENTS.map(([bit, path]) => {
+                        const on = level > 0 && (v >> bit) & 1;
+                        return (
+                          <path
+                            key={bit}
+                            d={path}
+                            stroke={on ? lit : dark}
+                            opacity={on ? level : 0.12}
+                            data-lit={on ? "" : undefined}
+                          />
+                        );
+                      })}
+                      <circle
+                        cx={44}
+                        cy={70}
+                        r={3.5}
+                        stroke="none"
+                        fill={level > 0 && v & 0x80 ? lit : dark}
+                        opacity={level > 0 && v & 0x80 ? level : 0.12}
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
+        </Upright>
       </g>
     );
   }
@@ -353,30 +356,40 @@ export function Max7219Art({ part, screen }: { part?: Part; screen?: Screen }) {
   return (
     <g>
       {header}
-      {Array.from({ length: n }, (_, k) => {
-        const bx = x0 + k * MATRIX_W;
-        return (
-          <g key={k}>
-            <rect x={bx} y={y0} width={MATRIX_W} height={y1 - y0} rx={2} fill="var(--surface)" style={face} />
-            {Array.from({ length: 64 }, (_, j) => {
-              const [r, c] = [Math.floor(j / 8), j % 8];
-              const on = image?.[r][8 * k + c] ?? 0;
-              return (
-                <circle
-                  key={j}
-                  cx={bx + pitch * (c + 0.5)}
-                  cy={y0 + pitch * (r + 0.5)}
-                  r={pitch * 0.38}
-                  stroke="none"
-                  fill={on ? lit : dark}
-                  opacity={on ? level : 0.1}
-                  data-lit={on ? "" : undefined}
-                />
-              );
-            })}
-          </g>
-        );
-      })}
+      <Upright box={[x0, y0, x0 + n * MATRIX_W, y1]}>
+        {Array.from({ length: n }, (_, k) => {
+          const bx = x0 + k * MATRIX_W;
+          return (
+            <g key={k}>
+              <rect
+                x={bx}
+                y={y0}
+                width={MATRIX_W}
+                height={y1 - y0}
+                rx={2}
+                fill="var(--surface)"
+                style={face}
+              />
+              {Array.from({ length: 64 }, (_, j) => {
+                const [r, c] = [Math.floor(j / 8), j % 8];
+                const on = image?.[r][8 * k + c] ?? 0;
+                return (
+                  <circle
+                    key={j}
+                    cx={bx + pitch * (c + 0.5)}
+                    cy={y0 + pitch * (r + 0.5)}
+                    r={pitch * 0.38}
+                    stroke="none"
+                    fill={on ? lit : dark}
+                    opacity={on ? level : 0.1}
+                    data-lit={on ? "" : undefined}
+                  />
+                );
+              })}
+            </g>
+          );
+        })}
+      </Upright>
     </g>
   );
 }
