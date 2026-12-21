@@ -38,6 +38,7 @@ import {
 import { darlington, opto, ssr, uln } from "./discrete";
 import { patternGen } from "./pattern";
 import { max7219 } from "./max7219";
+import { supplyPins } from "./supplyPins";
 import { tft } from "./tft";
 import { rtc } from "./rtc";
 import { dcMotor, servo, solenoid, stepper } from "./motors";
@@ -839,11 +840,10 @@ export const LCD_TYPES = [
 export const lcdSize = (p?: Part) => LCD_TYPES.find((t) => t.name === p?.model) ?? LCD_TYPES[0];
 
 /**
- * HD44780 character LCD module: the controller on RS, RW, E, D0–D7 (VDD
- * given by the part's supply parameter), 1.5 mA supply current between VDD
+ * HD44780 character LCD module: the controller on RS, RW, E, D0–D7, running
+ * from VDD and VSS (off when either is open), 1.5 mA supply current between VDD
  * and VSS, contrast input V0 (10 kΩ to VSS) and the backlight LED between A
- * and K. Assumed: a 100 Ω backlight resistor on the module, logic referenced
- * to circuit ground (VSS should be grounded).
+ * and K. Assumed: a 100 Ω backlight resistor on the module.
  */
 const lcd: PartDef = {
   kind: "lcd",
@@ -870,6 +870,7 @@ const lcd: PartDef = {
         chip: "HD44780",
         pins: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(n),
         model: { VDD: p.params.vcc, COLS: cols, ROWS: rows },
+        power: supplyPins(n(1), n(0)),
       },
     ];
     if (n(0) && n(1))

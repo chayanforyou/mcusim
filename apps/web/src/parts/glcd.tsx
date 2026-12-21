@@ -11,6 +11,9 @@
  * Header orders (pin 1 first) as Winstar WG12864E1-TMI-V#N (KS0108 type;
  * some KS0108 modules put CS1/CS2 elsewhere) and Waveshare LCD12864-ST (ST7920).
  *
+ * The controller runs from VDD and VSS (off when either is open or the supply
+ * is below its minimum) and its levels follow them.
+ *
  * Assumed: 1.5 mA logic supply (VDD to VSS); the backlight is an LED with
  * a 10 Ω series resistor on the board; V0 / VEE (contrast) are 10 kΩ loads.
  */
@@ -22,6 +25,7 @@ import type { ShownScreen } from "@/engine/runner";
 import { displayLayout } from "./displayLayout";
 import { PinRow, shortName } from "./outline";
 import type { PartDef } from "./registry";
+import { supplyPins } from "./supplyPins";
 import { Upright } from "./upright";
 
 const MM = 20 / 2.54;
@@ -118,34 +122,26 @@ export const glcd: PartDef = {
     const n = (k: number) => (open.includes(k) ? "" : nets[k]);
     const id = (s: string) => `${p.id}:${s}`;
     const st = isSt(p);
+    const power = supplyPins(n(1), n(0));
     const out: ElementSpec[] = [
       st
         ? {
             kind: "logic",
             id: p.id,
             chip: "st7920",
-            pins: [n(3), n(4), n(5), n(16) || id("rst")],
+            pins: [n(3), n(4), n(5), n(16)],
             model: { VCC: p.params.vcc },
+            power,
           }
         : {
             kind: "logic",
             id: p.id,
             chip: "ks0108",
-            pins: [
-              n(3),
-              n(4),
-              n(5),
-              ...[6, 7, 8, 9, 10, 11, 12, 13].map(n),
-              n(14),
-              n(15),
-              n(16) || id("rst"),
-            ],
+            pins: [n(3), n(4), n(5), ...[6, 7, 8, 9, 10, 11, 12, 13].map(n), n(14), n(15), n(16)],
             model: { VCC: p.params.vcc, CSHIGH: p.params.cshigh },
+            power,
           },
     ];
-    // An open RST is pulled up on the board.
-    if (!n(16))
-      out.push({ kind: "voltageSource", id: id("Vrst"), pos: id("rst"), neg: "0", volts: p.params.vcc });
     if (n(0) && n(1))
       out.push({ kind: "resistor", id: id("Rsupply"), a: n(1), b: n(0), ohms: p.params.vcc / 1.5e-3 });
     if (n(0) && n(2)) out.push({ kind: "resistor", id: id("Rcontrast"), a: n(2), b: n(0), ohms: 10e3 });

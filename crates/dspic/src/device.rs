@@ -32,6 +32,8 @@ pub struct Device {
     pub ports: &'static [Port],
     /// Has the motor-control PWM module (PWM pins on port E).
     pub mcpwm: bool,
+    /// Resolution of the ADC (bits).
+    pub adc_bits: u16,
 }
 
 const fn port(name: char, tris: u16, pins: u16) -> Port {
@@ -59,10 +61,11 @@ pub static DSPIC30F2010: Device = Device {
         port('F', 0x2DE, 0x000C),
     ],
     mcpwm: true,
+    adc_bits: 10,
 };
 
 /// dsPIC30F4013: 48 K bytes of flash (16 K words), 2 KB of RAM, 1 KB of
-/// data EEPROM. Peripherals beyond Timer1, the ADC (as on the 2010), data
+/// data EEPROM. Peripherals beyond the timers, output compare, the ADC, data
 /// EEPROM and ports are plain registers.
 pub static DSPIC30F4013: Device = Device {
     name: "dsPIC30F4013",
@@ -77,4 +80,5 @@ pub static DSPIC30F4013: Device = Device {
         port('F', 0x2DE, 0x007F),
     ],
     mcpwm: false,
+    adc_bits: 12,
 };

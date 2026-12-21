@@ -104,19 +104,19 @@ export interface Schematic {
   probes?: (string | null)[];
   /** Nets on the logic analyzer's channels: pins or net-label names, as `probes`. */
   logic?: string[];
-  /** Nets the Serial tab reads, as `probes`. */
-  serial?: SerialProbe[];
+  /** Where the Serial tab's two pins are connected, as `probes`. */
+  serial?: SerialProbes;
   /** The dock scope's channel scales and trigger (absent: automatic, free running). */
   scopeSettings?: ScopeSettings;
   /** The dock logic analyzer's thresholds and protocol decoder (absent: from the supply, none). */
   logicSettings?: LogicSettings;
 }
 
-/** A net the Serial tab reads (8 data bits, no parity, 1 stop bit), and the one it sends on, if any. */
-export interface SerialProbe {
-  at: string;
+/** The Serial tab's pins (8 data bits, no parity, 1 stop bit): it reads the net on `rx` and sends on `tx`. */
+export interface SerialProbes {
   baud: number;
-  sendTo?: string;
+  rx?: string;
+  tx?: string;
 }
 
 /** Probe lists to replace. */

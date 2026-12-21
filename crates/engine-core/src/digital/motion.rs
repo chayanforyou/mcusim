@@ -14,13 +14,19 @@
 //!   step faster than `MAXRATE` half-steps/s, is missed. Pins: A, B, C, D,
 //!   ANGLE.
 //!
-//! Assumed: no torque, load or overshoot; the servo moves at constant speed.
+//! With its supply pins wired (`PowerPins`) the servo runs from
+//! [`SERVO_MIN_SUPPLY`]; off, the horn stays where it is.
+//!
+//! Assumed: that minimum (servos are specified from 4.8 V but run on less) and
+//! signal levels that do not depend on the supply; no torque, load or overshoot; the servo moves at constant speed.
 
 use super::{ChipDef, Io, Logic, PinKind, Timing};
 use crate::devices::params::{p, read, ModelParams, Param};
 
 /// Angle output scale (V per degree).
 pub const VOLTS_PER_DEGREE: f64 = 0.01;
+/// Lowest supply a servo moves at (V).
+const SERVO_MIN_SUPPLY: f64 = 3.5;
 /// Time between position updates while moving (s).
 const FRAME: f64 = 2e-3;
 
@@ -88,13 +94,19 @@ struct Servo {
     rose: Option<f64>,
 }
 
-impl Logic for Servo {
-    fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
-        // Move towards the target over the time since the last update.
+impl Servo {
+    /// Move towards the target over the time since the last update.
+    fn turn(&mut self, t: f64) {
         let step = self.rate * (t - self.at).max(0.0);
         self.angle += (self.target - self.angle).clamp(-step, step);
         self.at = t;
+    }
+}
+
+impl Logic for Servo {
+    fn eval(&mut self, io: &mut Io<'_>) {
+        let t = io.t;
+        self.turn(t);
         if io.rose(0) {
             self.rose = Some(t);
         } else if io.fell(0) {
@@ -108,6 +120,20 @@ impl Logic for Servo {
         }
         io.analog_out[0] = self.angle * VOLTS_PER_DEGREE;
         io.wake = ((self.target - self.angle).abs() > 1e-9).then_some(t + FRAME);
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(SERVO_MIN_SUPPLY)
+    }
+
+    fn regulated(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        self.turn(t);
+        (self.target, self.rose) = (self.angle, None);
+        t
     }
 }
 

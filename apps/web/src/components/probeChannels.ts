@@ -4,6 +4,7 @@ import { CHANNELS, MAX_TRACES, type Trace } from "./scope/Scope";
 /** Why a probe was not added: every channel is in use. */
 export const SCOPE_FULL = `The scope has ${MAX_TRACES} channels (${CHANNELS[0]} to ${CHANNELS[MAX_TRACES - 1]}): remove one to probe another signal.`;
 export const LOGIC_FULL = `The logic analyzer has ${MAX_CHANNELS} channels (0 to ${MAX_CHANNELS - 1}): remove one to add another.`;
+export const SERIAL_FULL = "Serial has one RX and one TX: remove one to connect another wire.";
 
 /**
  * The scope probe tool on `key`: removes it when it is shown, else gives it the first free

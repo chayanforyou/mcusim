@@ -192,9 +192,9 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
   // floating node. Parts whose pins may stay open (unused IC pins) are kept; one of those pins
   // that a serial probe reads or sends on is in use, as if wired.
   const serialPins = new Set(
-    (s.serial ?? []).flatMap((l) => {
-      const at = [l.at, l.sendTo].flatMap((ref) => (ref && pinOf(s.parts, ref)) || []);
-      return at.map(({ part, pin }) => `${part.id}.${pin}`);
+    [s.serial?.rx, s.serial?.tx].flatMap((ref) => {
+      const at = ref && pinOf(s.parts, ref);
+      return at ? [`${at.part.id}.${at.pin}`] : [];
     }),
   );
   const wired = new Set(s.wires.map((w) => uf.find(key(w.a))));

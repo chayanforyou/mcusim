@@ -71,24 +71,34 @@ describe("sensors", () => {
     expect(sliderValue(s, 2)).toBe(s.max);
   });
 
-  it("an Uno times an HC-SR04 echo and reads a DHT22", () => {
-    const hex = readFileSync(
-      fileURLToPath(new URL("../../../../crates/avr/tests/firmware/sensors.hex", import.meta.url)),
-      "utf8",
-    );
-    const nets = UNO_PINS.map(
-      (n) => ({ D8: "echo", D9: "trig", D2: "data", GND: "0", "5V": "vcc" })[n] ?? `${n}_n`,
-    );
-    const s = circuit([
-      { kind: "arduinoUno", nets, text: hex },
-      { kind: "hcsr04", nets: ["vcc", "trig", "echo", "0"], params: { cm: 123 } },
-      { kind: "dht", model: "dht22", nets: ["vcc", "data", "0"], params: { temp: -10.1, hum: 65.2 } },
-    ]);
-    const session = new TransientSession(JSON.stringify(netlistOf(s)), JSON.stringify({ tstep: 2e-6 }));
-    session.advance(0.025, 1e9);
-    const out = JSON.parse(session.takeSerial()) as Record<string, number[]>;
-    expect(String.fromCharCode(...Object.values(out)[0])).toBe("cm 123\nT -101 H 652 ok\n");
-  }, 60_000);
+  // The modules follow their own supply: with a 3.3 V board, on its 3.3 V or (HC-SR04) on 5 V.
+  it.each([
+    [5, "vcc"],
+    [3.3, "vcc"],
+    [3.3, "v5"],
+  ])(
+    "an Uno at %s V times an HC-SR04 (on %s) echo and reads a DHT22",
+    (vcc, ranger) => {
+      const hex = readFileSync(
+        fileURLToPath(new URL("../../../../crates/avr/tests/firmware/sensors.hex", import.meta.url)),
+        "utf8",
+      );
+      const nets = UNO_PINS.map(
+        (n) => ({ D8: "echo", D9: "trig", D2: "data", GND: "0", "5V": "vcc" })[n] ?? `${n}_n`,
+      );
+      const s = circuit([
+        V(5, "v5"),
+        { kind: "arduinoUno", nets, text: hex, params: { vcc } },
+        { kind: "hcsr04", nets: [ranger, "trig", "echo", "0"], params: { cm: 123 } },
+        { kind: "dht", model: "dht22", nets: ["vcc", "data", "0"], params: { temp: -10.1, hum: 65.2 } },
+      ]);
+      const session = new TransientSession(JSON.stringify(netlistOf(s)), JSON.stringify({ tstep: 2e-6 }));
+      session.advance(0.025, 1e9);
+      const out = JSON.parse(session.takeSerial()) as Record<string, number[]>;
+      expect(String.fromCharCode(...Object.values(out)[0])).toBe("cm 123\nT -101 H 652 ok\n");
+    },
+    60_000,
+  );
 
   it("a reverse-biased photodiode passes its photocurrent, 50 nA per lux", () => {
     const vout = (lux: number) =>

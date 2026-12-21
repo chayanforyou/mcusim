@@ -38,15 +38,15 @@ export function netTitle(s: Schematic, nets: Record<string, string[]>, net: stri
 
 /**
  * A probe's marker on the canvas: a scope channel (round, letter A to D, in the channel's
- * colour), a logic channel (square, its number, in the logic colour) or a serial line (diamond, S1…).
+ * colour), a logic channel (square, its number, in the logic colour) or a serial pin (diamond, RX or TX).
  */
 export interface ProbeMarker {
   kind: "scope" | "logic" | "serial";
-  /** Scope key (`v:<net>`, `i:<id>`), or the logic channel's or serial line's net. */
+  /** Scope key (`v:<net>`, `i:<id>`), or the logic channel's or serial pin's net. */
   probe: string;
-  /** "A" to "D", "0" to "15", or "S1", "S2"… */
+  /** "A" to "D", "0" to "15", or "RX" or "TX". */
   label: string;
-  /** Scope channel index (colour), or logic channel or serial line index. */
+  /** Scope channel index (colour), or logic channel or serial pin index. */
   slot: number;
   at: Pt;
 }
@@ -85,9 +85,9 @@ const hits = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[
 
 /**
  * Where to put a probe's marker: along the net's longest wire (its middle, else a quarter from
- * either end), else on one of its pins; a current probe on its part's pins. The first spot
- * clear of the markers already placed (at their 50 % zoom size) and of every text at 50 % zoom
- * wins, else one clear of texts at 100 %, else the first one free of markers, else the first.
+ * either end), else on one of its pins; a current probe on its part's pins. The first spot with
+ * room around it, to the markers already placed and to every text, wins; else one that just
+ * clears the texts, else the first one free of markers, else the first.
  */
 function anchor(s: Schematic, conn: Connectivity, probe: string, texts: Box[], taken: Pt[]): Pt | null {
   let spots: Pt[];
@@ -108,19 +108,22 @@ function anchor(s: Schematic, conn: Connectivity, probe: string, texts: Box[], t
         .flatMap((p) => pinPositions(p).filter((_, k) => conn.nets[p.id]?.[k] === net)),
     ];
   }
-  const free = spots.filter((q) => !taken.some((t) => Math.hypot(t[0] - q[0], t[1] - q[1]) < 4 * MARKER + 4));
+  const apart = (d: number) =>
+    spots.filter((q) => !taken.some((t) => Math.hypot(t[0] - q[0], t[1] - q[1]) < d));
+  const roomy = apart(4 * MARKER + 4);
+  const free = roomy.length ? roomy : apart(2.5 * MARKER);
   const clear = (scale: number) => (q: Pt) => !texts.some((b) => hits(markerBox(q, scale), b));
   return free.find(clear(2)) ?? free.find(clear(1)) ?? free[0] ?? spots[0] ?? null;
 }
 
-/** Markers for the scope's traces (by channel), the logic analyzer's nets and the serial lines' (by index). */
+/** Markers for the scope's traces (by channel), the logic analyzer's nets (by index) and the serial pins. */
 export function probeMarkers(
   s: Schematic,
   conn: Connectivity,
   scope: { key: string; slot: number }[],
   logic: string[],
   channels: readonly string[],
-  serial: string[] = [],
+  serial: { rx: string | null; tx: string | null } = { rx: null, tx: null },
 ): ProbeMarker[] {
   const texts = textBoxes(s);
   const taken: Pt[] = [];
@@ -135,6 +138,9 @@ export function probeMarkers(
       .sort((a, b) => a.slot - b.slot)
       .flatMap((t) => place({ kind: "scope", probe: t.key, label: channels[t.slot] ?? "", slot: t.slot })),
     ...logic.flatMap((net, k) => place({ kind: "logic", probe: net, label: String(k), slot: k })),
-    ...serial.flatMap((net, k) => place({ kind: "serial", probe: net, label: `S${k + 1}`, slot: k })),
+    ...(["rx", "tx"] as const).flatMap((pin, slot) => {
+      const probe = serial[pin];
+      return probe ? place({ kind: "serial", probe, label: pin.toUpperCase(), slot }) : [];
+    }),
   ];
 }

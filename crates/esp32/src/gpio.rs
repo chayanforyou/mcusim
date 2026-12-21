@@ -10,7 +10,10 @@
 //! 23) is the SPI signal directly (an input signal whose SIG_IN_SEL is
 //! clear reads its IO_MUX pin).
 //!
-//! Assumed: IO_MUX reset values (function 1 on GPIO1, 3, 6–15, function 3
+//! The pulls of the RTC pads (GPIO0, 2, 4, 12–15, 25–27, 32, 33) are set in
+//! the RTCIO pad registers, RUE and RDE, at their documented reset values.
+//!
+//! Assumed: an IO_MUX pull bit works on an RTC pad too; IO_MUX reset values (function 1 on GPIO1, 3, 6–15, function 3
 //! elsewhere; the pull-up on GPIO3, as the ROM leaves it), the strapping
 //! register (boot from flash), the output-invert and input-invert bits are
 //! ignored.
@@ -37,6 +40,33 @@ const UART_RX_PIN: [usize; 3] = [3, 9, 16];
 /// of the HSPI / VSPI CS0, D (MOSI) and CLK.
 const FUNC2_OUT: [(usize, u32); 6] = [(15, 11), (13, 10), (14, 8), (5, 68), (23, 65), (18, 63)];
 
+/// RTCIO pad registers with pulls (offsets from 0x3FF48400): PAD_DAC1 / 2,
+/// XTAL_32K_PAD and TOUCH_PAD0–9.
+pub(crate) const RTC_PADS: std::ops::RangeInclusive<u32> = 0x84..=0xb0;
+/// The pulls of each RTC pad: (GPIO, register, bit of RUE; RDE is the next).
+const RTC_PULLS: [(usize, u32, u32); 12] = [
+    (25, 0x84, 27),
+    (26, 0x88, 27),
+    (32, 0x8c, 22),
+    (33, 0x8c, 27),
+    (4, 0x94, 27),
+    (0, 0x98, 27),
+    (2, 0x9c, 27),
+    (15, 0xa0, 27),
+    (13, 0xa4, 27),
+    (12, 0xa8, 27),
+    (14, 0xac, 27),
+    (27, 0xb0, 27),
+];
+/// Pads whose pull-up, and pull-down, is on after reset.
+const RTC_RESET_UP: [usize; 3] = [0, 14, 15];
+const RTC_RESET_DOWN: [usize; 4] = [2, 4, 12, 13];
+
+/// Index in `Gpio::rtc` of the RTCIO pad register at `off`.
+fn rtc_index(off: u32) -> usize {
+    ((off - RTC_PADS.start()) / 4) as usize
+}
+
 /// Does GPIO `k` exist?
 pub fn exists(k: usize) -> bool {
     k < PINS && MUX[k] != 0
@@ -53,6 +83,8 @@ pub(crate) struct Gpio {
     out_sel: [u32; PINS],
     in_sel: Vec<u32>,
     iomux: [u32; PINS],
+    /// RTCIO pad registers ([`RTC_PADS`]).
+    rtc: [u32; 12],
 }
 
 impl Gpio {
@@ -64,6 +96,12 @@ impl Gpio {
             *m = func << 12 | 1 << 9;
         }
         iomux[3] |= 1 << 8;
+        let mut rtc = [0; 12];
+        for (k, off, rue) in RTC_PULLS {
+            let up = u32::from(RTC_RESET_UP.contains(&k));
+            let down = u32::from(RTC_RESET_DOWN.contains(&k));
+            rtc[rtc_index(off)] |= (up | down << 1) << rue;
+        }
         Self {
             out: 0,
             en: 0,
@@ -72,6 +110,7 @@ impl Gpio {
             out_sel: [SIG_GPIO; PINS],
             in_sel: vec![0; 256],
             iomux,
+            rtc,
         }
     }
 
@@ -145,6 +184,25 @@ impl Gpio {
         }
     }
 
+    /// RTCIO pad registers (`off` in [`RTC_PADS`]).
+    pub fn read_rtc(&self, off: u32) -> u32 {
+        self.rtc[rtc_index(off)]
+    }
+
+    pub fn write_rtc(&mut self, off: u32, v: u32) {
+        self.rtc[rtc_index(off)] = v;
+    }
+
+    /// (Pull-up, pull-down) of GPIO `k`.
+    fn pulls(&self, k: usize) -> (bool, bool) {
+        let m = self.iomux[k];
+        let rtc = RTC_PULLS
+            .iter()
+            .find(|p| p.0 == k)
+            .map_or(0, |&(_, off, rue)| self.read_rtc(off) >> rue);
+        ((m >> 8 | rtc) & 1 != 0, (m >> 7 | rtc >> 1) & 1 != 0)
+    }
+
     /// Pins whose interrupt reaches a CPU (`which`: 1 APP CPU, 4 PRO CPU).
     fn enabled(&self, which: u32) -> u64 {
         (0..PINS)
@@ -165,12 +223,10 @@ impl Gpio {
             return Drive::Float;
         }
         let m = self.iomux[k];
-        let pull = if m & 1 << 8 != 0 {
-            Drive::PullUp
-        } else if m & 1 << 7 != 0 {
-            Drive::PullDown
-        } else {
-            Drive::Float
+        let pull = match self.pulls(k) {
+            (true, _) => Drive::PullUp,
+            (_, true) => Drive::PullDown,
+            _ => Drive::Float,
         };
         let level = |b: bool| if b { Drive::High } else { Drive::Low };
         if k >= 34 {
@@ -255,7 +311,7 @@ mod tests {
     fn routes_gpio_out_and_uart_tx_through_the_matrix() {
         let mut g = Gpio::new();
         let idle = |_| Some(true);
-        assert_eq!(g.drive(2, idle), Drive::Float);
+        assert_eq!(g.drive(5, idle), Drive::Float);
         g.write(0x24, 1 << 2);
         g.write(0x08, 1 << 2);
         assert_eq!(g.drive(2, idle), Drive::High);
@@ -270,7 +326,7 @@ mod tests {
         assert_eq!(g.drive(34, idle), Drive::Float);
         // A signal the chip does not model leaves the pin to its pulls.
         g.write(0x530 + 4 * 2, 100);
-        assert_eq!(g.drive(2, |_| None), Drive::Float);
+        assert_eq!(g.drive(2, |_| None), Drive::PullDown);
         // Inputs: through the matrix from GPIO5, or the constant high.
         assert_eq!(g.input(29, 1 << 5), None);
         g.write(0x130 + 4 * 29, 1 << 7 | 5);
@@ -282,5 +338,24 @@ mod tests {
         g.write_mux(MUX[14], 1 << 12 | 1 << 9);
         assert_eq!(g.drive(14, |s| Some(s == 8)), Drive::High);
         assert!(g.input_or_pin(9, 12, 1 << 12));
+    }
+
+    #[test]
+    fn rtc_pads_take_their_pulls_from_rtcio() {
+        let mut g = Gpio::new();
+        let idle = |_| None;
+        // After reset (TRM: MTDI and GPIO2 down, GPIO0 and MTDO up).
+        assert_eq!(g.drive(0, idle), Drive::PullUp);
+        assert_eq!(g.drive(15, idle), Drive::PullUp);
+        assert_eq!(g.drive(12, idle), Drive::PullDown);
+        assert_eq!(g.drive(27, idle), Drive::Float);
+        for (k, off, rue) in RTC_PULLS {
+            g.write_rtc(off, 1 << rue);
+            assert_eq!(g.drive(k, idle), Drive::PullUp, "GPIO{k}");
+            g.write_rtc(off, 2 << rue);
+            assert_eq!(g.drive(k, idle), Drive::PullDown, "GPIO{k}");
+            g.write_rtc(off, 0);
+            assert_eq!(g.drive(k, idle), Drive::Float, "GPIO{k}");
+        }
     }
 }

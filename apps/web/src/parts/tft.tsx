@@ -7,6 +7,9 @@
  *
  * Header orders (pin 1 first) as LCD wiki MSP2807 (14-pin) and MSP1803 (8-pin).
  *
+ * Without VCC and GND the module is off; its regulator makes the logic supply,
+ * so the "Logic level" setting, not VCC, sets the levels.
+ *
  * Assumed: viewing-area sizes from common modules; a 150 Ω supply
  * load between VCC and GND; LED is a 10 kΩ input and the backlight is on
  * above 1 V on it (an open LED pin leaves it dark, as on the real boards);
@@ -20,6 +23,7 @@ import type { ElementSpec } from "@/engine/protocol";
 import { displayLayout } from "./displayLayout";
 import { PinRow, shortName } from "./outline";
 import type { PartDef } from "./registry";
+import { supplyPins } from "./supplyPins";
 import { Upright } from "./upright";
 
 const MM = 20 / 2.54;
@@ -138,7 +142,7 @@ export const tft: PartDef = {
       const k = index(p, ...names);
       return open.includes(k) ? "" : nets[k];
     };
-    const rst = pin("RESET");
+    const [vcc, gnd, led] = [pin("VCC"), pin("GND"), pin("LED")];
     const out: ElementSpec[] = [
       {
         kind: "logic",
@@ -149,20 +153,12 @@ export const tft: PartDef = {
           pin("SCK"),
           pin("SDI (MOSI)", "SDA"),
           p.params.iface >= 0.5 ? "" : pin("DC", "A0 (DC)"),
-          rst || `${p.id}:rst`,
+          pin("RESET"),
         ],
         model: { WIDTH: t.w, HEIGHT: t.h, IFACE: p.params.iface, VCC: p.params.vcc },
+        power: supplyPins(vcc, gnd),
       },
     ];
-    if (!rst)
-      out.push({
-        kind: "voltageSource",
-        id: `${p.id}:Vrst`,
-        pos: `${p.id}:rst`,
-        neg: "0",
-        volts: p.params.vcc,
-      });
-    const [vcc, gnd, led] = [pin("VCC"), pin("GND"), pin("LED")];
     if (vcc && gnd) out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: vcc, b: gnd, ohms: 150 });
     if (led) out.push({ kind: "resistor", id: `${p.id}:Rled`, a: led, b: gnd || "0", ohms: 10e3 });
     return out;

@@ -12,5 +12,5 @@
     }
   ],
   "wires": [],
-  "serial": [{ "at": "DEVK1.TX0", "baud": 115200, "sendTo": "DEVK1.RX0" }]
+  "serial": { "baud": 115200, "rx": "DEVK1.TX0", "tx": "DEVK1.RX0" }
 }

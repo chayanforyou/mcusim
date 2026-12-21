@@ -58,7 +58,7 @@ fn arduino_timing() {
     // it high at once.
     let edges: Vec<f64> = events
         .iter()
-        .filter(|e| e.pin == 4)
+        .filter(|e| e.pin == 4 && matches!(e.drive, Drive::High | Drive::Low))
         .skip(2)
         .map(|e| e.t)
         .collect();

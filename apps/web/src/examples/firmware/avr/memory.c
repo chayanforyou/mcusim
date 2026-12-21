@@ -2,7 +2,7 @@
  * has 56 bytes of RAM at registers 0x08-0x3F, addressed like a small I2C
  * EEPROM (a register pointer that counts up). At reset the program prints
  * what the memory holds; each line typed on the terminal (9600 baud, ended
- * by Enter) is written there, read back and printed. */
+ * by CR, LF or both) is written there, read back and printed. */
 #include "lib.h"
 
 #define DS1307 0x68
@@ -29,8 +29,9 @@ int main(void) {
     for (;;) {
         uint8_t line[SIZE], n = 0;
         char c;
-        while ((c = uart_getc()) != '\r')
+        while ((c = uart_getc()) != '\r' && c != '\n')
             if (n < SIZE - 1) line[n++] = c;
+        if (!n) continue; /* the LF of a CR LF */
         line[n] = 0;
         /* Write the text and its 0 in one transfer: the pointer moves on by itself. */
         i2c_write(DS1307, RAM, line, n + 1);

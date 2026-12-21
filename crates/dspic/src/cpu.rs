@@ -9,7 +9,8 @@
 use crate::decode::{decode_at, Form, Ins, Mode, Op};
 use crate::device::Device;
 use crate::hex::Words;
-use crate::periph::{Adc, Nvm, Pwm, Timer1, EE_BASE, EE_WORDS};
+use crate::periph::{Adc, Nvm, Pwm, EE_BASE, EE_WORDS};
+use crate::timers::{OutputCompare, Timer};
 use crate::trace::{Kind, Record};
 use std::sync::Arc;
 
@@ -187,7 +188,7 @@ pub struct Dspic {
     prog: Arc<[u32]>,
     code: Arc<[Result<Ins, u32>]>,
     stall: Arc<[bool]>,
-    config: [u16; 8],
+    pub(crate) config: [u16; 8],
     /// Data EEPROM (512 words).
     pub eeprom: Vec<u16>,
     /// Data memory, 16-bit words (W0..W15 are words 0..15).
@@ -207,7 +208,8 @@ pub struct Dspic {
     pub(crate) irq_hold: u64,
     pub(crate) irq_t: i64,
     pub(crate) pwmif_clear: i64,
-    pub(crate) t1: Timer1,
+    pub(crate) timers: [Timer; 5],
+    pub(crate) oc: [OutputCompare; 4],
     pub(crate) adc: Adc,
     pub(crate) nvm: Nvm,
     pub(crate) pwm: Pwm,
@@ -372,7 +374,8 @@ impl Dspic {
             irq_hold: 0,
             irq_t: -10,
             pwmif_clear: -1,
-            t1: Timer1::default(),
+            timers: Default::default(),
+            oc: Default::default(),
             adc: Adc::default(),
             nvm: Nvm::default(),
             pwm: Pwm::default(),
@@ -452,8 +455,8 @@ impl Dspic {
         let mut sinfo = vec![None; 0x400];
         let resync_names = [
             "IFS0", "IFS1", "IFS2", "IEC0", "IEC1", "IEC2", "IPC0", "IPC1", "IPC2", "IPC3", "IPC4",
-            "IPC5", "IPC9", "IPC10", "SR", "CORCON", "INTCON1", "INTCON2", "DISICNT", "TMR1",
-            "PR1", "T1CON", "ADCON1", "NVMCON", "SPLIM",
+            "IPC5", "IPC9", "IPC10", "SR", "CORCON", "INTCON1", "INTCON2", "DISICNT", "ADCON1",
+            "NVMCON", "SPLIM",
         ];
         for &(addr, name, wm, cm, _) in self.dev.sfrs {
             let i = (addr >> 1) as usize;
@@ -489,6 +492,7 @@ impl Dspic {
         for &(addr, _, _, _, por) in self.dev.sfrs {
             self.m[(addr >> 1) as usize] = por;
         }
+        self.reset_pwm_pins();
         self.m[15] = 0x0800;
         self.sh = [0; 5];
         self.dv = Div::default();
@@ -502,7 +506,8 @@ impl Dspic {
         self.irq_hold = 0;
         self.irq_t = -10;
         self.pwmif_clear = -1;
-        self.t1 = Timer1::default();
+        self.timers = Default::default();
+        self.oc = Default::default();
         self.adc = Adc::default();
         self.nvm = Nvm::default();
         self.pwm = Pwm::default();
@@ -731,9 +736,9 @@ impl Dspic {
 
     fn check_unmodelled(&mut self, name: &str, v: u16, c: u64) {
         let mask = match name {
-            "T2CON" | "T3CON" | "U1MODE" | "SPI1STAT" | "I2CCON" => 0x8000,
+            "U1MODE" | "SPI1STAT" | "I2CCON" => 0x8000,
             "QEICON" => 0x0700,
-            "IC1CON" | "IC2CON" | "IC7CON" | "IC8CON" | "OC1CON" | "OC2CON" => 0x0007,
+            "IC1CON" | "IC2CON" | "IC7CON" | "IC8CON" => 0x0007,
             "CNEN1" | "CNEN2" => 0xFFFF,
             _ => 0,
         };
@@ -1860,7 +1865,29 @@ impl Dspic {
 
     fn next_event(&self) -> u64 {
         let pwm = self.pwm_next();
-        self.t1.next.min(self.adc.next).min(self.nvm.next).min(pwm)
+        let timers = self.timers.iter().map(|t| t.next);
+        let compares = self.oc.iter().map(|o| o.next);
+        timers
+            .chain(compares)
+            .chain([self.adc.next, self.adc.convert, self.nvm.next])
+            .fold(pwm, u64::min)
+    }
+
+    /// Apply the peripheral event due in cycle `ev` ([`Self::next_event`]).
+    fn peripheral_event(&mut self, ev: u64) {
+        if let Some(n) = self.timers.iter().position(|t| t.next == ev) {
+            self.timer_event(n, ev);
+        } else if let Some(k) = self.oc.iter().position(|o| o.next == ev) {
+            self.oc_event(k, ev);
+        } else if ev == self.adc.next {
+            self.adc_event(ev);
+        } else if ev == self.adc.convert {
+            self.adc_start(ev);
+        } else if ev == self.pwm_next() {
+            self.pwm_event(ev);
+        } else {
+            self.nvm_event(ev);
+        }
     }
 
     /// Execute one instruction at the current state; updates pc/rep/stall.
@@ -1933,15 +1960,7 @@ impl Dspic {
                 let ev = self.next_event();
                 if ev != INF && ev < cyc {
                     self.cycle = cyc;
-                    if ev == self.t1.next {
-                        self.t1_event(ev);
-                    } else if ev == self.adc.next {
-                        self.adc_event(ev);
-                    } else if ev == self.pwm_next() {
-                        self.pwm_event(ev);
-                    } else {
-                        self.nvm_event(ev);
-                    }
+                    self.peripheral_event(ev);
                     self.irq_hold = self.irq_hold.max(ev + self.params.int_recognize_cycles);
                     self.irq_t = ev as i64;
                     continue;
@@ -1975,7 +1994,7 @@ impl Dspic {
                 }
                 break;
             }
-            if cyc >= until || full(&steps) {
+            if cyc >= until || full(&steps) || self.sample_hit {
                 break Ok(cyc);
             }
             let mut nxt = (self.next_event().saturating_add(1)).min(until);

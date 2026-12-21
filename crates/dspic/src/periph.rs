@@ -1,5 +1,6 @@
-//! Peripherals: Timer1, 10-bit ADC, data EEPROM (NVM), motor-control PWM and
+//! Peripherals: ADC (10- or 12-bit), data EEPROM (NVM), motor-control PWM and
 //! I/O ports, plus the SFR read/write hooks that connect them to the core.
+//! The timers and the output compare modules are in [`crate::timers`].
 //!
 //! A peripheral event "in cycle t" (timer match, end of conversion, end of an
 //! EEPROM write) is applied at the first instruction boundary after t. SFR
@@ -7,6 +8,7 @@
 //! of cycle c.
 
 use crate::cpu::{Analog, Dspic, SimError, IEC2, IFS0, IFS2, INF};
+use crate::timers::{is_oc_reg, timer_reg, TimerReg};
 use crate::trace::{Kind, PwmState};
 use std::collections::BTreeMap;
 
@@ -20,9 +22,6 @@ const DISICNT_I: usize = 0x52 >> 1;
 const SR_I: usize = 0x42 >> 1;
 const CORCON_I: usize = 0x44 >> 1;
 const IFS1: usize = 0x86 >> 1;
-const TMR1: usize = 0x100 >> 1;
-const PR1: usize = 0x102 >> 1;
-const T1CON: usize = 0x104 >> 1;
 const PTCON: usize = 0x1C0 >> 1;
 const PTMR: usize = 0x1C2 >> 1;
 const PTPER: usize = 0x1C4 >> 1;
@@ -39,61 +38,34 @@ const ADCON2: usize = 0x2A2 >> 1;
 const ADCON3: usize = 0x2A4 >> 1;
 const ADCHS: usize = 0x2A6 >> 1;
 const ADPCFG: usize = 0x2A8 >> 1;
+const ADCSSL: usize = 0x2AA >> 1;
 const NVMCON: usize = 0x760 >> 1;
 const NVMADR: usize = 0x762 >> 1;
 const NVMADRU: usize = 0x764 >> 1;
 const NVMKEY: usize = 0x766 >> 1;
 
+// ADCON1 bits.
+const ADON: u16 = 0x8000;
+const ASAM: u16 = 0x4;
+const SAMP: u16 = 0x2;
+const DONE: u16 = 0x1;
+
 const PWM_REGS: [usize; 12] = [
     PTCON, PTMR, PTPER, SEVTCMP, PWMCON1, PWMCON2, DTCON1, FLTACON, OVDCON, PDC[0], PDC[1], PDC[2],
 ];
 
-/// Timer1 (internal clock): TMR1 increments at the end of every prescaled
-/// cycle; on the increment where TMR1 == PR1 it becomes 0 and T1IF is set.
-#[derive(Clone, Debug)]
-pub(crate) struct Timer1 {
-    on: bool,
-    ref_c: u64,
-    ref_v: u16,
-    ps: u64,
-    pub next: u64,
-}
-
-impl Default for Timer1 {
-    fn default() -> Self {
-        Self {
-            on: false,
-            ref_c: 0,
-            ref_v: 0,
-            ps: 1,
-            next: INF,
-        }
-    }
-}
-
-/// Value after `n` increments from `v` with period register `pr`.
-fn t1_adv(v: u16, n: u64, pr: u16) -> u16 {
-    let (mut v, mut n, pr) = (u64::from(v), n, u64::from(pr));
-    if v > pr {
-        let to_wrap = 0x10000 - v;
-        if n < to_wrap {
-            return (v + n) as u16;
-        }
-        n -= to_wrap;
-        v = 0;
-    }
-    let to_match = pr - v + 1;
-    if n < to_match {
-        return (v + n) as u16;
-    }
-    ((n - to_match) % (pr + 1)) as u16
-}
-
-/// 10-bit ADC, manual conversion start: clearing SAMP samples the channels
-/// selected by CHPS and converts them one after another.
+/// ADC: the end of sampling (SAMP cleared by software, SAMC after its start
+/// with SSRC = 7, or Timer3's period match with SSRC = 2) samples the channels
+/// selected by CHPS and converts them one after another. ASAM starts the next
+/// sample when a conversion ends; CSCNA scans the inputs in ADCSSL.
 #[derive(Clone, Debug)]
 pub(crate) struct Adc {
+    /// End of the conversion in progress.
     pub next: u64,
+    /// End of the timed sampling in progress (SSRC = 7).
+    pub convert: u64,
+    /// Position in the scan (CSCNA).
+    scan: usize,
     chans: Vec<u8>,
     result: Vec<u16>,
     bufptr: usize,
@@ -104,6 +76,8 @@ impl Default for Adc {
     fn default() -> Self {
         Self {
             next: INF,
+            convert: INF,
+            scan: 0,
             chans: Vec::new(),
             result: Vec::new(),
             bufptr: 0,
@@ -168,6 +142,11 @@ impl Default for Pwm {
     }
 }
 
+/// PWMCON1 gives port E pin `bit` to the PWM module (PENxH / PENxL).
+pub(crate) fn pwm_enabled(pwmcon1: u16, bit: u8) -> bool {
+    pwmcon1 >> (bit / 2 + if bit & 1 == 1 { 4 } else { 0 }) & 1 == 1
+}
+
 /// PWM output pins on port E: bit -> (generator 1..3, high side).
 pub(crate) fn pwm_pin(bit: u8) -> Option<(usize, bool)> {
     (bit < 6).then(|| (usize::from(bit / 2) + 1, bit & 1 == 1))
@@ -177,7 +156,8 @@ impl Dspic {
     // ------------------------------------------------------------ hook tables
 
     pub(crate) fn has_read_hook(&self, i: usize) -> bool {
-        matches!(i, TMR1 | IFS2 | DISICNT_I)
+        matches!(i, IFS2 | DISICNT_I)
+            || matches!(timer_reg(i), Some((_, TimerReg::Count)))
             || (self.dev.mcpwm && i == PTMR)
             || self.dev.ports.iter().any(|p| usize::from(p.port >> 1) == i)
     }
@@ -185,13 +165,17 @@ impl Dspic {
     pub(crate) fn has_write_hook(&self, i: usize) -> bool {
         matches!(
             i,
-            TMR1 | PR1 | T1CON | ADCON1 | NVMCON | NVMKEY | SR_I | CORCON_I | IFS0 | IFS1 | IFS2
-        ) || (self.dev.mcpwm && PWM_REGS.contains(&i))
+            ADCON1 | NVMCON | NVMKEY | SR_I | CORCON_I | IFS0 | IFS1 | IFS2
+        ) || timer_reg(i).is_some()
+            || is_oc_reg(i)
+            || (self.dev.mcpwm && PWM_REGS.contains(&i))
     }
 
     pub(crate) fn read_hook(&mut self, i: usize, c: u64) -> u16 {
+        if let Some((n, TimerReg::Count)) = timer_reg(i) {
+            return self.timer_value(n, c);
+        }
         match i {
-            TMR1 => self.t1_value(c),
             IFS2 => {
                 self.pwm_flag(c);
                 self.m[IFS2]
@@ -221,22 +205,13 @@ impl Dspic {
             s.irq_hold = s.irq_hold.max(c + s.params.int_recognize_cycles);
             s.irq_t = c as i64;
         };
+        if let Some((n, reg)) = timer_reg(i) {
+            return self.timer_write(n, reg, new, c);
+        }
+        if is_oc_reg(i) {
+            return self.oc_write(i, old, new, c);
+        }
         match i {
-            TMR1 => {
-                if self.t1.on {
-                    self.t1.ref_c = c + 1;
-                    self.t1.ref_v = new;
-                    self.t1_schedule();
-                }
-                new
-            }
-            PR1 => {
-                self.t1_rebase(c);
-                self.m[PR1] = new;
-                self.t1_schedule();
-                new
-            }
-            T1CON => self.t1_con(new, c),
             ADCON1 => self.adc_con1(old, new, c),
             NVMKEY => {
                 self.nvm.keys.push((c, new & 0xFF));
@@ -267,77 +242,12 @@ impl Dspic {
         }
     }
 
-    // ------------------------------------------------------------ Timer1
-
-    fn t1_value(&self, c: u64) -> u16 {
-        if !self.t1.on {
-            return self.m[TMR1];
-        }
-        let n = if c > self.t1.ref_c {
-            (c - self.t1.ref_c) / self.t1.ps
-        } else {
-            0
-        };
-        t1_adv(self.t1.ref_v, n, self.m[PR1])
-    }
-
-    fn t1_rebase(&mut self, c: u64) {
-        if self.t1.on && c > self.t1.ref_c {
-            let n = (c - self.t1.ref_c) / self.t1.ps;
-            self.t1.ref_v = t1_adv(self.t1.ref_v, n, self.m[PR1]);
-            self.t1.ref_c += n * self.t1.ps;
-        }
-    }
-
-    fn t1_schedule(&mut self) {
-        if !self.t1.on {
-            self.t1.next = INF;
-            return;
-        }
-        let (pr, v) = (u64::from(self.m[PR1]), u64::from(self.t1.ref_v));
-        let incs = if v <= pr {
-            pr - v + 1
-        } else {
-            0x10000 - v + pr + 1
-        };
-        self.t1.next = (self.t1.ref_c + incs * self.t1.ps).saturating_sub(1);
-    }
-
-    pub(crate) fn t1_event(&mut self, t: u64) {
-        self.m[IFS0] |= 0x0008;
-        let v = self.m[IFS0];
-        self.rec(t, Kind::Hw("IFS0", v));
-        self.t1.ref_c = t + 1;
-        self.t1.ref_v = 0;
-        self.t1_schedule();
-    }
-
-    fn t1_con(&mut self, new: u16, c: u64) -> u16 {
-        if new & 0x0002 != 0 {
-            self.warn(c, "Timer1 external clock (TCS=1) not modelled");
-        }
-        if new & 0x0040 != 0 {
-            self.warn(c, "Timer1 gate mode not modelled");
-        }
-        let ton = new & 0x8000 != 0;
-        let ps = [1, 8, 64, 256][usize::from((new >> 4) & 3)];
-        if ton && !self.t1.on {
-            self.t1.on = true;
-            self.t1.ps = ps;
-            self.t1.ref_c = (c as i64 + 1 + self.params.t1_start_delay).max(0) as u64;
-            self.t1.ref_v = self.m[TMR1];
-        } else if !ton && self.t1.on {
-            self.m[TMR1] = self.t1_value(c + 1);
-            self.t1.on = false;
-        } else if ton && ps != self.t1.ps {
-            self.t1_rebase(c + 1);
-            self.t1.ps = ps;
-        }
-        self.t1_schedule();
-        new
-    }
-
     // ------------------------------------------------------------ ADC
+
+    /// Codes of the ADC: 1024 or 4096.
+    fn adc_full(&self) -> u16 {
+        1 << self.dev.adc_bits
+    }
 
     fn adc_code(&self, ch: u8, c: u64) -> u16 {
         let v = match self.analog_fn {
@@ -345,8 +255,11 @@ impl Dspic {
             None => self.analog[usize::from(ch & 15)],
         };
         match v {
-            Analog::Code(n) => n.min(1023),
-            Analog::Volts(v) => (v * 1024.0 / self.params.adc_vref).clamp(0.0, 1023.0) as u16,
+            Analog::Code(n) => n.min(self.adc_full() - 1),
+            Analog::Volts(v) => {
+                let full = f64::from(self.adc_full());
+                (v * full / self.params.adc_vref).clamp(0.0, full - 1.0) as u16
+            }
         }
     }
 
@@ -357,7 +270,17 @@ impl Dspic {
             1 => 2,
             _ => 4,
         };
-        let mut pins = vec![(chs & 0xF) as u8];
+        // CSCNA: channel 0 takes the inputs in ADCSSL in turn.
+        let scanned: Vec<u8> = if self.m[ADCON2] & 0x400 != 0 {
+            (0..16).filter(|b| self.m[ADCSSL] >> b & 1 == 1).collect()
+        } else {
+            Vec::new()
+        };
+        let mut pins = vec![if scanned.is_empty() {
+            (chs & 0xF) as u8
+        } else {
+            scanned[self.adc.scan % scanned.len()]
+        }];
         if n > 1 {
             let base = if chs & 0x20 != 0 { 3 } else { 0 };
             pins.extend((0..n - 1).map(|k| base + k));
@@ -365,28 +288,69 @@ impl Dspic {
         pins
     }
 
-    fn adc_con1(&mut self, old: u16, mut new: u16, c: u64) -> u16 {
-        if new & 0xE0 != 0 {
-            self.warn(c, "ADC SSRC != 0 (auto conversion trigger) not modelled");
+    /// How sampling ends (ADCON1 SSRC).
+    fn adc_trigger(&self) -> u16 {
+        self.m[ADCON1] >> 5 & 7
+    }
+
+    fn adc_con1(&mut self, old: u16, new: u16, c: u64) -> u16 {
+        self.m[ADCON1] = new;
+        if matches!(self.adc_trigger(), 1 | 3..=6) {
+            self.warn(c, "ADC started by INT0 or the motor PWM not modelled");
         }
-        if new & 0x4 != 0 {
-            self.warn(c, "ADC ASAM (auto sample) not modelled");
+        if new & ADON == 0 {
+            if old & ADON != 0 {
+                self.adc = Adc::default();
+            }
+            return new;
         }
-        if new & 0x8000 != 0 && old & 0x2 != 0 && new & 0x2 == 0 {
+        if old & SAMP != 0 && new & SAMP == 0 {
             if self.adc.next != INF {
                 self.warn(c, "ADC conversion started while busy");
             }
             self.adc_start(c);
-            new &= !0x1;
+        } else if new & SAMP != 0 {
+            if old & SAMP == 0 {
+                self.m[ADCON1] &= !DONE;
+            }
+            // Sampling starts, or goes on with another trigger.
+            if old & SAMP == 0 || (old ^ new) & (ADON | 0xE0) != 0 {
+                self.adc_sample(c);
+            }
+        } else if new & ASAM != 0 && self.adc.next == INF {
+            self.adc_sample(c);
         }
-        if new & 0x2 != 0 && old & 0x2 == 0 {
-            new &= !0x1;
-        }
-        new
+        self.m[ADCON1]
     }
 
-    fn adc_start(&mut self, c: u64) {
+    /// Cycles of `tad` ADC clocks.
+    fn adc_cycles(&self, tad: u64) -> u64 {
+        (tad * (u64::from(self.m[ADCON3] & 0x3F) + 1)).div_ceil(2)
+    }
+
+    /// Start sampling in cycle `c`.
+    fn adc_sample(&mut self, c: u64) {
+        self.m[ADCON1] |= SAMP;
+        self.adc.convert = if self.adc_trigger() == 7 {
+            c + self.adc_cycles(u64::from(self.m[ADCON3] >> 8 & 0x1F).max(1))
+        } else {
+            INF
+        };
+    }
+
+    /// Timer3's period matched in cycle `t`: it may end the sampling.
+    pub(crate) fn adc_timer3(&mut self, t: u64) {
+        if self.adc_trigger() == 2 && self.m[ADCON1] & (ADON | SAMP) == ADON | SAMP {
+            self.adc_start(t);
+        }
+    }
+
+    /// Sampling ends in cycle `c` and the conversion starts.
+    pub(crate) fn adc_start(&mut self, c: u64) {
+        self.m[ADCON1] &= !(SAMP | DONE);
+        self.adc.convert = INF;
         let pins = self.adc_channels();
+        self.adc.scan += 1;
         if self.m[ADCON1] & 0x8 == 0 && pins.len() > 1 {
             self.warn(
                 c,
@@ -397,9 +361,9 @@ impl Dspic {
             self.warn(c, "ADC RC clock (ADRC=1) timing not modelled");
         }
         self.adc.result = pins.iter().map(|&p| self.adc_code(p, c)).collect();
-        let tad2 = u64::from(self.m[ADCON3] & 0x3F) + 1;
-        let conv = (self.params.adc_conv_tad * tad2 * pins.len() as u64).div_ceil(2);
-        self.adc.next = c + self.params.adc_start_delay + conv;
+        // One clock per bit over the 10-bit converter's `adc_conv_tad`.
+        let tad = self.params.adc_conv_tad + u64::from(self.dev.adc_bits) - 10;
+        self.adc.next = c + self.params.adc_start_delay + self.adc_cycles(tad * pins.len() as u64);
         let s = pins
             .iter()
             .copied()
@@ -441,28 +405,33 @@ impl Dspic {
         let form = (self.m[ADCON1] >> 8) & 3;
         let smpi = (self.m[ADCON2] >> 2) & 0xF;
         let res = std::mem::take(&mut self.adc.result);
+        let (half, shift) = (self.adc_full() / 2, 16 - self.dev.adc_bits);
         for (k, &v) in res.iter().enumerate() {
             let v = match form {
-                1 => v.wrapping_sub(512),
-                2 => v << 6,
-                3 => v.wrapping_sub(512) << 6,
+                1 => v.wrapping_sub(half),
+                2 => v << shift,
+                3 => v.wrapping_sub(half) << shift,
                 _ => v,
             };
             self.m[ADCBUF0 + ((self.adc.bufptr + k) & 15)] = v;
         }
         self.adc.bufptr = (self.adc.bufptr + res.len()) & 15;
-        self.m[ADCON1] |= 1;
+        self.m[ADCON1] |= DONE;
         let v = self.m[ADCON1];
         self.rec(t, Kind::Hw("ADCON1", v));
         self.adc.seq += 1;
         if self.adc.seq > smpi {
             self.adc.seq = 0;
             self.adc.bufptr = 0;
+            self.adc.scan = 0;
             self.m[IFS0] |= 0x0800;
             let v = self.m[IFS0];
             self.rec(t, Kind::Hw("IFS0", v));
         }
         self.adc.next = INF;
+        if self.m[ADCON1] & (ADON | ASAM) == ADON | ASAM {
+            self.adc_sample(t);
+        }
     }
 
     // ------------------------------------------------------------ NVM / data EEPROM
@@ -811,10 +780,23 @@ impl Dspic {
 
     /// Port E pin `bit` is driven by the PWM module.
     pub(crate) fn pwm_owns(&self, port: char, bit: u8) -> bool {
-        self.dev.mcpwm
-            && port == 'E'
-            && bit < 6
-            && (self.m[PWMCON1] >> (u16::from(bit / 2) + if bit & 1 == 1 { 4 } else { 0 })) & 1 == 1
+        self.dev.mcpwm && port == 'E' && bit < 6 && pwm_enabled(self.m[PWMCON1], bit)
+    }
+
+    /// PWMCON1 after a reset: FBORPOR's PWMPIN (bit 10) set, as erased,
+    /// leaves the PWM pins to the port; clear, the PWM module drives them.
+    pub(crate) fn pwmcon1_reset(&self) -> u16 {
+        if self.config[2] & 0x400 != 0 {
+            0
+        } else {
+            0x77
+        }
+    }
+
+    pub(crate) fn reset_pwm_pins(&mut self) {
+        if self.dev.mcpwm {
+            self.m[PWMCON1] = self.pwmcon1_reset();
+        }
     }
 
     // ------------------------------------------------------------ ports
@@ -827,10 +809,17 @@ impl Dspic {
             self.m[usize::from(p.lat >> 1)],
         );
         for b in 0..16u8 {
-            if p.pins >> b & 1 == 0 || self.pwm_owns(p.name, b) {
+            if p.pins >> b & 1 == 0 {
                 continue;
             }
-            let lvl = if tris >> b & 1 == 1 {
+            if self.pwm_owns(p.name, b) {
+                // Its level is recorded again when the port gets it back.
+                self.levels[k][usize::from(b)] = None;
+                continue;
+            }
+            let lvl = if let Some(level) = self.oc_pin(p.name, b) {
+                Some(level)
+            } else if tris >> b & 1 == 1 {
                 None
             } else {
                 Some(lat >> b & 1 == 1)
@@ -861,6 +850,8 @@ impl Dspic {
             }
             let lvl = if self.pwm_owns(p.name, b) {
                 self.pwm_pin_level(b, c)
+            } else if let Some(level) = self.oc_pin(p.name, b) {
+                level
             } else if tris >> b & 1 == 1 {
                 self.inputs[k] >> b & 1 == 1
             } else {
@@ -878,6 +869,9 @@ impl Dspic {
         if self.pwm_owns(port, bit) {
             let c = self.cycle();
             return Some(self.pwm_pin_level(bit, c));
+        }
+        if let Some(level) = self.oc_pin(port, bit) {
+            return Some(level);
         }
         if self.m[usize::from(p.tris >> 1)] >> bit & 1 == 1 {
             return None;

@@ -14,7 +14,7 @@ import type {
   NoteColor,
   Part,
   Schematic,
-  SerialProbe,
+  SerialProbes,
   SimSettings,
   Wire,
 } from "@/editor/model";
@@ -57,7 +57,7 @@ export class Sketch {
   private sim?: SimSettings;
   private probeRefs: string[] = [];
   private logicRefs: string[] = [];
-  private serialLines: SerialProbe[] = [];
+  private serialPins?: SerialProbes;
   private grounds = 0;
   private labels = 0;
 
@@ -191,9 +191,9 @@ export class Sketch {
     return this;
   }
 
-  /** A line the Serial tab reads when the example opens: net `at`, typed text going out on `sendTo`. */
-  serial(at: string, baud: number, sendTo?: string): this {
-    this.serialLines.push({ at, baud, ...(sendTo ? { sendTo } : {}) });
+  /** Connect the Serial tab: its RX to net `rx` (the chip's TX), its TX to net `tx` (the chip's RX). */
+  serial(baud: number, rx: string, tx?: string): this {
+    this.serialPins = { baud, rx, ...(tx ? { tx } : {}) };
     return this;
   }
 
@@ -203,7 +203,7 @@ export class Sketch {
    * One already at the free end of a wire stays, as does one with no room.
    */
   private standOff(): void {
-    const probed = new Set([...this.probeRefs, ...this.logicRefs, ...this.serialLines.map((l) => l.at)]);
+    const probed = new Set([...this.probeRefs, ...this.logicRefs, this.serialPins?.rx, this.serialPins?.tx]);
     for (const p of this.parts) {
       if (p.kind !== "label") continue;
       const step = rotate([GRID, 0], p.rot);
@@ -264,7 +264,7 @@ export class Sketch {
       ...(this.sim ? { sim: this.sim } : {}),
       ...(this.probeRefs.length ? { probes: this.probeRefs } : {}),
       ...(this.logicRefs.length ? { logic: this.logicRefs } : {}),
-      ...(this.serialLines.length ? { serial: this.serialLines } : {}),
+      ...(this.serialPins ? { serial: this.serialPins } : {}),
     };
   }
 }

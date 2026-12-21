@@ -7,6 +7,9 @@
 //!
 //! Data pins have the controller's pull-ups while it does not drive them.
 //!
+//! With the supply pins wired (`PowerPins`) the levels follow them, and below
+//! [`MIN_SUPPLY`] the module is off and forgets everything.
+//!
 //! Verified against the datasheet only. Assumed: instructions are accepted
 //! while the busy flag is set (some clones are faster than the 270 kHz
 //! typical oscillator, and firmware tuned on a real module must not fail here);
@@ -31,6 +34,9 @@ const T_SHORT: f64 = 37e-6;
 const T_CLEAR: f64 = 1.52e-3;
 /// Data output delay after E rises (tDDR, 160 ns max at 5 V).
 const T_DDR: f64 = 120e-9;
+
+/// Lowest supply (V; HD44780U: 2.7–5.5 V).
+const MIN_SUPPLY: f64 = 2.7;
 
 /// Build the controller.
 pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
@@ -325,6 +331,15 @@ impl Logic for Lcd {
                     .collect(),
             ));
         }
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(MIN_SUPPLY)
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        *self = Self::new(self.cols, self.rows);
+        t
     }
 
     fn screen(&mut self) -> Option<Screen> {

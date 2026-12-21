@@ -18,6 +18,10 @@
 //! written); no panel offsets (as on 240×320 panels); BGR order and reads are
 //! not modelled.
 //!
+//! With the supply pins wired (`PowerPins`) the module runs from
+//! [`MIN_SUPPLY`]; its regulator makes the logic supply, so the levels stay
+//! those of `VCC`. Off, it is dark and its memory is cleared.
+//!
 //! RST has the module's pull-up (assumed: as on typical breakout boards), so
 //! an open RST reads high.
 
@@ -38,6 +42,10 @@ const DC: usize = 3;
 const RST: usize = 4;
 /// RST is the only `Io` pin.
 const IO_RST: usize = 0;
+
+/// Lowest module supply (V; ST7735S VDD and ILI9341 VCI: 2.5 V; the
+/// regulator's drop is left out).
+const MIN_SUPPLY: f64 = 2.5;
 
 /// Build a controller with a `WIDTH` × `HEIGHT` panel.
 pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
@@ -131,12 +139,12 @@ impl Tft {
             started: false,
             rst_open: false,
         };
-        t.reset();
+        t.defaults();
         t
     }
 
     /// Hardware or software reset: registers to defaults, memory kept.
-    fn reset(&mut self) {
+    fn defaults(&mut self) {
         let (cols, rows) = (self.w - 1, self.h - 1);
         self.cols = (0, cols);
         self.rows = (0, rows);
@@ -154,7 +162,7 @@ impl Tft {
         self.args.clear();
         self.writing = false;
         match c {
-            0x01 => self.reset(),
+            0x01 => self.defaults(),
             0x10 => self.sleeping = true,
             0x11 => self.sleeping = false,
             0x20 => self.invert = false,
@@ -250,7 +258,7 @@ impl Logic for Tft {
         }
         if !(self.rst_open || io.inputs[RST]) {
             if io.fell(RST) {
-                self.reset();
+                self.defaults();
             }
             return;
         }
@@ -286,6 +294,22 @@ impl Logic for Tft {
 
     fn unconnected(&mut self, k: usize) {
         self.rst_open |= k == IO_RST;
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(MIN_SUPPLY)
+    }
+
+    fn regulated(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        *self = Self {
+            rst_open: self.rst_open,
+            ..Self::new(self.w, self.h, self.nine_bit)
+        };
+        t
     }
 
     fn screen(&mut self) -> Option<Screen> {

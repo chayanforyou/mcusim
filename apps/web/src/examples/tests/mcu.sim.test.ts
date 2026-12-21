@@ -115,8 +115,17 @@ simulates(
         20e-3,
       );
       expect(b.serial("U1")).toBe("Memory: \r\n");
-      b.type("mcusim\r").for(30e-3);
-      expect(b.serial("U1")).toBe("Memory: \r\nMemory: mcusim\r\n");
+      // Each line ending of the Serial tab, and a terminal's CR.
+      let shown = "Memory: \r\n";
+      for (const [text, end] of [
+        ["mcusim", "\r"],
+        ["lf", "\n"],
+        ["both", "\r\n"],
+      ]) {
+        b.type(text + end).for(40e-3);
+        shown += `Memory: ${text}\r\n`;
+        expect(b.serial("U1")).toBe(shown);
+      }
     },
 
     "avr-rtc-clock": () => {

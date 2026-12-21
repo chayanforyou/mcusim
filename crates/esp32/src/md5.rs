@@ -96,14 +96,39 @@ fn update(c: &mut Ctx, data: &[u8]) {
     }
 }
 
-/// MD5Init(ctx).
-pub fn init(bus: &mut dyn Bus, ctx: u32) -> Result<(), String> {
-    let c = Ctx {
+impl Ctx {
+    const INIT: Self = Self {
         h: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
         len: 0,
         buf: [0; 64],
     };
-    store(bus, ctx, &c)
+
+    /// Pad the message and return its digest.
+    fn finish(mut self) -> [u8; 16] {
+        let bits = self.len * 8;
+        update(&mut self, &[0x80]);
+        while self.len % 64 != 56 {
+            update(&mut self, &[0]);
+        }
+        update(&mut self, &bits.to_le_bytes());
+        let mut out = [0; 16];
+        for (o, w) in out.chunks_mut(4).zip(self.h) {
+            o.copy_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// The MD5 digest of `msg`.
+pub fn digest(msg: &[u8]) -> [u8; 16] {
+    let mut c = Ctx::INIT;
+    update(&mut c, msg);
+    c.finish()
+}
+
+/// MD5Init(ctx).
+pub fn init(bus: &mut dyn Bus, ctx: u32) -> Result<(), String> {
+    store(bus, ctx, &Ctx::INIT)
 }
 
 /// MD5Update(ctx, data, len).
@@ -118,14 +143,7 @@ pub fn add(bus: &mut dyn Bus, ctx: u32, data: u32, len: u32) -> Result<(), Strin
 
 /// MD5Final(digest, ctx).
 pub fn finish(bus: &mut dyn Bus, digest: u32, ctx: u32) -> Result<(), String> {
-    let mut c = load(bus, ctx)?;
-    let bits = c.len * 8;
-    update(&mut c, &[0x80]);
-    while c.len % 64 != 56 {
-        update(&mut c, &[0]);
-    }
-    update(&mut c, &bits.to_le_bytes());
-    for (k, b) in c.h.iter().flat_map(|w| w.to_le_bytes()).enumerate() {
+    for (k, b) in load(bus, ctx)?.finish().into_iter().enumerate() {
         rt::set_byte(bus, digest + k as u32, b)?;
     }
     Ok(())
@@ -137,24 +155,8 @@ mod tests {
 
     #[test]
     fn known_digests() {
-        let digest = |msg: &[u8]| {
-            let mut c = Ctx {
-                h: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
-                len: 0,
-                buf: [0; 64],
-            };
-            update(&mut c, msg);
-            let bits = c.len * 8;
-            update(&mut c, &[0x80]);
-            while c.len % 64 != 56 {
-                update(&mut c, &[0]);
-            }
-            update(&mut c, &bits.to_le_bytes());
-            c.h.iter()
-                .flat_map(|w| w.to_le_bytes())
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        };
+        let digest =
+            |msg: &[u8]| -> String { digest(msg).iter().map(|b| format!("{b:02x}")).collect() };
         assert_eq!(digest(b""), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(digest(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(digest(&[b'a'; 1000]), "cabe45dcc9ae5b66ba86600cca6b8ba8");

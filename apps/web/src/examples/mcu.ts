@@ -60,8 +60,11 @@ function flags(s: Sketch, pins: string[], nets: string[], rot: Rot, lead = 0): S
   return s;
 }
 
-/** An Arduino Uno `U1` at `at` running `hex`, with net labels on the header pins in `pins` (pin → net). */
-function uno(name: string, at: Pt, hex: string, pins: Record<string, string>): Sketch {
+/**
+ * An Arduino Uno `U1` at `at` running `hex`, with net labels on the header pins in `pins` (pin → net)
+ * on leads `lead` long (40 for a net with two probes).
+ */
+function uno(name: string, at: Pt, hex: string, pins: Record<string, string>, lead = 20): Sketch {
   const s = new Sketch(name).add("U1", "arduinoUno", at, { text: hex });
   const side = (top: boolean) =>
     Object.keys(pins)
@@ -77,7 +80,7 @@ function uno(name: string, at: Pt, hex: string, pins: Record<string, string>): S
       refs,
       row.map((p) => pins[p]),
       rot,
-      20,
+      lead,
     );
   }
   return s;
@@ -217,9 +220,9 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["Type in the Serial tab: the Uno's USART sends each character back at 9600 baud."],
     supplyLabels: BOARD_SUPPLY,
     build: () =>
-      uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS)
+      uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS, 40)
         .logic("rx", "tx")
-        .serial("tx", 9600, "rx")
+        .serial(9600, "tx", "rx")
         .done(),
   },
   {
@@ -373,8 +376,8 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, SERIAL_PINS);
-      return i2cModule(s, 680, "ds1307").logic("scl", "sda", "tx", "rx").serial("tx", 9600, "rx").done();
+      const s = uno("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, SERIAL_PINS, 40);
+      return i2cModule(s, 680, "ds1307").logic("scl", "sda", "tx", "rx").serial(9600, "tx", "rx").done();
     },
   },
   {
@@ -677,7 +680,7 @@ export const MICROCONTROLLERS: Example[] = [
         20,
       )
         .probes("led")
-        .serial("tx", 115200, "rx")
+        .serial(115200, "tx", "rx")
         .settings({ window: 3 })
         .done(),
   },

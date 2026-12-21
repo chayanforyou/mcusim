@@ -28,12 +28,13 @@ its D13 LED) runs Intel HEX firmware cycle by cycle at 16 MHz: AVR CPU, GPIO wit
 external and pin-change interrupts, timers 0/1/2 (PWM, CTC, input capture), ADC, USART, SPI,
 TWI (I²C), EEPROM, watchdog and sleep. Its pins are part of the circuit (LEDs, buttons, pots,
 other chips, a second MCU); the Serial tab shows only what a serial probe is on.
-Put one (`U`) on a TX pin or on any wire, a software UART's included; choose its baud rate
-(8N1) and, to type back, the net to send on (the RX pin). All probes are saved with the circuit and stay on their wire
+It has an RX and a TX, crossed over like a USB-serial adapter's: with the serial probe (`U`)
+click the chip's TX (or any wire, a software UART's included) for RX, then its RX for TX. RX alone
+only receives, TX alone only sends. Choose the baud rate (8N1). All probes are saved with the circuit and stay on their wire
 when parts are deleted or renamed.
 Load firmware from the part's properties (Load HEX…); from the Arduino IDE, Sketch → Export
 Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F2010 / 30F4013
-(CPU, Timer1, ADC, motor-control PWM, EEPROM, ports) and eleven PIC12F / PIC16F mid-range devices
+(CPU, timers, output compare, ADC, motor-control PWM, EEPROM, ports) and eleven PIC12F / PIC16F mid-range devices
 (PIC12F629/675/683, PIC16F628/628A/676/72/73/84A/877A/887: timers 0/1/2, CCP capture / compare /
 PWM, ADC, EEPROM, USART, interrupt-on-change, watchdog and sleep), both checked cycle by cycle
 against the MPLAB X simulator (mdb). Power and display parts for them: an HD44780 character LCD

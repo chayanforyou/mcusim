@@ -24,7 +24,7 @@ import { BottomDock, type DockTab, type Warning } from "./BottomDock";
 import { openingTab } from "./dockTab";
 import { logicDecoder, scopeTrigger, withChannelSettings } from "./dockSettings";
 import { LogicDecoderBar, ScopeSettingsBar } from "./DockSettingsBars";
-import { LOGIC_FULL, SCOPE_FULL, toggleChannel, toggleTrace } from "./probeChannels";
+import { LOGIC_FULL, SCOPE_FULL, SERIAL_FULL, toggleChannel, toggleTrace } from "./probeChannels";
 import { RotateHint } from "./RotateHint";
 import {
   EditorCanvas,
@@ -39,14 +39,13 @@ import { LogicAnalyzer, MAX_CHANNELS } from "./logic/LogicAnalyzer";
 import { logicSupply } from "./logic/analyzer";
 import { SerialMonitor } from "./SerialMonitor";
 import {
-  lineName,
-  serialLines,
+  serialNets,
   serialProbes,
+  toggleSerial,
   useSerialTraffic,
-  toggleLine,
-  withSerialDrivers,
-  type SerialLine,
-} from "./useSerialLines";
+  withSerialDriver,
+  type SerialNets,
+} from "./useSerial";
 import { browserOwns, TEXT_OUTPUT_ATTR } from "./shortcuts";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { AboutDialog } from "./AboutDialog";
@@ -217,15 +216,15 @@ export function Workbench() {
     [conn.nets],
   );
   const supply = logicSupply(doc.parts);
-  const lines = useMemo(() => serialLines(doc, conn.nets), [doc, conn.nets]);
-  const setLines = useCallback(
-    (ls: SerialLine[]) => edit({ type: "setProbes", probes: { serial: serialProbes(doc, conn.nets, ls) } }),
+  const serialOn = useMemo(() => serialNets(doc, conn.nets), [doc, conn.nets]);
+  const setSerialNets = useCallback(
+    (to: SerialNets) => edit({ type: "setProbes", probes: { serial: serialProbes(doc, conn.nets, to) } }),
     [doc, conn.nets, edit],
   );
-  /** The circuit, with what the Serial tab sends on its lines. */
+  /** The circuit, with the Serial tab's transmitter. */
   const runNetlist = useMemo(
-    () => withSerialDrivers(conn.netlist, lines, supply),
-    [conn.netlist, lines, supply],
+    () => withSerialDriver(conn.netlist, serialOn, supply),
+    [conn.netlist, serialOn, supply],
   );
   const live = useLiveRun(engine.live, runNetlist, running, probes, doc.sim, opened);
   /** Default window of the scope and logic analyzer: the user's, else from the circuit. */
@@ -261,8 +260,6 @@ export function Workbench() {
     },
     [doc, conn.nets, edit],
   );
-  /** The line the Serial tab shows, by its net. */
-  const [serialSource, setSerialSource] = useState<string | null>(null);
   /** Why the latest probe was refused (every channel in use), shown with the warnings. */
   const [probeFull, setProbeFull] = useState<string | null>(null);
   const toggleLogic = useCallback(
@@ -275,22 +272,23 @@ export function Workbench() {
   );
   /**
    * A probe tool on a signal: adds it to the scope or the logic analyzer on its first free channel,
-   * or to the serial monitor's lines, or removes it if already there, and shows that instrument.
+   * or connects the serial monitor's RX, then its TX, or removes it if already there, and shows
+   * that instrument.
    */
   const probe = useCallback(
     (key: ProbeKey, tool: ProbeTool) => {
       setDockTab(PROBE_TAB[tool]);
       if (tool === "logicProbe") return toggleLogic(key.slice(2));
       if (tool === "serialProbe") {
-        const net = key.slice(2);
-        setLines(toggleLine(lines, net));
-        return setSerialSource(net);
+        const next = toggleSerial(serialOn, key.slice(2));
+        setSerialNets(next.serial);
+        return setProbeFull(next.full ? SERIAL_FULL : null);
       }
       const next = toggleTrace(traces, key);
       setTraces(next.traces);
       setProbeFull(next.full ? SCOPE_FULL : null);
     },
-    [toggleLogic, lines, setLines, traces, setTraces],
+    [toggleLogic, serialOn, setSerialNets, traces, setTraces],
   );
   // A different document opened: the dock shows where its signals are (`openingTab`).
   const shownFor = useRef<number | null>(null);
@@ -305,16 +303,8 @@ export function Workbench() {
   }, [loaded, opened, traces, channels]);
   const closeScopeWindow = useCallback(() => setScopeWindow(null), []);
   const markers = useMemo(
-    () =>
-      probeMarkers(
-        shown,
-        conn,
-        traces,
-        channels,
-        CHANNELS,
-        lines.map((l) => l.net),
-      ),
-    [shown, conn, traces, channels, lines],
+    () => probeMarkers(shown, conn, traces, channels, CHANNELS, serialOn),
+    [shown, conn, traces, channels, serialOn],
   );
   const { logicSettings, scopeSettings } = doc;
   const decode = useMemo(
@@ -345,21 +335,14 @@ export function Workbench() {
       onClear={() => setChannels([])}
     />
   );
-  const traffic = useSerialTraffic(lines, supply, live.buffer, running, live.setInput);
+  const traffic = useSerialTraffic(serialOn, supply, live.buffer, running, live.setInput);
   const serial = (
     <SerialMonitor
-      sources={lines.map((line, k) => ({
-        id: line.net,
-        label: `${lineName(k)} · ${netTitle(doc, conn.nets, line.net)}`,
-        ...traffic[k],
-        line,
-        change: (to: Partial<SerialLine>) => setLines(lines.map((l) => (l === line ? { ...l, ...to } : l))),
-        remove: () => setLines(toggleLine(lines, line.net)),
-      }))}
-      picked={serialSource}
-      onPick={setSerialSource}
-      nets={nets.map((net) => ({ net, title: netTitle(doc, conn.nets, net) }))}
+      {...traffic}
+      serial={serialOn}
+      title={(net) => netTitle(doc, conn.nets, net)}
       running={running}
+      onChange={(to) => setSerialNets({ ...serialOn, ...to })}
     />
   );
   const shownTraces = useMemo(

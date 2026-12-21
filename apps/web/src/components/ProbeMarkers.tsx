@@ -3,16 +3,22 @@ import { MARKER as R, type ProbeMarker } from "@/editor/probes";
 /** Font size of a marker's channel name (world units). */
 const FONT = 10;
 
+const FILL: Record<ProbeMarker["kind"], (m: ProbeMarker) => string> = {
+  scope: (m) => `var(--trace-${m.slot})`,
+  logic: () => "var(--probe-logic)",
+  serial: (m) => `var(--probe-${m.label.toLowerCase()})`,
+};
+
 /**
  * Probe markers on the canvas: a scope channel is a round tag in its channel's colour with its
- * letter, a logic channel a square tag in the logic colour with its number, a serial line a diamond.
+ * letter, a logic channel a square tag in the logic colour with its number, a serial pin (RX, TX) a diamond in its own.
  * They grow and shrink with the drawing, like net labels.
  */
 export function ProbeMarkers({ markers }: { markers: ProbeMarker[] }) {
   return (
     <g className="pointer-events-none" data-export="skip">
       {markers.map((m) => {
-        const fill = m.kind === "scope" ? `var(--trace-${m.slot})` : `var(--probe-${m.kind})`;
+        const fill = FILL[m.kind](m);
         const [x, y] = m.at;
         return (
           <g key={`${m.kind}:${m.slot}`} data-probe-marker={m.kind} data-channel={m.label}>

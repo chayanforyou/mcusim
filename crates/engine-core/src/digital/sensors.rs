@@ -15,8 +15,11 @@
 //!   tenths, checksum; DHT22: humidity × 10 and temperature × 10 as 16-bit
 //!   words (bit 15 = below zero), then the checksum.
 //!
+//! With VCC wired (`PowerPins`) the levels follow it, and below
+//! [`MIN_SUPPLY`] the sensor is off.
+//!
 //! Verified against the HC-SR04 and the Aosong DHT11 / AM2302 datasheets.
-//! Assumed: no minimum time between readings, no noise; the DHT11 rounds to
+//! Assumed: the HC-SR04 runs from 3 V (it is specified at 5 V only), no minimum time between readings, no noise; the DHT11 rounds to
 //! whole units (the newer DHT11 also gives tenths of a degree).
 
 use super::{ChipDef, Io, IoDrive, Logic, PinKind, Timing};
@@ -24,11 +27,15 @@ use crate::devices::params::{p, read, ModelParams, Param};
 
 const PARAMS: [Param; 1] = [p(&["VCC"], 5.0)];
 
-fn timing(vcc: f64) -> Timing {
+/// Lowest supply (V) the sensors run at (DHT11: 3 V).
+const MIN_SUPPLY: f64 = 3.0;
+
+/// Pins at `vcc` that read Low below `vil` and High above `vih` (fractions of it).
+fn timing(vcc: f64, [vil, vih]: [f64; 2]) -> Timing {
     Timing {
         vcc,
-        vil: 0.3 * vcc,
-        vih: 0.7 * vcc,
+        vil: vil * vcc,
+        vih: vih * vcc,
         tpd: 0.0,
         tr: 50e-9,
         rout: 100.0,
@@ -52,7 +59,8 @@ pub fn hcsr04(given: &ModelParams) -> Result<ChipDef, String> {
             ("DIST", PinKind::AnalogIn),
         ]),
         logic: Box::new(Ranger::default()),
-        timing: timing(vcc),
+        // A TTL trigger input: 0.8 V and 2.0 V at 5 V.
+        timing: timing(vcc, [0.16, 0.4]),
     })
 }
 
@@ -95,6 +103,15 @@ impl Logic for Ranger {
             vec![(rise, 0, IoDrive::High), (rise + width, 0, IoDrive::Low)],
         ));
     }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(MIN_SUPPLY)
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        *self = Self::default();
+        t
+    }
 }
 
 /// DHT11 (`dht22` false) or DHT22 / AM2302 (`dht22` true).
@@ -111,7 +128,7 @@ pub fn dht(dht22: bool, given: &ModelParams) -> Result<ChipDef, String> {
             low_since: None,
             busy_until: 0.0,
         }),
-        timing: timing(vcc),
+        timing: timing(vcc, [0.3, 0.7]),
     })
 }
 
@@ -173,6 +190,15 @@ impl Logic for Dht {
         drives.push((at + 50e-6, 0, IoDrive::Float));
         self.busy_until = at + 60e-6;
         io.forecast = Some((t, drives));
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(MIN_SUPPLY)
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        (self.low_since, self.busy_until) = (None, t);
+        t
     }
 }
 

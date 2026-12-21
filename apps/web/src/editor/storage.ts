@@ -17,7 +17,7 @@ import {
   type Schematic,
   type ScopeChannel,
   type ScopeSettings,
-  type SerialProbe,
+  type SerialProbes,
   type SimSettings,
   type Wire,
 } from "./model";
@@ -188,14 +188,9 @@ function parseChannels(v: unknown): Schematic["probes"] {
 }
 
 /** Serial probes; malformed ones are dropped (only a view). */
-function parseSerial(v: unknown): SerialProbe[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const out = v.flatMap((l): SerialProbe[] =>
-    isObj(l) && isRef(l.at) && isNum(l.baud) && l.baud > 0
-      ? [{ at: l.at, baud: l.baud, ...(isRef(l.sendTo) ? { sendTo: l.sendTo } : {}) }]
-      : [],
-  );
-  return out.length ? out : undefined;
+function parseSerial(v: unknown): SerialProbes | undefined {
+  if (!isObj(v) || !isNum(v.baud) || v.baud <= 0 || !(isRef(v.rx) || isRef(v.tx))) return undefined;
+  return { baud: v.baud, ...(isRef(v.rx) ? { rx: v.rx } : {}), ...(isRef(v.tx) ? { tx: v.tx } : {}) };
 }
 
 /** Probe references (pins, net names, "i:<id>"); malformed entries are dropped (only a view). */

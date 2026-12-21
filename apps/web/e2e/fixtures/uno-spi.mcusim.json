@@ -139,5 +139,5 @@
     }
   ],
   "wires": [],
-  "serial": [{ "at": "UNO1.D1", "baud": 500000 }]
+  "serial": { "baud": 500000, "rx": "UNO1.D1" }
 }

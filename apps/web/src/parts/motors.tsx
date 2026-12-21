@@ -38,6 +38,7 @@ import type { Pt } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import type { ElementSpec } from "@/engine/protocol";
 import type { PartDef } from "./registry";
+import { supplyPins } from "./supplyPins";
 import { useFlipped } from "./upright";
 
 const MM = 20 / 2.54;
@@ -197,6 +198,8 @@ export const servo: PartDef = {
           RATE: servoType(p).rate,
           START: Math.min(180, p.params.start),
         },
+        // Without both supply wires it does not move.
+        power: open.includes(0) || open.includes(1) ? supplyPins("", "") : supplyPins(vcc, gnd),
       },
       { kind: "resistor", id: n("Rangle"), a: n("angle"), b: "0", ohms: 1e6 },
     ];

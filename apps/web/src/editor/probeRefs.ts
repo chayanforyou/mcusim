@@ -4,7 +4,7 @@
  * names. Here they are resolved to nets, made from nets, and carried through edits.
  */
 import { PARTS, pinNamesOf } from "@/parts/registry";
-import type { Part, ProbeSet, Schematic } from "./model";
+import type { Part, ProbeSet, Schematic, SerialProbes } from "./model";
 import { connectivity, isGroundName } from "./netlist";
 import { pinOf } from "./pinRef";
 
@@ -69,8 +69,14 @@ export function refFor(s: Schematic, nets: Nets, key: string, old: (string | nul
 /** `s` with the given probe lists replaced; empty ones are left out of the document. */
 export function withProbes(s: Schematic, set: ProbeSet): Schematic {
   const next: Schematic = { ...s, ...set };
-  for (const k of ["probes", "logic", "serial"] as const) if (!next[k]?.some(Boolean)) delete next[k];
+  for (const k of ["probes", "logic"] as const) if (!next[k]?.some(Boolean)) delete next[k];
+  if (!next.serial?.rx && !next.serial?.tx) delete next.serial;
   return next;
+}
+
+function mapSerial({ baud, ...pins }: SerialProbes, f: (ref: string) => string | null): SerialProbes {
+  const [rx, tx] = [pins.rx && f(pins.rx), pins.tx && f(pins.tx)];
+  return { baud, ...(rx ? { rx } : {}), ...(tx ? { tx } : {}) };
 }
 
 /** `s` with every probe's reference passed through `f` (null: the probe goes, others keep their channel). */
@@ -79,10 +85,7 @@ function mapRefs(s: Schematic, f: (ref: string) => string | null): Schematic {
   return withProbes(s, {
     probes: s.probes?.map((r) => r && f(r)),
     logic: s.logic?.flatMap((r) => f(r) ?? []),
-    serial: s.serial?.flatMap(({ at, baud, sendTo }) => {
-      const [to, out] = [f(at), sendTo && f(sendTo)];
-      return to ? [{ at: to, baud, ...(out ? { sendTo: out } : {}) }] : [];
-    }),
+    serial: s.serial && mapSerial(s.serial, f),
   });
 }
 

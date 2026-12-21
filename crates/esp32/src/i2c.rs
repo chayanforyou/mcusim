@@ -5,7 +5,9 @@
 //! released) with the configured periods, ACK checking, clock stretching
 //! (the controller waits while a released SCL stays low), and the
 //! interrupts END_DETECT, TRANS_COMPLETE, MASTER_TRAN_COMP, TRANS_START,
-//! ACK_ERR and TXFIFO_EMPTY.
+//! ACK_ERR, TXFIFO_EMPTY and ARBITRATION_LOST: a 1 the master sends that
+//! reads 0 (another master, or SDA stuck low) ends the transfer and releases
+//! both lines.
 //!
 //! Assumed where the manual is silent: after an unexpected ACK level the
 //! controller skips the rest of that WRITE and goes on with the list, so a
@@ -16,8 +18,7 @@
 //! filter on), which is what ESP-IDF subtracts, counted from when SCL reads
 //! high (a slow rise lengthens the period); a list that runs past command
 //! 15 without END or STOP ends there as an END would (no wrap to command 0).
-//! Not modelled: slave mode, the time-out (TIME_OUT never fires),
-//! arbitration, the glitch filters, non-FIFO (RAM) access, LSB-first data.
+//! Not modelled: slave mode, the time-out (TIME_OUT never fires), the glitch filters, non-FIFO (RAM) access, LSB-first data.
 
 use std::collections::VecDeque;
 
@@ -28,6 +29,7 @@ const STOP: u32 = 3;
 
 const INT_TXFIFO_EMPTY: u32 = 1 << 1;
 const INT_END_DETECT: u32 = 1 << 3;
+const INT_ARBITRATION_LOST: u32 = 1 << 5;
 const INT_BYTE: u32 = 1 << 6;
 const INT_TRANS_COMPLETE: u32 = 1 << 7;
 const INT_TRANS_START: u32 = 1 << 9;
@@ -41,6 +43,8 @@ enum Ev {
     Sda(bool),
     /// SCL was released: wait here while a slave holds it low.
     Stretch,
+    /// SDA must read the 1 being sent, or arbitration is lost.
+    Sent,
     /// Shift SDA into the byte being read.
     Bit,
     /// Sample the slave's ACK of a written byte.
@@ -72,6 +76,7 @@ pub(crate) struct I2c {
     running: bool,
     bus_busy: bool,
     ack_rec: bool,
+    arb_lost: bool,
     shift: u8,
     /// Waiting since this cycle for SCL to rise.
     stalled: Option<u64>,
@@ -101,6 +106,7 @@ impl I2c {
             running: false,
             bus_busy: false,
             ack_rec: false,
+            arb_lost: false,
             shift: 0,
             stalled: None,
         }
@@ -122,6 +128,7 @@ impl I2c {
         match off {
             0x08 => {
                 u32::from(self.ack_rec)
+                    | u32::from(self.arb_lost) << 3
                     | u32::from(self.bus_busy) << 4
                     | (self.rx.len() as u32) << 8
                     | (self.tx.len() as u32) << 18
@@ -230,7 +237,8 @@ impl I2c {
                         self.int_raw |= INT_TXFIFO_EMPTY;
                     }
                     for k in (0..8).rev() {
-                        self.clock(&mut t, b >> k & 1 != 0, None, cpu_div);
+                        let one = b >> k & 1 != 0;
+                        self.clock(&mut t, one, one.then_some(Ev::Sent), cpu_div);
                     }
                     self.clock(&mut t, true, Some(Ev::Ack), cpu_div);
                 } else {
@@ -264,6 +272,7 @@ impl I2c {
                     self.queue.push_back((t, Ev::Scl(false)));
                     self.queue.push_back((t, Ev::Step));
                     self.bus_busy = true;
+                    self.arb_lost = false;
                     self.int_raw |= INT_TRANS_START;
                 }
                 STOP => {
@@ -318,6 +327,15 @@ impl I2c {
                 }
                 Ev::Stretch if !scl => self.stalled = Some(at),
                 Ev::Stretch => {}
+                Ev::Sent if !sda => {
+                    self.queue.clear();
+                    (self.running, self.left) = (false, 0);
+                    (self.scl, self.sda) = (true, true);
+                    (self.bus_busy, self.arb_lost) = (false, true);
+                    self.int_raw |= INT_ARBITRATION_LOST;
+                    changed = true;
+                }
+                Ev::Sent => {}
                 Ev::Bit => self.shift = self.shift << 1 | u8::from(sda),
                 Ev::Ack => {
                     self.ack_rec = sda;
@@ -439,6 +457,26 @@ mod tests {
         run(&mut m, &[], false);
         assert_eq!(m.read(0x20) & INT_TRANS_COMPLETE, INT_TRANS_COMPLETE);
         assert_eq!(m.read(0x08) >> 4 & 1, 0);
+        assert!(m.scl && m.sda);
+    }
+
+    #[test]
+    fn sda_stuck_low_loses_arbitration() {
+        let mut m = master();
+        m.write(0x1c, 0xa0, 0, 1);
+        m.write(0x58, cmd(RSTART, 0, 0), 0, 1);
+        m.write(0x5c, cmd(WRITE, 1, 1 << 8), 0, 1);
+        m.write(0x60, cmd(STOP, 0, 0), 0, 1);
+        m.write(0x04, 0x133, 0, 1);
+        while m.next_event() != u64::MAX {
+            let t = m.next_event();
+            m.service(t, 1, m.scl, false);
+        }
+        assert_eq!(
+            m.read(0x20) & (INT_ARBITRATION_LOST | INT_BYTE),
+            INT_ARBITRATION_LOST
+        );
+        assert_eq!(m.read(0x08) >> 3 & 1, 1);
         assert!(m.scl && m.sda);
     }
 

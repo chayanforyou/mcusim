@@ -147,14 +147,14 @@ fn pwm_interrupt_is_taken_every_period() {
 
 #[test]
 fn a_warning_raised_on_every_write_is_kept_once() {
-    // T2CON.TON (Timer2 is not modelled) written in a loop.
+    // IC1CON.ICM (input capture is not modelled) written in a loop.
     let mut d = Dspic::new(
         &DSPIC30F2010,
         &image(&[
             (0x000, 0x04_0100, "goto 0x100"),
             (0x002, 0x00_0000, ""),
-            (0x100, 0x28_0000, "mov.w #0x8000, w0"),
-            (0x102, 0x88_0880, "mov.w w0, 0x110"),
+            (0x100, 0x20_0010, "mov.w #0x1, w0"),
+            (0x102, 0x88_0A10, "mov.w w0, 0x142"),
             (0x104, 0x37_FFFE, "bra 0x102"),
         ]),
         None,
@@ -163,6 +163,20 @@ fn a_warning_raised_on_every_write_is_kept_once() {
     assert_eq!(d.warnings.len(), 1, "{:?}", d.warnings);
     assert_eq!(
         d.warnings[0].1,
-        "T2CON enables a peripheral that is not modelled"
+        "IC1CON enables a peripheral that is not modelled"
     );
+}
+
+#[test]
+fn pwm_pins_are_port_pins_until_the_pwm_module_takes_them() {
+    const FBORPOR: u32 = 0xF8_0004;
+    let program = image(&[(0x000, 0x37_FFFF, "bra .")]);
+    // Erased: PWMPIN = 1, the pins are inputs. PWMPIN = 0: the module's.
+    for (fborpor, level) in [(None, None), (Some(0xFBFF), Some(false))] {
+        let mut words = program.clone();
+        words.extend(fborpor.map(|w| (FBORPOR, w)));
+        let mut d = Dspic::new(&DSPIC30F2010, &words, None);
+        assert_eq!(d.pin('E', 0), level);
+        assert_eq!(d.pwm_drives(0, 100)[0].is_empty(), level.is_none());
+    }
 }

@@ -718,9 +718,7 @@ impl System {
             0x3ff6_4000..=0x3ff6_5fff => self.spi[(addr >> 12 & 1) as usize].read(addr & 0xfff),
             0x3ff5_9000..=0x3ff5_91ff => self.ledc.read(addr & 0x1ff, now),
             a if analog::SENS.contains(&a) => self.analog.read(a & 0xff, now),
-            a if analog::PAD_DAC.contains(&a) => {
-                self.analog.read_pad_dac((a & 0xf) as usize / 4 - 1)
-            }
+            0x3ff4_8484..=0x3ff4_84b0 => self.gpio.read_rtc(addr & 0xff),
             0x3ff5_f000..=0x3ff5_f0ff => self.timg[0].read(addr & 0xff),
             0x3ff6_0000..=0x3ff6_00ff => self.timg[1].read(addr & 0xff),
             _ => self.other.get(&addr).copied().unwrap_or(0),
@@ -817,8 +815,11 @@ impl System {
                     let mhz = u64::from(self.cpu_mhz());
                     self.dirty |= self.analog.write(a & 0xff, v, now, mhz);
                 }
-                a if analog::PAD_DAC.contains(&a) => {
-                    self.analog.write_pad_dac((a & 0xf) as usize / 4 - 1, v);
+                0x3ff4_8484..=0x3ff4_84b0 => {
+                    if let Some(n) = analog::PAD_DAC.iter().position(|&a| a == addr) {
+                        self.analog.write_pad_dac(n, v);
+                    }
+                    self.gpio.write_rtc(addr & 0xff, v);
                     self.dirty = true;
                 }
                 0x3ff5_f000..=0x3ff5_f0ff => self.timg[0].write(addr & 0xff, v, now, d),

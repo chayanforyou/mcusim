@@ -26,9 +26,10 @@ fn arduino_wire_talks_to_a_memory_device() {
     let text = |c: &Esp32| -> String { c.serial_log().iter().map(|e| char::from(e.1)).collect() };
     let mut t = 0.0;
     while t < 0.2 && !text(&chip).contains("absent") {
-        // Small steps while the bus is in use: the slave answers at the
-        // end of a step.
-        t += if bus.busy(&slave) { 1e-6 } else { 20e-6 };
+        // Small steps, smaller still while the bus is in use: the lines' levels
+        // and the slave's answer reach the chip at the end of a step, which
+        // must come before the master samples SDA.
+        t += if bus.busy(&slave) { 1e-6 } else { 2e-6 };
         bus.run(&mut chip, &mut slave, t);
         assert_eq!(chip.halted(), None);
     }

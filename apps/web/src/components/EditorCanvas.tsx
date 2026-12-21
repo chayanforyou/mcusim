@@ -79,10 +79,9 @@ export type Tool = "select" | "wire" | ProbeTool | NoteKind;
 const PROBE_HINT: Record<ProbeTool, string> = {
   scopeProbe: "Click a wire: voltage · a part: current",
   logicProbe: "Click a wire or pin: logic level",
-  serialProbe: "Click a wire or pin: serial text",
+  serialProbe: "Click the chip's TX, then its RX: Serial receives, transmits",
 };
-export const isProbe = (t: Tool): t is ProbeTool =>
-  t === "scopeProbe" || t === "logicProbe" || t === "serialProbe";
+export const isProbe = (t: Tool): t is ProbeTool => Object.hasOwn(PROBE_HINT, t);
 /** A press of a zoom button. */
 export type ZoomStep = "in" | "out" | "fit";
 type ShapeKind = Exclude<NoteKind, "text">;

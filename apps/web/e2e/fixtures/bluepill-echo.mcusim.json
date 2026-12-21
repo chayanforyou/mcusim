@@ -15,5 +15,5 @@
     }
   ],
   "wires": [],
-  "serial": [{ "at": "BP1.A9", "baud": 115200, "sendTo": "BP1.A10" }]
+  "serial": { "baud": 115200, "rx": "BP1.A9", "tx": "BP1.A10" }
 }

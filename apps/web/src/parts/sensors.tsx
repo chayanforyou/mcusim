@@ -239,7 +239,14 @@ export const hcsr04: PartDef = {
     if (open.includes(0) || open.includes(3)) return [];
     const d = `${p.id}:d`;
     return [
-      { kind: "logic", id: p.id, chip: "hcsr04", pins: [trig, echo, d], model: {} },
+      {
+        kind: "logic",
+        id: p.id,
+        chip: "hcsr04",
+        pins: [trig, echo, d],
+        model: {},
+        power: { vdd: vcc, vss: gnd },
+      },
       { kind: "variable", id: `${p.id}:D`, a: d, b: "0", what: "voltage", value: p.params.cm / 100 },
       ...supply(p, vcc, gnd, 15e-3),
     ];
@@ -282,6 +289,7 @@ export const dht: PartDef = {
         chip: isDht22(p) ? "dht22" : "dht11",
         pins: [data || `${p.id}:data`, t, h],
         model: {},
+        power: { vdd: vcc, vss: gnd },
       },
       { kind: "variable", id: `${p.id}:T`, a: t, b: "0", what: "voltage", value: p.params.temp * 0.01 },
       { kind: "variable", id: `${p.id}:H`, a: h, b: "0", what: "voltage", value: p.params.hum * 0.01 },

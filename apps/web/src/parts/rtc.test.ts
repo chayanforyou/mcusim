@@ -31,23 +31,32 @@ describe("RTC module", () => {
     ]);
   });
 
-  it("an Uno reads, sets and reads back a DS3231 over its TWI pins", () => {
-    const hex = readFileSync(
-      fileURLToPath(new URL("../../../../crates/avr/tests/firmware/rtc.hex", import.meta.url)),
-      "utf8",
-    );
-    const nets = UNO_PINS.map(
-      (n) => ({ A4: "sda", A5: "scl", SDA: "sda", SCL: "scl", GND: "0", "5V": "vcc" })[n] ?? `${n}_n`,
-    );
-    const s = circuit([
-      { kind: "arduinoUno", nets, text: hex },
-      { kind: "rtc", model: "ds3231", nets: ["", "", "scl", "sda", "vcc", "0"], text: "2026-12-31 23:59:59" },
-    ]);
-    const session = new TransientSession(JSON.stringify(netlistOf(s)), JSON.stringify({ tstep: 2e-6 }));
-    session.advance(0.1, 1e9);
-    const out = JSON.parse(session.takeSerial()) as Record<string, number[]>;
-    const text = String.fromCharCode(...Object.values(out)[0]);
-    // Thursday = 5 (Sunday = 1); the board's own pull-ups make the bus work.
-    expect(text).toBe("23:59:59 5 31/12/26\n23:59:59 5 31/12/26\n12:34:56 1 15/06/25\nr11 19\n");
-  }, 60_000);
+  it.each([5, 3.3])(
+    "an Uno at %s V reads, sets and reads back a DS3231 over its TWI pins",
+    (vcc) => {
+      const hex = readFileSync(
+        fileURLToPath(new URL("../../../../crates/avr/tests/firmware/rtc.hex", import.meta.url)),
+        "utf8",
+      );
+      const nets = UNO_PINS.map(
+        (n) => ({ A4: "sda", A5: "scl", SDA: "sda", SCL: "scl", GND: "0", "5V": "vcc" })[n] ?? `${n}_n`,
+      );
+      const s = circuit([
+        { kind: "arduinoUno", nets, text: hex, params: { vcc } },
+        {
+          kind: "rtc",
+          model: "ds3231",
+          nets: ["", "", "scl", "sda", "vcc", "0"],
+          text: "2026-12-31 23:59:59",
+        },
+      ]);
+      const session = new TransientSession(JSON.stringify(netlistOf(s)), JSON.stringify({ tstep: 2e-6 }));
+      session.advance(0.1, 1e9);
+      const out = JSON.parse(session.takeSerial()) as Record<string, number[]>;
+      const text = String.fromCharCode(...Object.values(out)[0]);
+      // Thursday = 5 (Sunday = 1); the board's own pull-ups make the bus work.
+      expect(text).toBe("23:59:59 5 31/12/26\n23:59:59 5 31/12/26\n12:34:56 1 15/06/25\nr11 19\n");
+    },
+    60_000,
+  );
 });

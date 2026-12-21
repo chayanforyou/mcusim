@@ -22,12 +22,16 @@ const s = new Sketch("t")
 const nets = (d: Schematic) => connectivity(d).nets;
 const gone = (...parts: string[]): Selection => ({ parts, wires: [], notes: [] });
 const label = s.parts.find((p) => p.text === "out")!.id;
-/** `d` with `refs` as its scope probes, logic channels and serial lines. */
+/** `d` with `refs` as its scope probes, logic channels and serial pins. */
 const probed = (d: Schematic, ...refs: string[]): Schematic => ({
   ...d,
   probes: refs,
   logic: refs.filter((r) => !r.startsWith("i:")),
-  serial: refs.filter((r) => !r.startsWith("i:")).map((at) => ({ at, baud: 9600, sendTo: at })),
+  serial: {
+    baud: 9600,
+    rx: refs.find((r) => !r.startsWith("i:")),
+    tx: refs.find((r) => !r.startsWith("i:")),
+  },
 });
 
 describe("refFor", () => {
@@ -62,7 +66,7 @@ describe("probes through edits", () => {
     const next = apply(probed(s, "R1.2"), { type: "delete", selection: gone("R1") });
     expect(next.probes).toEqual(["R2.1"]);
     expect(next.logic).toEqual(["R2.1"]);
-    expect(next.serial).toEqual([{ at: "R2.1", baud: 9600, sendTo: "R2.1" }]);
+    expect(next.serial).toEqual({ baud: 9600, rx: "R2.1", tx: "R2.1" });
   });
 
   it("go with the part whose current they show; the others keep their channel", () => {

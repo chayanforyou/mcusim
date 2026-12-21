@@ -14,25 +14,30 @@
 //! * OVDCON POVD = 0 overrides the pin with POUT; PTEN = 0: inactive;
 //! * polarity from FBORPOR HPOL / LPOL (1 = active high).
 
+use crate::periph::pwm_enabled;
 use crate::trace::PwmState;
 use crate::Dspic;
 
 /// A level change list: the first entry is the level at the window start.
 pub type Edges = Vec<(i64, bool)>;
 
+/// A state from its first to before its last cycle.
+type Segment = (u64, u64, PwmState);
+
+/// The state after a reset (but for PWMCON1, see `Dspic::pwmcon1_reset`).
 const INIT: PwmState = PwmState {
     t0: 0,
     p: 1,
     ptper: 0,
     pdc: [0; 3],
     ovdcon: 0x3F00,
-    pwmcon1: 0x77,
+    pwmcon1: 0,
     dtcon1: 0,
     ptcon: 0,
     running: false,
 };
 
-fn segments(records: &[(u64, PwmState)], t0: u64, t1: u64) -> Vec<(u64, u64, PwmState)> {
+fn segments(records: &[(u64, PwmState)], t0: u64, t1: u64) -> Vec<Segment> {
     let mut segs = Vec::new();
     let mut cur: Option<(u64, PwmState)> = None;
     for &(t, st) in records {
@@ -60,7 +65,7 @@ fn segments(records: &[(u64, PwmState)], t0: u64, t1: u64) -> Vec<(u64, u64, Pwm
     segs
 }
 
-fn gen_points(seg: (u64, u64, PwmState), n: usize, margin2: i64) -> Edges {
+fn gen_points(seg: Segment, n: usize, margin2: i64) -> Edges {
     let (s, e, st) = seg;
     let (s2, e2) = (2 * s as i64 - margin2, 2 * e as i64);
     if !st.running || st.p == 0 {
@@ -164,14 +169,8 @@ fn dt_cycles(dtc: u16) -> i64 {
 }
 
 /// Edges of PWM1L, PWM1H, PWM2L, PWM2H, PWM3L, PWM3H (port E bits 0..5)
-/// over cycles [t0, t1), times in half cycles.
-pub fn edges(records: &[(u64, PwmState)], hpol: bool, lpol: bool, t0: u64, t1: u64) -> [Edges; 6] {
-    let mut recs = Vec::with_capacity(records.len() + 1);
-    if records.first().map_or(true, |r| r.0 > 0) {
-        recs.push((0, INIT));
-    }
-    recs.extend_from_slice(records);
-    let segs = segments(&recs, t0, t1);
+/// over the cycles of `segs`, times in half cycles.
+fn edges(segs: &[Segment], hpol: bool, lpol: bool) -> [Edges; 6] {
     let maxdt = segs
         .iter()
         .map(|s| dt_cycles(s.2.dtcon1))
@@ -225,10 +224,48 @@ pub fn edges(records: &[(u64, PwmState)], hpol: bool, lpol: bool, t0: u64, t1: u
 }
 
 impl Dspic {
-    /// PWM pin edges over cycles [t0, t1) (see [`edges`]).
-    pub fn pwm_edges(&mut self, t0: u64, t1: u64) -> [Edges; 6] {
+    /// The generator states over cycles [t0, t1).
+    fn pwm_segments(&mut self, t0: u64, t1: u64) -> Vec<Segment> {
         let c = self.cycle();
         self.pwm_catch_up(t1.min(c));
-        edges(&self.pwm_log, self.hpol, self.lpol, t0, t1)
+        let mut records = Vec::with_capacity(self.pwm_log.len() + 1);
+        if self.pwm_log.first().map_or(true, |r| r.0 > 0) {
+            let pwmcon1 = self.pwmcon1_reset();
+            records.push((0, PwmState { pwmcon1, ..INIT }));
+        }
+        records.extend_from_slice(&self.pwm_log);
+        segments(&records, t0, t1)
+    }
+
+    /// PWM generator edges over cycles [t0, t1) (see [`edges`]), whether or
+    /// not the PWM module drives the pins.
+    pub fn pwm_edges(&mut self, t0: u64, t1: u64) -> [Edges; 6] {
+        edges(&self.pwm_segments(t0, t1), self.hpol, self.lpol)
+    }
+
+    /// What the PWM module puts on port E pins 0–5 over cycles [t0, t1):
+    /// their level whenever it takes a pin (or has it at `t0`) and every edge
+    /// until it gives the pin back to the port.
+    pub fn pwm_drives(&mut self, t0: u64, t1: u64) -> [Edges; 6] {
+        let segs = self.pwm_segments(t0, t1);
+        let mut bit = 0;
+        edges(&segs, self.hpol, self.lpol).map(|levels| {
+            let mut out = Edges::new();
+            let mut had = false;
+            for &(s, e, st) in &segs {
+                let (s2, e2) = (2 * s as i64, 2 * e as i64);
+                let has = pwm_enabled(st.pwmcon1, bit);
+                if has && !had {
+                    out.extend(levels.iter().rfind(|l| l.0 <= s2).map(|l| (s2, l.1)));
+                }
+                if has {
+                    let from = if had { s2 } else { s2 + 1 };
+                    out.extend(levels.iter().filter(|l| (from..e2).contains(&l.0)));
+                }
+                had = has;
+            }
+            bit += 1;
+            out
+        })
     }
 }

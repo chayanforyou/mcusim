@@ -58,5 +58,9 @@ describe("probe markers", () => {
     expect(svg).toMatch(/data-probe-marker="scope" data-channel="A"><circle[^>]*fill="var\(--trace-0\)"/);
     expect(svg).toMatch(/data-probe-marker="logic" data-channel="0"><rect[^>]*fill="var\(--probe-logic\)"/);
     expect(svg).not.toContain("--selected");
+    const serial = probeMarkers(s, conn, [], [], CHANNELS, { rx: "out", tx: conn.nets.V1[0] });
+    const pins = renderToStaticMarkup(createElement(ProbeMarkers, { markers: serial }));
+    expect(pins).toMatch(/data-channel="RX"><path[^>]*fill="var\(--probe-rx\)"/);
+    expect(pins).toMatch(/data-channel="TX"><path[^>]*fill="var\(--probe-tx\)"/);
   });
 });

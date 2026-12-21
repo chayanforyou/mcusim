@@ -77,13 +77,13 @@ export function serialSession(buffer: TraceBuffer, id: string): SerialSession {
 }
 
 /**
- * Bring `s` up to the buffer's latest sample: decode net `rx`, then hand queued bytes to `send`
+ * Bring `s` up to the buffer's latest sample: decode net `rx` (if any), then hand queued bytes to `send`
  * while the engine's queue has room. Returns whether anything changed.
  */
 export function pumpSerial(
   s: SerialSession,
   l: DrivenLine,
-  rx: string,
+  rx: string | null,
   buffer: TraceBuffer,
   send: ((byte: number) => void) | null,
 ): boolean {
@@ -96,7 +96,7 @@ export function pumpSerial(
     Object.assign(s, fresh(buffer.epoch), { queue: s.queue });
     changed = true;
   }
-  if (buffer.has(`v:${rx}`)) {
+  if (rx !== null && buffer.has(`v:${rx}`)) {
     const th = { low: 0.3 * l.high, high: 0.7 * l.high };
     const d = digitize(buffer, `v:${rx}`, Math.max(s.resume, buffer.time(0)), now, th);
     const { frames, resume, glitches } = decodeUart(d, s.resume, now, l);

@@ -241,21 +241,16 @@ impl Pic {
             let t0 = from.saturating_sub(1);
             let lo = if first { 0 } else { 2 * from as i64 };
             for (b, edges) in spec
-                .pwm_edges(t0, end.max(from + 1))
+                .pwm_drives(t0, end.max(from + 1))
                 .into_iter()
                 .enumerate()
             {
                 let Some(k) = self.index('E', b as u8) else {
                     continue;
                 };
-                if !pwm_owned(&spec, b as u8) {
-                    continue;
-                }
-                let skip = usize::from(!first);
                 events.extend(
                     edges
                         .into_iter()
-                        .skip(skip)
                         .filter(|e| e.0 >= lo)
                         .map(|(t2, v)| (t2, k, Some(v))),
                 );
@@ -308,12 +303,6 @@ impl Pic {
         self.forecast.clear();
         self.base = d;
     }
-}
-
-/// PWM output `bit` of port E is enabled (PWMCON1 PENxH / PENxL).
-fn pwm_owned(d: &Dspic, bit: u8) -> bool {
-    let pwmcon1 = d.m[0x1C8 / 2];
-    (pwmcon1 >> (u16::from(bit / 2) + if bit & 1 == 1 { 4 } else { 0 })) & 1 == 1
 }
 
 impl Logic for Pic {

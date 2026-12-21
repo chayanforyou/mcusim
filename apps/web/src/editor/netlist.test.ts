@@ -131,7 +131,7 @@ describe("connectivity", () => {
       return nets.U1.filter((net) => pins.includes(`"${net}"`));
     };
     expect(wired(uno)).toEqual([]);
-    const probed = { ...uno, serial: [{ at: "U1.D1", baud: 9600, sendTo: "U1.D0" }] };
+    const probed = { ...uno, serial: { baud: 9600, rx: "U1.D1", tx: "U1.D0" } };
     const { nets } = connectivity(probed);
     expect(wired(probed).sort()).toEqual([nets.U1[0], nets.U1[1]].sort());
   });

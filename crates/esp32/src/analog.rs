@@ -225,10 +225,6 @@ impl Analog {
         matches!(off, DAC_CTRL1 | DAC_CTRL2)
     }
 
-    pub fn read_pad_dac(&self, n: usize) -> u32 {
-        self.pad_dac[n]
-    }
-
     pub fn write_pad_dac(&mut self, n: usize, v: u32) {
         self.pad_dac[n] = v;
     }

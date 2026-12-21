@@ -249,6 +249,12 @@ pub trait Logic: std::fmt::Debug + Send {
         None
     }
 
+    /// The supply only turns the chip on (it has its own regulator): levels
+    /// keep [`Timing::vcc`] instead of following the supply pins.
+    fn regulated(&self) -> bool {
+        false
+    }
+
     /// The shortest Low on the reset pin that resets the chip (s); shorter
     /// pulses are ignored.
     fn min_reset_pulse(&self) -> f64 {

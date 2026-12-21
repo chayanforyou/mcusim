@@ -21,7 +21,12 @@
 //! RST has the module's pull-up (assumed: as on typical 128 × 64 modules),
 //! so an open RST reads high.
 //!
-//! Verified against the KS0108B and ST7920 datasheets. Assumed: no busy
+//! With the supply pins wired (`PowerPins`) the levels follow them, and below
+//! the datasheet's minimum supply the module is off (blank, RAM cleared).
+//!
+//! Verified against the KS0108B and ST7920 datasheets (the KS0108B's TTL input
+//! levels from a module guide that reprints its tables). Assumed: the KS0108's
+//! RST takes the bus's TTL levels (datasheet: 0.7·VDD); no busy
 //! time; the ST7920's text mode (DDRAM, its character ROMs) and serial reads
 //! are not modelled, nor the KS0108's read-modify-write timing.
 
@@ -34,11 +39,16 @@ const ST_PARAMS: [Param; 1] = [p(&["VCC"], 5.0)];
 const W: usize = 128;
 const H: usize = 64;
 
-fn timing(vcc: f64) -> Timing {
+/// Lowest supplies (V) of the KS0108B and the ST7920.
+const KS_MIN_SUPPLY: f64 = 4.5;
+const ST_MIN_SUPPLY: f64 = 2.7;
+
+/// Pins at `vcc` that read Low below `vil` and High above `vih` (fractions of it).
+fn timing(vcc: f64, [vil, vih]: [f64; 2]) -> Timing {
     Timing {
         vcc,
-        vil: 0.3 * vcc,
-        vih: 0.7 * vcc,
+        vil: vil * vcc,
+        vih: vih * vcc,
         tpd: 0.0,
         tr: 20e-9,
         rout: 200.0,
@@ -90,7 +100,8 @@ pub fn ks0108(given: &ModelParams) -> Result<ChipDef, String> {
             changed: true,
             rst: Rst::default(),
         }),
-        timing: timing(vcc),
+        // TTL bus inputs: 0.8 V and 2.0 V at 5 V.
+        timing: timing(vcc, [0.16, 0.4]),
     })
 }
 
@@ -110,6 +121,14 @@ impl Rst {
             io.forecast = Some((io.t, vec![(io.t, k, IoDrive::PullUp)]));
         }
         self.open || io.inputs[pin]
+    }
+
+    /// The pin after the supply was lost: the pull-up turns on again with it.
+    fn unpowered(&self) -> Self {
+        Self {
+            started: false,
+            open: self.open,
+        }
     }
 }
 
@@ -242,6 +261,20 @@ impl Logic for Ks0108 {
         self.rst.open |= k == 8;
     }
 
+    fn min_supply(&self) -> Option<f64> {
+        Some(KS_MIN_SUPPLY)
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        *self = Self {
+            halves: Default::default(),
+            cs_high: self.cs_high,
+            changed: true,
+            rst: self.rst.unpowered(),
+        };
+        t
+    }
+
     fn screen(&mut self) -> Option<Screen> {
         if !std::mem::take(&mut self.changed) {
             return None;
@@ -279,7 +312,7 @@ pub fn st7920(given: &ModelParams) -> Result<ChipDef, String> {
             .chain([("RST".to_owned(), PinKind::Io)])
             .collect(),
         logic: Box::new(St7920::default()),
-        timing: timing(vcc),
+        timing: timing(vcc, [0.3, 0.7]),
     })
 }
 
@@ -409,6 +442,19 @@ impl Logic for St7920 {
 
     fn unconnected(&mut self, k: usize) {
         self.rst.open |= k == 0;
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(ST_MIN_SUPPLY)
+    }
+
+    fn reset(&mut self, t: f64) -> f64 {
+        *self = Self {
+            changed: true,
+            rst: self.rst.unpowered(),
+            ..Self::default()
+        };
+        t
     }
 }
 

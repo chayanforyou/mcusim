@@ -15,5 +15,5 @@
     }
   ],
   "wires": [],
-  "serial": [{ "at": "UNO1.D1", "baud": 500000, "sendTo": "UNO1.D0" }]
+  "serial": { "baud": 500000, "rx": "UNO1.D1", "tx": "UNO1.D0" }
 }

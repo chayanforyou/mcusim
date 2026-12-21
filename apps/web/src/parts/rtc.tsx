@@ -98,6 +98,7 @@ export const rtc: PartDef = {
     };
     const start = parseClock(p.text ?? "") ?? 0;
     const ds3231 = t.name === "ds3231";
+    const [vcc, gnd] = [pin("VCC"), pin("GND")];
     const out: ElementSpec[] = [
       {
         kind: "logic",
@@ -105,9 +106,12 @@ export const rtc: PartDef = {
         chip: t.name,
         pins: [pin("SCL"), pin("SDA"), pin(ds3231 ? "SQW" : "SQ"), ...(ds3231 ? [pin("32K")] : [])],
         model: { START: start, TEMP: p.params.temp },
+        // VCC and GND both wired: the chip runs from them; else at 5 V.
+        ...(vcc && gnd ? { power: { vdd: vcc, vss: gnd } } : {}),
+        // The DS3231's pins take 5.5 V whatever its supply (datasheet).
+        tolerant: ds3231,
       },
     ];
-    const [vcc, gnd] = [pin("VCC"), pin("GND")];
     if (vcc && gnd) out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: vcc, b: gnd, ohms: 5 / 1.5e-3 });
     if (vcc) {
       for (const line of ["SCL", "SDA"]) {

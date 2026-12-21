@@ -14,8 +14,12 @@
 //! condition (the chips' read buffer); writing the seconds restarts the
 //! second. The register pointer wraps after the last register.
 //!
+//! With VCC wired (`PowerPins`) the input thresholds follow it, and below
+//! [`MIN_SUPPLY`] the chip leaves the bus and its registers cannot be reached.
+//!
 //! Verified against the DS1307 and DS3231 datasheets. Assumed: the square
-//! wave is high in the first half of each period; its temperature
+//! wave is high in the first half of each period; the time stands still while
+//! VCC is off (the coin cell that keeps it running is not modelled); its temperature
 //! conversion, aging and the module's AT24C32 EEPROM are not modelled.
 //! DS3231 alarm flags are brought up to date at each evaluation for every
 //! second since the last one (the chip sets them whatever A1IE/A2IE say, so
@@ -26,6 +30,10 @@ use super::{ChipDef, Io, IoDrive, Logic, PinKind, Timing};
 use crate::devices::params::{p, read, ModelParams, Param};
 
 const PARAMS: [Param; 3] = [p(&["START"], 1.7e9), p(&["TEMP"], 25.0), p(&["VCC"], 5.0)];
+
+/// Lowest VCC (V) for I2C, of the DS1307 (1.25 × V_BAT, typical, with the
+/// module's 3 V cell) and the DS3231.
+const MIN_SUPPLY: [f64; 2] = [3.75, 2.3];
 
 const ADDRESS: u8 = 0x68;
 const SCL: usize = 0;
@@ -564,6 +572,19 @@ impl Logic for Rtc {
             io.forecast = Some((t, changes));
         }
         io.wake = wake;
+    }
+
+    fn min_supply(&self) -> Option<f64> {
+        Some(MIN_SUPPLY[usize::from(self.ds3231)])
+    }
+
+    /// VCC lost: off the bus; the registers are kept.
+    fn reset(&mut self, t: f64) -> f64 {
+        self.bus = Bus::Idle;
+        self.sda_low = false;
+        // Every pin is sent again at the next evaluation.
+        self.due = t;
+        t
     }
 
     fn unconnected(&mut self, k: usize) {

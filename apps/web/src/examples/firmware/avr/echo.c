@@ -4,6 +4,7 @@
 #include "lib.h"
 
 int main(void) {
+    PORTD |= 1 << 0; /* pull-up on RX (PD0), so an unconnected line idles high */
     uart_init(103); /* 16 MHz / (16 * (103 + 1)) = 9615 baud, 0.2 % fast */
     uart_print(F("Echo ready\r\n"));
     for (;;) {

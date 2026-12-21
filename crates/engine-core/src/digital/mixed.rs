@@ -103,7 +103,8 @@ struct Chip {
 impl Chip {
     /// VDD and VSS nodes, if the chip's drivers follow them.
     fn rails(&self) -> Option<(Option<usize>, Option<usize>)> {
-        self.power.as_ref().and_then(|p| p.supply)
+        let power = self.power.as_ref().filter(|_| !self.logic.regulated());
+        power.and_then(|p| p.supply)
     }
 }
 
@@ -246,10 +247,11 @@ impl Mixed {
 
             let t = def.timing;
             // With a supply, drivers drive fractions of its rails and every
-            // pin's current flows through VDD and VSS.
+            // pin's current flows through VDD and VSS (not a regulated chip's).
             let rails = power
                 .vdd
                 .as_ref()
+                .filter(|_| !def.logic.regulated())
                 .map(|hi| [hi.clone(), power.vss.clone().unwrap_or_else(|| "0".into())]);
             let unit = if rails.is_some() { t.vcc } else { 1.0 };
             for (name, n) in [("RESET", &power.reset), ("ENABLE", &power.enable)] {
