@@ -1,7 +1,8 @@
 "use client";
 
-import { Activity, BookOpen, MousePointer2, MousePointerClick, Spline, Tag } from "lucide-react";
+import { BookOpen, MousePointerClick } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CanvasTools } from "./CanvasTools";
 import { GRID, type Pt } from "@/editor/geometry";
 import { emptySchematic, isEmpty, NOTHING, type Selection } from "@/editor/model";
 import { partCurrents } from "@/editor/flow";
@@ -16,15 +17,14 @@ import type { ImportedLibrary } from "@/engine/protocol";
 import { PARTS, POSITION, sliderAt, sliderValue, type Placing } from "@/parts/registry";
 import { clampMessage } from "@/engine/clamp";
 import { autoWindow } from "@/engine/live";
-import { keyTip, matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
+import { matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { BottomDock, type DockTab, type Warning } from "./BottomDock";
 import { openingTab } from "./dockTab";
 import { logicDecoder, scopeTrigger, withChannelSettings } from "./dockSettings";
 import { LogicDecoderBar, ScopeSettingsBar } from "./DockSettingsBars";
 import { LOGIC_FULL, SCOPE_FULL, toggleChannel, toggleTrace } from "./probeChannels";
 import { RotateHint } from "./RotateHint";
-import { EditorCanvas, type ProbeKey, type Tool } from "./EditorCanvas";
-import { NoteTools } from "./NoteTools";
+import { EditorCanvas, type ProbeKey, type Tool, type ZoomStep } from "./EditorCanvas";
 import { openWindow, PopOut, type PoppedWindow } from "./scope/PopOut";
 import { LogicAnalyzer, MAX_CHANNELS } from "./logic/LogicAnalyzer";
 import { logicSupply } from "./logic/analyzer";
@@ -32,7 +32,7 @@ import { SerialMonitor } from "./SerialMonitor";
 import { browserOwns, TEXT_OUTPUT_ATTR } from "./shortcuts";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { AboutDialog } from "./AboutDialog";
-import { shortcutsBlocked, useMac } from "./useKeys";
+import { shortcutsBlocked } from "./useKeys";
 import { CHANNELS, MAX_TRACES, Scope, type Trace } from "./scope/Scope";
 import { ExamplesDialog } from "./ExamplesDialog";
 import { PartsPalette } from "./PartsPalette";
@@ -40,9 +40,8 @@ import { PropertiesPanel } from "./PropertiesPanel";
 import { ShareDialog } from "./ShareDialog";
 import { SpiceLibraryDialog } from "./SpiceLibraryDialog";
 import { Toolbar } from "./Toolbar";
-import { ToolStrip } from "./ToolStrip";
 import { usePanes } from "./usePanes";
-import { EmptyState, IconButton } from "./ui";
+import { EmptyState } from "./ui";
 import { useDocument } from "./useDocument";
 import { useEngine } from "./useEngine";
 import { useLiveRun } from "./useLiveRun";
@@ -339,8 +338,11 @@ export function Workbench() {
 
   // Clipboard: each paste lands two grid steps further from the copied parts.
   const clip = useRef<{ clip: Clip; pastes: number } | null>(null);
+  const [canPaste, setCanPaste] = useState(false);
   const copySelection = useCallback(() => {
-    if (!isEmpty(liveSelection)) clip.current = { clip: copy(doc, liveSelection), pastes: 0 };
+    if (isEmpty(liveSelection)) return;
+    clip.current = { clip: copy(doc, liveSelection), pastes: 0 };
+    setCanPaste(true);
   }, [doc, liveSelection]);
   const pasteClip = useCallback(() => {
     const c = clip.current;
@@ -368,6 +370,15 @@ export function Workbench() {
     setSelection(NOTHING);
   }, [edit, liveSelection]);
 
+  const cutSelection = () => {
+    copySelection();
+    deleteSelection();
+  };
+  const duplicateSelection = () => {
+    copySelection();
+    pasteClip();
+  };
+
   const rotateSelection = useCallback(() => {
     if (!isEmpty(liveSelection)) edit({ type: "rotate", selection: liveSelection });
   }, [edit, liveSelection]);
@@ -384,6 +395,7 @@ export function Workbench() {
   // Space tap: Run when stopped, else pause or resume.
   const runPause = () => (running ? live.togglePause() : ready && setRunning(true));
   const fileInput = useRef<HTMLInputElement>(null);
+  const zoom = useRef<(step: ZoomStep) => void>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -426,15 +438,9 @@ export function Workbench() {
       undo,
       redo,
       copy: copySelection,
-      cut: () => {
-        copySelection();
-        deleteSelection();
-      },
+      cut: cutSelection,
       paste: pasteClip,
-      duplicate: () => {
-        copySelection();
-        pasteClip();
-      },
+      duplicate: duplicateSelection,
       selectAll: () =>
         setSelection({
           parts: doc.parts.map((p) => p.id),
@@ -545,28 +551,6 @@ export function Workbench() {
   const side =
     "absolute inset-y-0 z-20 w-72 max-w-[85vw] bg-panel shadow-xl transition-transform wide:static wide:z-auto wide:translate-x-0 wide:shadow-none";
 
-  // The editing tools live in the movable strip over the canvas.
-  const editTools = (
-    <EditTools
-      tool={placing ? null : tool}
-      labelPlacing={placing?.kind === "label"}
-      onTool={(t) => {
-        setPlacing(null);
-        setTool(t);
-      }}
-      onLabel={() => pick({ kind: "label" })}
-      notes={
-        <NoteTools
-          active={!placing && tool !== "select" && tool !== "wire" && tool !== "probe" ? tool : null}
-          onPick={(kind) => {
-            setPlacing(null);
-            setTool(kind);
-          }}
-        />
-      }
-    />
-  );
-
   return (
     <div className="flex h-full flex-col">
       <Toolbar
@@ -607,6 +591,13 @@ export function Workbench() {
         }
         onUndo={undo}
         onRedo={redo}
+        hasSelection={!isEmpty(liveSelection)}
+        canPaste={canPaste}
+        onCopy={copySelection}
+        onCut={cutSelection}
+        onPaste={pasteClip}
+        onDelete={deleteSelection}
+        onZoom={(step) => zoom.current?.(step)}
         onToggleRun={toggleRun}
         onToggleTheme={theme.toggle}
         // Wide screens show or hide the side panels; narrow ones open them as drawers.
@@ -645,6 +636,7 @@ export function Workbench() {
             onProbe={probe}
             markers={markers}
             onSpaceTap={runPause}
+            zoomRef={zoom}
           />
           {/* Only while selecting: any other tool needs the whole canvas for its clicks. */}
           {doc.parts.length + doc.wires.length + (doc.notes?.length ?? 0) === 0 &&
@@ -666,15 +658,18 @@ export function Workbench() {
                 Drop parts here, or pick one and click the canvas.
               </EmptyState>
             )}
-          <ToolStrip
-            tools={editTools}
+          <CanvasTools
+            tool={placing ? null : tool}
+            labelPlacing={placing?.kind === "label"}
+            onTool={(t) => {
+              setPlacing(null);
+              setTool(t);
+            }}
+            onLabel={() => pick({ kind: "label" })}
             hasSelection={!isEmpty(liveSelection)}
             canRotate={!isEmpty(liveSelection) || !!placing}
             onRotate={rotateOrTurn}
-            onDuplicate={() => {
-              copySelection();
-              pasteClip();
-            }}
+            onDuplicate={duplicateSelection}
             onDelete={deleteSelection}
           />
         </main>
@@ -741,61 +736,5 @@ export function Workbench() {
         </PopOut>
       )}
     </div>
-  );
-}
-
-/** Select, wire, net label, probe and the note tools. */
-function EditTools(p: {
-  tool: Tool | null;
-  labelPlacing: boolean;
-  onTool(t: Tool): void;
-  onLabel(): void;
-  /** The note tools button. */
-  notes: React.ReactNode;
-}) {
-  const mac = useMac();
-  // Labels stay as they are (tests and screen readers find the buttons by them); keys go in the tooltip.
-  const keys = (id: ShortcutId, name: string) => keyTip(id, name, mac);
-  return (
-    <>
-      <IconButton
-        label="Select (Esc)"
-        title="Select (V, Esc)"
-        aria-keyshortcuts="V Escape"
-        shape="tile"
-        active={p.tool === "select"}
-        onClick={() => p.onTool("select")}
-      >
-        <MousePointer2 size={16} />
-      </IconButton>
-      <IconButton
-        label="Wire (W)"
-        {...keys("wire", "Wire")}
-        shape="tile"
-        active={p.tool === "wire"}
-        onClick={() => p.onTool("wire")}
-      >
-        <Spline size={16} />
-      </IconButton>
-      <IconButton
-        label="Net label"
-        {...keys("label", "Net label")}
-        shape="tile"
-        active={p.labelPlacing}
-        onClick={p.onLabel}
-      >
-        <Tag size={16} />
-      </IconButton>
-      <IconButton
-        label="Probe (P)"
-        {...keys("probe", "Probe")}
-        shape="tile"
-        active={p.tool === "probe"}
-        onClick={() => p.onTool("probe")}
-      >
-        <Activity size={16} />
-      </IconButton>
-      {p.notes}
-    </>
   );
 }

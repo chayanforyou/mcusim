@@ -1,14 +1,15 @@
 "use client";
 
-import { Cpu, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Cpu, Pause, Play, SlidersHorizontal, Table2, Trash2, X } from "lucide-react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TraceBuffer } from "@/engine/trace";
 import { formatSI } from "@/lib/units";
 import { niceStep, DIVS_X } from "../scope/view";
 import { DockEmpty } from "../DockEmpty";
 import { IconButton } from "../ui";
 import { useZoomGestures } from "../scope/useZoomGestures";
-import { useViewHost } from "../scope/viewHost";
+import { useViewHost, ViewHost } from "../scope/viewHost";
+import { useSize } from "../scope/useSize";
 import { GROUND_NET } from "@/editor/netlist";
 import type { Annotation } from "@/lib/decoders";
 import {
@@ -49,8 +50,12 @@ export interface LogicAnalyzerProps {
   settings?: ReactNode;
 }
 
+/** Channel row height; in a window the rows grow to fill it, up to `MAX_ROW`. */
 const ROW = 26;
+const MAX_ROW = 72;
 const LEFT = 8;
+/** From this width on, an analyzer in a window shows its measurements beside the traces. */
+const WIDE = 720;
 /** Stats refresh this often (ms); the plot redraws on every chunk. */
 const STATS_MS = 250;
 const TIME_DIVS: number[] = [];
@@ -63,6 +68,10 @@ interface Summary {
   notes: Annotation[];
 }
 
+/** Row height that spreads `n` channels over `height` pixels. */
+const rowHeight = (height: number, n: number) =>
+  Math.min(MAX_ROW, Math.max(ROW, Math.floor((height - 2) / Math.max(1, n))));
+
 /** Logic analyzer over the live run's net voltages. */
 export function LogicAnalyzer(p: LogicAnalyzerProps) {
   const [ownTh, setOwnTh] = useState<Thresholds | null>(null);
@@ -73,13 +82,22 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   const [div, setDiv] = useState<number | null>(null);
   const [heldEnd, setHeldEnd] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  /** Measurements shown or hidden by the user; null: by the room there is. */
+  const [measures, setMeasures] = useState<boolean | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const { width } = useSize(root);
+  const area = useRef<HTMLDivElement>(null);
+  const { height } = useSize(area);
   const [summary, setSummary] = useState<Summary>({ stats: {}, levels: [], notes: [] });
   const canvas = useRef<HTMLCanvasElement>(null);
   const perDiv = div ?? niceStep(p.span / DIVS_X);
 
-  const state = useRef({ ...p, th, perDiv, heldEnd });
+  const hosted = useContext(ViewHost) !== null;
+  const row = hosted ? ROW : rowHeight(height, p.channels.length);
+
+  const state = useRef({ ...p, th, perDiv, heldEnd, row });
   useEffect(() => {
-    state.current = { ...p, th, perDiv, heldEnd };
+    state.current = { ...p, th, perDiv, heldEnd, row };
   });
 
   useEffect(() => {
@@ -90,7 +108,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
     const draw = () => {
       frame = 0;
       const s = state.current;
-      const result = render(el, view, s.buffer, s.channels, s.th, s.perDiv, s.heldEnd, s.decode);
+      const result = render(el, view, s.buffer, s.channels, s.th, s.perDiv, s.heldEnd, s.row, s.decode);
       const now = view.performance.now();
       if (now - lastStats > STATS_MS) {
         lastStats = now;
@@ -114,10 +132,12 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
     const view = canvas.current!.ownerDocument.defaultView!;
     const id = view.requestAnimationFrame(() => {
       const s = state.current;
-      setSummary(render(canvas.current!, view, s.buffer, s.channels, s.th, s.perDiv, s.heldEnd, s.decode));
+      setSummary(
+        render(canvas.current!, view, s.buffer, s.channels, s.th, s.perDiv, s.heldEnd, s.row, s.decode),
+      );
     });
     return () => view.cancelAnimationFrame(id);
-  }, [perDiv, heldEnd, th, p.channels, p.decode]);
+  }, [perDiv, heldEnd, th, row, p.channels, p.decode]);
 
   const zoom = (dir: 1 | -1, at = 0.5) => {
     const next = dir > 0 ? niceStep(perDiv * 1.01) : niceStep(perDiv / 2.6);
@@ -132,12 +152,15 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   // Ctrl/⌘ + wheel or a pinch changes the time per division (the wheel alone scrolls the rows).
   useZoomGestures(canvas, zoom);
   // In the dock, hold and zoom live in the dock's bar.
-  const hosted = useViewHost({
+  useViewHost({
     held: heldEnd !== null,
     setHeld: (on) => setHeldEnd(on ? p.buffer.end : null),
     zoom,
     fit: () => setDiv(null),
   });
+
+  // In a narrow window the traces come first: only the levels stay beside them.
+  const showMeasures = measures ?? (hosted || width >= WIDE);
 
   const bus = busValue(summary.levels);
   const free = (p.nets ?? []).filter((n) => !p.channels.includes(n));
@@ -161,7 +184,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1">
+    <div ref={root} className="flex h-full min-h-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1.5">
         {p.onAdd && (
           <select
@@ -213,6 +236,11 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
               {heldEnd !== null ? <Play size={15} /> : <Pause size={15} />}
             </IconButton>
           )}
+          {!hosted && p.channels.length > 0 && (
+            <IconButton label="Measurements" active={showMeasures} onClick={() => setMeasures(!showMeasures)}>
+              <Table2 size={15} />
+            </IconButton>
+          )}
           {p.settings && (
             <IconButton
               label="Protocol decoder"
@@ -230,12 +258,12 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
         </div>
       </div>
       {showSettings && p.settings}
-      <div className="flex min-h-0 flex-1 gap-2 overflow-y-auto">
+      <div ref={area} className="flex min-h-0 flex-1 gap-2 overflow-y-auto">
         <ul className="shrink-0 pt-px font-mono text-xs" aria-label="Logic channels">
           {p.channels.map((n, k) => (
             <li
               key={`${k}:${n}`}
-              style={{ height: ROW }}
+              style={{ height: row }}
               className="flex items-center gap-1"
               data-channel={n}
             >
@@ -261,7 +289,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
             </li>
           ))}
         </ul>
-        <div className="relative min-w-0 flex-1" style={{ minHeight: Math.max(ROW * p.channels.length, 64) }}>
+        <div className="relative min-w-0 flex-1" style={{ minHeight: Math.max(row * p.channels.length, 64) }}>
           <canvas
             ref={canvas}
             data-testid="logic"
@@ -283,15 +311,21 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
                 const s = summary.stats[n];
                 const level = summary.levels[k];
                 return (
-                  <tr key={`${k}:${n}`} style={{ height: ROW }} data-channel={n}>
+                  <tr key={`${k}:${n}`} style={{ height: row }} data-channel={n}>
                     <td className="px-1 text-center" data-level={level === null ? "?" : level ? 1 : 0}>
                       {level === null ? "?" : level ? "1" : "0"}
                     </td>
-                    <td className="px-1 text-right">{s?.freq ? formatSI(s.freq, "Hz", 3) : "–"}</td>
-                    <td className="px-1 text-right">
-                      {s?.duty !== null && s ? `${(100 * s.duty).toFixed(1)} %` : "–"}
-                    </td>
-                    <td className="px-1 text-right text-muted">{s ? `↑${s.rising} ↓${s.falling}` : ""}</td>
+                    {showMeasures && (
+                      <>
+                        <td className="px-1 text-right">{s?.freq ? formatSI(s.freq, "Hz", 3) : "–"}</td>
+                        <td className="px-1 text-right">
+                          {s?.duty !== null && s ? `${(100 * s.duty).toFixed(1)} %` : "–"}
+                        </td>
+                        <td className="px-1 text-right text-muted">
+                          {s ? `↑${s.rising} ↓${s.falling}` : ""}
+                        </td>
+                      </>
+                    )}
                   </tr>
                 );
               })}
@@ -321,6 +355,7 @@ function render(
   th: Thresholds,
   perDiv: number,
   heldEnd: number | null,
+  row: number,
   decode?: LogicAnalyzerProps["decode"],
 ): Summary {
   const dpr = view.devicePixelRatio || 1;
@@ -363,7 +398,7 @@ function render(
     const d = digital[k];
     stats[net] = edgeStats(d, Math.max(t0, buffer.start), t1);
     levels.push(levelAt(d, t1));
-    const [hi, lo] = [k * ROW + 5, k * ROW + ROW - 5];
+    const [hi, lo] = [k * row + 5, k * row + row - 5];
     ctx.strokeStyle = color("--probe-logic");
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -386,7 +421,7 @@ function render(
     ctx.stroke();
   });
   const notes = decode && buffer.length > 0 ? decode(digital, Math.max(t0, buffer.start), t1) : [];
-  drawNotes(ctx, notes, x, color);
+  drawNotes(ctx, notes, row, x, color);
   return { stats, levels, notes };
 }
 
@@ -394,6 +429,7 @@ function render(
 function drawNotes(
   ctx: CanvasRenderingContext2D,
   notes: Annotation[],
+  row: number,
   x: (t: number) => number,
   color: (name: string) => string,
 ) {
@@ -401,18 +437,18 @@ function drawNotes(
   ctx.textBaseline = "middle";
   for (const n of notes) {
     const [a, b] = [x(n.t0), Math.max(x(n.t1), x(n.t0) + 2)];
-    const top = n.row * ROW + 3;
+    const top = n.row * row + 3;
     const fill = n.error ? color("--danger") || "#c0392b" : color("--accent");
     ctx.globalAlpha = 0.18;
     ctx.fillStyle = fill;
-    ctx.fillRect(a, top, b - a, ROW - 6);
+    ctx.fillRect(a, top, b - a, row - 6);
     ctx.globalAlpha = 1;
     ctx.strokeStyle = fill;
     ctx.lineWidth = 1;
-    ctx.strokeRect(a + 0.5, top + 0.5, b - a - 1, ROW - 7);
+    ctx.strokeRect(a + 0.5, top + 0.5, b - a - 1, row - 7);
     // The label only where it fits (or for instants, beside the mark).
     const w = ctx.measureText(n.text).width;
-    const mid = top + (ROW - 6) / 2;
+    const mid = top + (row - 6) / 2;
     const tx = b - a > w + 6 ? (a + b) / 2 - w / 2 : n.t0 === n.t1 ? b + 2 : null;
     if (tx === null) continue;
     // On a plate of the background, so the waveform under it does not garble it.

@@ -3,7 +3,8 @@
 import { RotateCcw, RotateCw, SlidersHorizontal, Spline, SquareDashed, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { key } from "@/editor/geometry";
-import { NOTHING, onlyPart, onlyWire, type Part, type Schematic, type Selection } from "@/editor/model";
+import { selectedRun } from "@/editor/wireRun";
+import { NOTHING, onlyPart, type Part, type Schematic, type Selection } from "@/editor/model";
 import type { Connectivity } from "@/editor/netlist";
 import { canRename, type Edit } from "@/editor/ops";
 import type { ElementSpec, ImportedLibrary } from "@/engine/protocol";
@@ -53,9 +54,11 @@ export function PropertiesPanel({ doc, conn, lib, selection, live, onEdit, onSel
   const count = selection.parts.length + selection.wires.length + (selection.notes?.length ?? 0);
   const note = count === 1 ? doc.notes?.find((n) => n.id === selection.notes?.[0]) : undefined;
   const part = count === 1 ? doc.parts.find((p) => p.id === selection.parts[0]) : undefined;
-  const wire = count === 1 ? doc.wires.find((w) => w.id === selection.wires[0]) : undefined;
+  // A wire is one thing however many corners it has.
+  const run = selectedRun(doc, selection);
+  const wire = run && doc.wires.find((w) => w.id === run.ids[0]);
 
-  if (count > 1) {
+  if (count > 1 && !run) {
     return (
       <Panel>
         <PanelTitle icon={<SquareDashed size={16} />}>Selection</PanelTitle>
@@ -130,7 +133,7 @@ export function PropertiesPanel({ doc, conn, lib, selection, live, onEdit, onSel
           <Rows rows={rows} mono />
           <DeleteButton
             onClick={() => {
-              onEdit({ type: "delete", selection: onlyWire(wire.id) });
+              onEdit({ type: "delete", selection });
               onSelect(NOTHING);
             }}
           />

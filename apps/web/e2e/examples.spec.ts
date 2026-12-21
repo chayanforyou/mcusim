@@ -126,11 +126,15 @@ test("an example opens filling the canvas, with its probes on the scope", async 
 
   // Fitted: the drawing reaches within a small margin of the free canvas's limiting side.
   const canvas = (await page.getByTestId("canvas").boundingBox())!;
-  // Floating chrome: the tool strip at the top, the zoom buttons at the bottom.
+  // Floating chrome: the tool panels at the top right.
   const chrome = await page
     .locator("[data-canvas-chrome]")
-    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]));
-  const [stripBottom, zoomTop] = [Math.min(...chrome.map((c) => c[1])), Math.max(...chrome.map((c) => c[0]))];
+    .evaluateAll((els) =>
+      els.filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().bottom),
+    );
+  // Wiring's bottom; Drawing, a column down the right edge, takes width instead.
+  const panelBottom = Math.min(...chrome);
+  const canvasBottom = canvas.y + canvas.height;
   const boxes = await page
     .locator("[data-part], [data-note]")
     .evaluateAll((els) =>
@@ -138,11 +142,11 @@ test("an example opens filling the canvas, with its probes on the scope", async 
     );
   const [top, bottom] = [Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[3]))];
   const [left, right] = [Math.min(...boxes.map((b) => b[0])), Math.max(...boxes.map((b) => b[2]))];
-  expect(top).toBeGreaterThan(stripBottom);
+  expect(top).toBeGreaterThan(panelBottom);
   expect(left).toBeGreaterThan(canvas.x);
   expect(right).toBeLessThan(canvas.x + canvas.width);
-  expect(bottom).toBeLessThan(zoomTop);
-  const free = { w: canvas.width, h: zoomTop - stripBottom };
+  expect(bottom).toBeLessThan(canvasBottom);
+  const free = { w: canvas.width, h: canvasBottom - panelBottom };
   expect(Math.max((right - left) / free.w, (bottom - top) / free.h)).toBeGreaterThan(0.75);
 
   // Another example without probes starts with an empty scope (nothing carried over).

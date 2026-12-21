@@ -157,7 +157,6 @@ export const NOTHING: Selection = { parts: [], wires: [] };
 export const isEmpty = (s: Selection) => s.parts.length === 0 && s.wires.length === 0 && !s.notes?.length;
 export const onlyNote = (id: string): Selection => ({ parts: [], wires: [], notes: [id] });
 export const onlyPart = (id: string): Selection => ({ parts: [id], wires: [] });
-export const onlyWire = (id: string): Selection => ({ parts: [], wires: [id] });
 
 export const emptySchematic = (name = "untitled.mcusim"): Schematic => ({
   version: 1,

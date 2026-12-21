@@ -2,6 +2,8 @@
 
 import {
   BookOpen,
+  ClipboardPaste,
+  Copy,
   FileInput,
   FilePlus,
   FileText,
@@ -10,6 +12,7 @@ import {
   ImageDown,
   Info,
   Keyboard,
+  Maximize,
   Moon,
   PanelLeft,
   PanelRight,
@@ -17,23 +20,30 @@ import {
   Play,
   Redo2,
   Save,
+  Scissors,
   Share2,
   Square,
   StepForward,
   Sun,
+  Trash2,
+  TriangleAlert,
   Undo2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState } from "react";
 import { MAX_SPEED, SPEEDS, speedLabel } from "@/engine/live";
 import { EXPORT_FORMATS, EXPORT_HINTS, type ExportFormat } from "@/lib/export/files";
 import { bareName, renamed } from "@/lib/fileName";
-import { keyHint, keyTip } from "@/lib/shortcuts";
+import { keyHint, keyTip, type ShortcutId } from "@/lib/shortcuts";
 import { formatSI } from "@/lib/units";
 import { Logo } from "./Logo";
 import { Menu, type MenuEntry } from "./Menu";
 import { IconButton } from "./ui";
 import type { EngineStatus } from "./useEngine";
 import { useMac } from "./useKeys";
+import { useMedia } from "./useMedia";
+import type { ZoomStep } from "./EditorCanvas";
 
 /** State of the live run shown in the toolbar. */
 export interface RunState {
@@ -59,6 +69,10 @@ interface Props {
   dark: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  /** Something is selected: it can be copied, cut and deleted. */
+  hasSelection: boolean;
+  /** Something was copied. */
+  canPaste: boolean;
   onRename(name: string): void;
   onNew(): void;
   onOpen(file: File): void;
@@ -80,6 +94,11 @@ interface Props {
   onExport(format: ExportFormat): void;
   onUndo(): void;
   onRedo(): void;
+  onCopy(): void;
+  onCut(): void;
+  onPaste(): void;
+  onDelete(): void;
+  onZoom(step: ZoomStep): void;
   onToggleRun(): void;
   onToggleTheme(): void;
   onTogglePalette(): void;
@@ -91,18 +110,12 @@ interface Props {
 
 /** Below Tailwind's `sm`: phones held upright. */
 const NARROW = "(max-width: 639px)";
-const isNarrow = () => matchMedia(NARROW).matches;
-const subscribeNarrow = (cb: () => void) => {
-  const m = matchMedia(NARROW);
-  m.addEventListener("change", cb);
-  return () => m.removeEventListener("change", cb);
-};
 
 export function Toolbar(p: Props) {
   const own = useRef<HTMLInputElement>(null);
   const file = p.fileInput ?? own;
   const mac = useMac();
-  const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
+  const narrow = useMedia(NARROW);
   const fileMenu: MenuEntry[] = [
     { label: "New", icon: FilePlus, run: p.onNew },
     { label: "Open", icon: FolderOpen, hint: keyHint("open", mac), run: () => file.current?.click() },
@@ -131,9 +144,10 @@ export function Toolbar(p: Props) {
       : []),
   ];
   return (
-    // Three columns from lg up, so the run controls sit in the window's true centre whatever
-    // the side groups hold; narrower, the groups flow in a row with the run controls between.
-    <header className="relative z-30 flex h-12 items-center gap-1 border-b border-line bg-chrome px-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+    // With room for the editing buttons they sit at the left and the simulation's at the right.
+    // Below that, three columns from lg up centre the run controls in the window; narrower, the
+    // groups flow in a row with the run controls between.
+    <header className="relative z-30 flex h-12 items-center gap-1 border-b border-line bg-chrome px-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] roomy:flex">
       <div className="flex min-w-0 items-center gap-1">
         {/* Only where the palette is a drawer; on wide screens it is always shown. */}
         <IconButton
@@ -145,7 +159,7 @@ export function Toolbar(p: Props) {
         >
           <PanelLeft size={18} />
         </IconButton>
-        <Logo className="mr-2 hidden shrink-0 lg:flex" />
+        <Logo className="mr-2 hidden shrink-0 min-[1200px]:flex" />
         {/* The icon opens the file menu; the name beside it is edited in place. */}
         <div className="flex min-w-0 items-center rounded-full hover:bg-raised">
           <Menu
@@ -192,24 +206,13 @@ export function Toolbar(p: Props) {
         >
           <Redo2 size={17} />
         </IconButton>
+        <EditButtons {...p} />
       </div>
 
-      <div className="mx-auto flex items-center gap-1 pl-1 lg:mx-0 lg:pl-0">
+      <div className="mx-auto flex items-center gap-1 pl-1 lg:mx-0 lg:pl-0 roomy:ml-auto">
         <RunControls {...p} />
-        {p.running && (
-          <span
-            data-testid="sim-time"
-            title={
-              p.run.ratio < 0.9
-                ? "Running slower than requested: the circuit needs more CPU"
-                : "Simulated time"
-            }
-            className={`w-20 font-mono text-xs whitespace-nowrap tabular-nums ${p.run.ratio < 0.9 ? "text-danger" : "text-muted"}`}
-          >
-            {p.run.time === null ? "…" : `t = ${formatSI(p.run.time, "s", 3)}`}
-          </span>
-        )}
-        <SpeedMenu speed={p.run.speed} auto={p.run.autoSpeed} onSpeed={p.onSpeed} />
+        <SpeedMenu run={p.run} running={p.running} onSpeed={p.onSpeed} />
+        <span className="mx-1 hidden h-5 w-px bg-line roomy:block" />
       </div>
 
       <div className="flex items-center justify-end gap-1">
@@ -240,48 +243,53 @@ export function Toolbar(p: Props) {
   );
 }
 
+/** Clipboard, delete and zoom, where the toolbar has room (`ROOMY`). */
+function EditButtons(p: Props) {
+  const mac = useMac();
+  const button = (id: ShortcutId, name: string, icon: React.ReactNode, run: () => void, enabled = true) => (
+    <IconButton label={name} {...keyTip(id, name, mac)} className="size-8" disabled={!enabled} onClick={run}>
+      {icon}
+    </IconButton>
+  );
+  return (
+    <div className="hidden items-center gap-0.5 roomy:flex">
+      {button("copy", "Copy", <Copy size={16} />, p.onCopy, p.hasSelection)}
+      {button("cut", "Cut", <Scissors size={16} />, p.onCut, p.hasSelection)}
+      {button("paste", "Paste", <ClipboardPaste size={16} />, p.onPaste, p.canPaste)}
+      {button("delete", "Delete", <Trash2 size={16} />, p.onDelete, p.hasSelection)}
+      <span className="mx-1 h-5 w-px bg-line" />
+      {button("zoomOut", "Zoom out", <ZoomOut size={16} />, () => p.onZoom("out"))}
+      {button("zoomIn", "Zoom in", <ZoomIn size={16} />, () => p.onZoom("in"))}
+      {button("fit", "Fit to view", <Maximize size={16} />, () => p.onZoom("fit"))}
+    </div>
+  );
+}
+
 const runButton =
   "size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40";
 
 /**
- * Run, pause / resume, step and stop. A button that does nothing in the current state looks
- * dimmed but stays focusable (`aria-disabled`), so focus is not lost when the state flips.
+ * One button that runs, pauses and resumes, then step and stop. Step and stop look dimmed when they
+ * can do nothing but stay focusable (`aria-disabled`), so focus is not lost when the state flips.
  */
 function RunControls(p: Props) {
-  const canRun = p.engine.state === "ready";
+  const live = p.running && !p.run.paused;
   const canStep = p.running && p.run.paused;
   const mac = useMac();
-  const space = keyHint("runPause", mac);
+  const action = live ? "Pause" : p.running ? "Resume" : "Run";
   return (
     <div className="flex items-center gap-0.5">
       <button
         type="button"
-        aria-label="Run"
-        title={p.running ? "Running" : `Run (${space})`}
+        aria-label={action}
+        title={`${action} (${keyHint("runPause", mac)})`}
         aria-keyshortcuts="Space"
-        onClick={() => !p.running && p.onToggleRun()}
-        disabled={!canRun && !p.running}
-        aria-disabled={p.running || undefined}
-        className={`${runButton} grid text-go ${p.running ? "cursor-default bg-raised" : "hover:bg-raised"}`}
+        onClick={p.running ? p.onTogglePause : p.onToggleRun}
+        disabled={p.engine.state !== "ready" && !p.running}
+        className={`${runButton} grid text-go ${p.running ? "bg-raised" : "hover:bg-raised"}`}
       >
-        <Play
-          size={18}
-          fill={p.running ? "currentColor" : "none"}
-          className={p.running && !p.run.paused ? "animate-pulse" : ""}
-        />
+        {live ? <Pause size={18} fill="currentColor" /> : <Play size={18} />}
       </button>
-      {p.running && (
-        <IconButton
-          label={p.run.paused ? "Resume" : "Pause"}
-          title={`${p.run.paused ? "Resume" : "Pause"} (${space})`}
-          aria-keyshortcuts="Space"
-          active={p.run.paused}
-          className="size-8"
-          onClick={p.onTogglePause}
-        >
-          {p.run.paused ? <Play size={16} /> : <Pause size={16} />}
-        </IconButton>
-      )}
       <button
         type="button"
         aria-label="Step"
@@ -308,16 +316,33 @@ function RunControls(p: Props) {
   );
 }
 
-/** Simulated seconds per real second: automatic (from the circuit's sources), a fixed one, or max. */
+/** Below this fraction of the requested speed a run counts as slow. */
+const SLOW = 0.9;
+
+/**
+ * Simulated seconds per real second: automatic (from the circuit's sources), a fixed one, or max.
+ * While running, its button shows the simulated time and the speed; a run that cannot keep up
+ * shows the speed it reaches, with a warning.
+ */
 function SpeedMenu({
-  speed,
-  auto,
+  run,
+  running,
   onSpeed,
 }: {
-  speed: number;
-  auto: boolean;
+  run: RunState;
+  running: boolean;
   onSpeed(s: number | null): void;
 }) {
+  const { speed, autoSpeed: auto } = run;
+  const slow = running && run.ratio < SLOW;
+  const time = run.time === null ? "…" : formatSI(run.time, "s", 3);
+  const reached = slow ? `${formatSI(speed * run.ratio, "s", 2)}/s` : speedLabel(speed);
+  const Icon = slow ? TriangleAlert : Gauge;
+  const title = !running
+    ? "Simulated time per real second"
+    : slow
+      ? `Simulated time ${time}. Running at ${reached} instead of ${speedLabel(speed)}: the circuit needs more CPU`
+      : `Simulated time ${time}, running at ${reached}`;
   const choice = (s: number): MenuEntry => ({
     label: speedLabel(s),
     checked: !auto && speed === s,
@@ -326,7 +351,8 @@ function SpeedMenu({
   return (
     <Menu
       label="Simulation speed"
-      className="hidden sm:block"
+      // Phones held upright have room for the running time only.
+      className={running ? "" : "hidden sm:block"}
       menuClassName="left-1/2 -translate-x-1/2 max-h-[min(26rem,70vh)] overflow-y-auto"
       entries={[
         {
@@ -345,11 +371,24 @@ function SpeedMenu({
           {...t}
           type="button"
           aria-label="Simulation speed"
-          title="Simulated time per real second"
-          className="flex h-8 items-center gap-1.5 rounded-full bg-raised/60 px-3 font-mono whitespace-nowrap text-xs text-fg hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent"
+          title={title}
+          // One width in every state, so starting a run moves nothing beside it.
+          className={`flex h-8 items-center justify-center gap-1.5 rounded-full bg-raised/60 px-3 font-mono text-xs whitespace-nowrap tabular-nums hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-46 ${slow ? "text-danger" : "text-fg"}`}
         >
-          <Gauge size={15} className="text-muted" aria-hidden />
-          {auto ? `Auto · ${speedLabel(speed)}` : speedLabel(speed)}
+          <Icon size={15} className={slow ? "" : "text-muted"} aria-hidden />
+          {running ? (
+            <>
+              <span data-testid="sim-time" className="w-[7ch] text-right">
+                {time}
+              </span>
+              <span className="hidden h-3.5 w-px bg-line sm:block" />
+              <span className="hidden min-w-[8ch] text-left sm:block">{reached}</span>
+            </>
+          ) : auto ? (
+            `Auto · ${speedLabel(speed)}`
+          ) : (
+            speedLabel(speed)
+          )}
         </button>
       )}
     />
@@ -371,7 +410,7 @@ function FileName({ name, onRename }: { name: string; onRename(n: string): void 
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      className="w-24 min-w-16 shrink truncate rounded-full bg-transparent px-2 py-1 font-mono text-sm text-muted outline-none hover:bg-raised focus:bg-raised focus:text-fg sm:w-40"
+      className="w-24 min-w-16 shrink truncate rounded-full bg-transparent px-2 py-1 font-mono text-sm text-muted outline-none hover:bg-raised focus:bg-raised focus:text-fg sm:w-40 roomy:max-xl:w-24"
     />
   );
 }

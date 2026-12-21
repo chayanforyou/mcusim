@@ -6,7 +6,8 @@
  *    (a pin, another wire's end, a wire passing through), so connectivity
  *    never changes.
  * 2. Dead-end stubs left behind by a drag are removed: a wire whose end sits
- *    on a point the drag touched and connects to nothing else.
+ *    on a point the drag touched and connects to nothing else. One that
+ *    something joins along the way is only shortened to that point.
  */
 import { eq, key, onSegmentInterior, type Pt } from "./geometry";
 import type { Wire } from "./model";
@@ -73,7 +74,13 @@ function pruneStubs(segs: Seg[], pins: Pt[], touched: Set<string>): Seg[] {
     for (const s of live) {
       const end = [0, 1].find((i) => touched.has(key(s[i])) && free(s[i], s));
       if (end === undefined) continue;
-      live = live.filter((x) => x !== s);
+      // Keep the part of it up to the nearest pin or wire end on it (a label, a T-junction).
+      const [tip, kept] = [s[end], s[1 - end]];
+      const far = (p: Pt) => Math.abs(p[0] - tip[0]) + Math.abs(p[1] - tip[1]);
+      const on = [...pins, ...live.flat()]
+        .filter((p) => onSegmentInterior(p, s[0], s[1]))
+        .sort((p, q) => far(p) - far(q))[0];
+      live = live.flatMap((x) => (x !== s ? [x] : on ? [(end === 0 ? [on, kept] : [kept, on]) as Seg] : []));
       changed = true;
       break;
     }

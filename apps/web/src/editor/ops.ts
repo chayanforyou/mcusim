@@ -3,7 +3,7 @@
  * undo/redo (history.ts) and autosave work on whole snapshots.
  */
 import { defaultParams, ownParams, PARTS, type PartKind } from "@/parts/registry";
-import { add, eq, key, onSegmentInterior, rotate, route, snap, type Pt, type Rot } from "./geometry";
+import { add, eq, key, onSegmentInterior, rotate, snap, type Pt, type Rot } from "./geometry";
 import { nextId } from "./ids";
 import type {
   LogicSettings,
@@ -17,6 +17,8 @@ import type {
 } from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { moveNote, nextNoteId } from "./notes";
+import { routeClear, type Seg } from "./router";
+import { reshapeRun, wireRun, type RunHandle } from "./wireRun";
 import { cleanWires } from "./wires";
 
 export { nextId };
@@ -32,6 +34,8 @@ export type Edit =
   | { type: "addPart"; kind: PartKind; at: Pt; model?: string; rot?: Rot }
   | { type: "move"; selection: Selection; delta: Pt }
   | { type: "rotate"; selection: Selection }
+  /** Move a handle of the wire run that wire `id` belongs to (wireRun.ts). */
+  | { type: "reshapeWire"; id: string; handle: RunHandle; delta: Pt }
   | { type: "addWires"; segments: [Pt, Pt][] }
   | { type: "delete"; selection: Selection }
   | { type: "paste"; clip: Clip; delta: Pt }
@@ -66,38 +70,28 @@ const mapPart = (s: Schematic, id: string, f: (p: Part) => Part): Schematic => (
 });
 
 const allPins = (parts: Part[]) => parts.flatMap(pinPositions);
-const isOrthogonal = (a: Pt, b: Pt) => a[0] === b[0] || a[1] === b[1];
 /** Single-pin parts (ground, net label) ride along when their pin point moves. */
 const isTag = (p: Part) => PARTS[p.kind].ground === true || PARTS[p.kind].netLabel === true;
 
-/** Positive-length collinear overlap between two orthogonal segments. */
-function overlaps([a, b]: [Pt, Pt], [c, d]: [Pt, Pt]): boolean {
-  const h = a[1] === b[1];
-  if (h !== (c[1] === d[1]) || (h ? a[1] !== c[1] : a[0] !== c[0])) return false;
-  const i = h ? 0 : 1;
-  const lo = Math.max(Math.min(a[i], b[i]), Math.min(c[i], d[i]));
-  const hi = Math.min(Math.max(a[i], b[i]), Math.max(c[i], d[i]));
-  return hi > lo;
+/** The box around a part's pins, as a list: empty for a part with fewer than two. */
+function pinBox(p: Part): Seg[] {
+  const pins = pinPositions(p);
+  if (pins.length < 2) return [];
+  const [xs, ys] = [pins.map((q) => q[0]), pins.map((q) => q[1])];
+  return [
+    [
+      [Math.min(...xs), Math.min(...ys)],
+      [Math.max(...xs), Math.max(...ys)],
+    ],
+  ];
 }
 
-/**
- * Orthogonal path from `a` to `b` (straight if aligned, else an L with either
- * corner) that makes no new connection: it passes no `points` (other nets'
- * pins and wire ends, moved part bodies), its corner lands on none of the
- * `others` (other nets' wires), and it runs along none of them. Undefined if
- * every option would.
- */
-function reroute(a: Pt, b: Pt, points: Pt[], others: [Pt, Pt][]): [Pt, Pt][] | undefined {
-  const options = isOrthogonal(a, b) ? [route(a, b)] : [route(a, b), route(a, b, true)];
-  const clear = (legs: [Pt, Pt][]) => {
-    const corners = legs.slice(1).map(([x]) => x);
-    return legs.every(
-      (leg) =>
-        points.every((p) => !onSegmentInterior(p, leg[0], leg[1]) && !corners.some((c) => eq(c, p))) &&
-        others.every((o) => !overlaps(leg, o) && !corners.some((c) => onSegmentInterior(c, o[0], o[1]))),
-    );
-  };
-  return options.find(clear);
+/** `w` cut at each of the `points` on its interior; the first piece keeps the id. */
+function splitWire(w: Wire, points: Pt[], newId: () => string): Wire[] {
+  const along = ([x, y]: Pt) => Math.abs(x - w.a[0]) + Math.abs(y - w.a[1]);
+  const cuts = points.filter((p) => onSegmentInterior(p, w.a, w.b)).sort((p, q) => along(p) - along(q));
+  const stops = [w.a, ...cuts.filter((p, i) => i === 0 || !eq(p, cuts[i - 1])), w.b];
+  return stops.slice(1).map((b, i) => ({ id: i === 0 ? w.id : newId(), a: stops[i], b }));
 }
 
 /** Hands out fresh wire ids. */
@@ -158,60 +152,116 @@ function withNotes(s: Schematic, notes: Note[]): Schematic {
   return next;
 }
 
+/** `wires` without a joint at `at`: the wires that met there run between their other ends instead. */
+function dissolve(wires: Wire[], at: Pt, meets: (w: Wire) => boolean): Wire[] {
+  const met = wires.filter((w) => meets(w) && (eq(w.a, at) || eq(w.b, at)));
+  if (met.length < 2) return wires;
+  const [hub, ...ends] = met.map((w) => (eq(w.a, at) ? w.b : w.a));
+  return [
+    ...wires.filter((w) => !met.includes(w)),
+    ...ends.map((b, i) => ({ id: met[i + 1].id, a: hub, b })),
+  ];
+}
+
 /**
  * Apply a point map `f` (a translation or a quarter turn) to the selection.
- * Wires attached to moved points follow, re-routed as an L where needed, and
- * grounds / labels sitting on moved points come along.
+ * Whatever the moved parts were connected to stays connected: attached wires
+ * follow (re-routed around other nets), grounds / labels on moved points come
+ * along, and a pin or wire that leaves another part's pin gets a wire back to it. A
+ * wire of the part's own nets steps aside for its other pins, so that a move
+ * never shorts the part.
  */
 function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, turns: 0 | 1): Schematic {
   const selParts = new Set(sel.parts.filter((id) => s.parts.some((p) => p.id === id)));
   const selWires = new Set(sel.wires.filter((id) => s.wires.some((w) => w.id === id)));
-  const moved = new Map<string, Pt>();
-  for (const p of s.parts) if (selParts.has(p.id)) pinPositions(p).forEach((q) => moved.set(key(q), f(q)));
-  for (const w of s.wires) if (selWires.has(w.id)) [w.a, w.b].forEach((q) => moved.set(key(q), f(q)));
-  for (const p of s.parts) if (isTag(p) && moved.has(key(p.at))) selParts.add(p.id);
   if (selParts.size === 0 && selWires.size === 0) return s;
+
+  const movedPins = allPins(s.parts.filter((p) => selParts.has(p.id)));
+  const stays = new Set(allPins(s.parts.filter((p) => !selParts.has(p.id) && !isTag(p))).map(key));
+  // Pins and selected wire ends leaving another part's pin: the wires there stay with that part, a new one bridges the gap.
+  const shared = new Map<string, Pt>();
+  const moved = new Map<string, Pt>();
+  const wireEnds = s.wires.filter((w) => selWires.has(w.id)).flatMap((w) => [w.a, w.b]);
+  for (const q of [...movedPins, ...wireEnds]) {
+    if (stays.has(key(q))) shared.set(key(q), q);
+    else moved.set(key(q), f(q));
+  }
+  for (const p of s.parts) if (isTag(p) && moved.has(key(p.at))) selParts.add(p.id);
 
   const parts = s.parts.map((p) =>
     selParts.has(p.id) ? { ...p, at: f(p.at), rot: ((p.rot + turns) % 4) as Rot } : p,
   );
-  // Where things will be, and on which net they were, so a re-route can
-  // avoid making a connection to a different net.
+  // Which net everything was on, so that no route connects to a different net.
   const netAt = connectivity(s).netAt;
   const netOf = (p: Pt) => netAt.get(key(p));
-  const place = (p: Pt) => moved.get(key(p)) ?? p;
-  const placed = s.wires.map((w): [Pt, Pt] =>
-    selWires.has(w.id) ? [f(w.a), f(w.b)] : [place(w.a), place(w.b)],
+
+  const landed = movedPins.map((q) => ({ at: f(q), net: netOf(q) }));
+  const ownNets = new Set(landed.map((p) => p.net));
+  /** A wire of the moved parts' own nets with another net's pin now on it: it has to step aside. */
+  const isHit = (w: Wire) =>
+    ownNets.has(netOf(w.a)) &&
+    landed.some(
+      (p) => p.net !== netOf(w.a) && (eq(p.at, w.a) || eq(p.at, w.b) || onSegmentInterior(p.at, w.a, w.b)),
+    );
+  const follows = (w: Wire) =>
+    moved.has(key(w.a)) || moved.has(key(w.b)) || movedPins.some((q) => onSegmentInterior(q, w.a, w.b));
+
+  // A wire that changes is cut where others join it, so that only the piece concerned moves.
+  const newWireId = wireIds(s.wires);
+  const joints = [...allPins(s.parts), ...s.wires.flatMap((w) => [w.a, w.b])];
+  let cut = s.wires.flatMap((w) =>
+    !selWires.has(w.id) && (follows(w) || isHit(w)) ? splitWire(w, joints, newWireId) : [w],
   );
+  const pinned = new Set(allPins(s.parts).map(key));
+  for (const { at, net } of landed)
+    if (!pinned.has(key(at)))
+      cut = dissolve(cut, at, (w) => !selWires.has(w.id) && isHit(w) && netOf(w.a) !== net);
+
+  const place = (p: Pt) => moved.get(key(p)) ?? p;
   const pins = s.parts.flatMap((p) =>
     pinPositions(p).map((q) => ({ at: selParts.has(p.id) ? f(q) : q, net: netOf(q) })),
   );
-  const bodies = parts.filter((p) => selParts.has(p.id) && !isTag(p)).map((p) => p.at);
-  const newWireId = wireIds(s.wires);
-  const touched = new Set<string>();
-  const wires = s.wires.flatMap((w, i): Wire[] => {
-    if (selWires.has(w.id)) return [{ ...w, a: f(w.a), b: f(w.b) }];
-    const [a, b] = placed[i];
-    if (a === w.a && b === w.b) return [w];
+  const centres = parts.filter((p) => selParts.has(p.id) && !isTag(p)).map((p) => p.at);
+  const bodies = parts.flatMap(pinBox);
+  const done: { wire: Wire; net?: string }[] = [];
+  const todo: { id: string; a: Pt; b: Pt; net?: string; old?: Wire }[] = [];
+  for (const w of cut) {
     const net = netOf(w.a);
-    const foreign = placed.filter((_, j) => j !== i && netOf(s.wires[j].a) !== net);
+    const [a, b] = selWires.has(w.id) ? [f(w.a), f(w.b)] : [place(w.a), place(w.b)];
+    const straight = a[0] === b[0] || a[1] === b[1];
+    if (selWires.has(w.id) || (a === w.a && b === w.b && straight && !isHit(w)))
+      done.push({ wire: { ...w, a, b }, net });
+    else todo.push({ id: w.id, a, b, net, old: w });
+  }
+  for (const q of shared.values()) todo.push({ id: newWireId(), a: q, b: f(q), net: netOf(q) });
+
+  const touched = new Set<string>();
+  todo.forEach(({ id, a, b, net, old }, i) => {
+    const wires = done.filter((o) => o.net !== net).map((o): Seg => [o.wire.a, o.wire.b]);
+    const ends = todo.slice(i + 1).flatMap((o) => (o.net === net ? [] : [o.a, o.b]));
     const points = [
-      ...bodies,
+      ...centres,
       ...pins.filter((p) => p.net !== net).map((p) => p.at),
-      ...foreign.flat().filter((p) => !eq(p, a) && !eq(p, b)),
+      ...wires.flat(),
+      ...ends,
     ];
-    // A moved end must not land on another net's wire.
-    const lands = (n: Pt) => foreign.every(([x, y]) => !eq(x, n) && !eq(y, n) && !onSegmentInterior(n, x, y));
-    const movedEnds = [a !== w.a ? a : null, b !== w.b ? b : null].filter((p): p is Pt => p !== null);
-    const legs = movedEnds.every(lands) ? reroute(a, b, points, foreign) : undefined;
-    // No clean path: leave this wire where it was (the pin shows as open).
-    if (!legs) return [w];
-    return legs.map(([x, y], k) => {
+    const legs = routeClear(a, b, { points, wires, bodies });
+    // Walled in on every side: leave the wire where it was (the pin shows as open).
+    if (!legs) return old && done.push({ wire: old, net });
+    legs.forEach(([x, y], k) => {
       touched.add(key(x)).add(key(y));
-      return { id: k === 0 ? w.id : newWireId(), a: x, b: y };
+      done.push({ wire: { id: k === 0 ? id : newWireId(), a: x, b: y }, net });
     });
   });
-  return { ...s, parts, wires: cleanWires(wires, allPins(parts), touched) };
+  return {
+    ...s,
+    parts,
+    wires: cleanWires(
+      done.map((d) => d.wire),
+      allPins(parts),
+      touched,
+    ),
+  };
 }
 
 /** Centre to rotate a selection about: a lone part's origin, else its snapped bounding-box centre. */
@@ -262,6 +312,10 @@ export function apply(s: Schematic, e: Edit): Schematic {
     case "rotate": {
       const c = pivot(s, e.selection);
       return transform(s, e.selection, (p) => add(c, rotate([p[0] - c[0], p[1] - c[1]], 1)), 1);
+    }
+    case "reshapeWire": {
+      const run = wireRun(s, e.id);
+      return (run && reshapeRun(s, run, e.handle, e.delta)?.schematic) ?? s;
     }
     case "addWires": {
       const newWireId = wireIds(s.wires);

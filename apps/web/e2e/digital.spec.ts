@@ -28,7 +28,7 @@ test("digital parts count, and switches act on a running simulation", async ({ p
   await page.getByRole("button", { name: "Fit to view" }).click();
 
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.getByTestId("sim-time")).toHaveText(/t = /);
+  await expect(page.getByTestId("sim-time")).toHaveText(/^[\d.]+ \S*s$/);
 
   // The counter drives the display through several digits.
   const seen = new Set<string>();
@@ -51,7 +51,7 @@ test("digital parts count, and switches act on a running simulation", async ({ p
   await page.waitForTimeout(500);
   const after = await page.getByTestId("sim-time").textContent();
   const sec = (s: string | null) => {
-    const m = /t = ([\d.]+) (ms|s)/.exec(s ?? "");
+    const m = /^([\d.]+) (ms|s)/.exec(s ?? "");
     return m ? parseFloat(m[1]) * (m[2] === "ms" ? 1e-3 : 1) : NaN;
   };
   expect(sec(after)).toBeGreaterThan(sec(before));

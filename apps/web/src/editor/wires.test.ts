@@ -28,3 +28,31 @@ describe("cleanWires", () => {
     expect(cleanWires(wires, [[0, 0]], new Set(["40,40", "0,0"]))).toEqual([w("w1", [0, 0], [40, 0])]);
   });
 });
+
+describe("cleanWires on a stub", () => {
+  it("shortens it to the nearest pin or T-junction on it", () => {
+    const touched = new Set(["80,0"]);
+    const stub = [w("w1", [0, 0], [80, 0])];
+    expect(
+      cleanWires(
+        stub,
+        [
+          [0, 0],
+          [40, 0],
+        ],
+        touched,
+      ),
+    ).toEqual([w("w1", [0, 0], [40, 0])]);
+    const tee = [...stub, w("w2", [60, 0], [60, 40])];
+    expect(
+      cleanWires(
+        tee,
+        [
+          [0, 0],
+          [60, 40],
+        ],
+        touched,
+      ),
+    ).toEqual(expect.arrayContaining([w("w1", [0, 0], [60, 0])]));
+  });
+});

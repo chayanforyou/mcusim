@@ -29,7 +29,7 @@ test("runs in real time with probes, scope measurements, pause and current flow"
   await expect(page.getByRole("button", { name: "Remove I(R1)" })).toBeVisible();
 
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.getByTestId("sim-time")).toHaveText(/t = /);
+  await expect(page.getByTestId("sim-time")).toHaveText(/^[\d.]+ \S*s$/);
   const t0 = await simTime(page);
   await expect.poll(() => simTime(page)).not.toBe(t0);
 
@@ -48,13 +48,19 @@ test("runs in real time with probes, scope measurements, pause and current flow"
   const held = await simTime(page);
   await page.waitForTimeout(500);
   expect(await simTime(page)).toBe(held);
-  await page.getByRole("button", { name: "Resume" }).click();
+  // Step moves a paused run on a little, and it stays paused.
+  await page.getByRole("button", { name: "Step" }).click();
   await expect.poll(() => simTime(page)).not.toBe(held);
+  const stepped = await simTime(page);
+  await page.waitForTimeout(500);
+  expect(await simTime(page)).toBe(stepped);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect.poll(() => simTime(page)).not.toBe(stepped);
 });
 
 /** Simulated time shown in the toolbar, in seconds. */
 async function simSeconds(page: Page) {
-  const m = /t = ([\d.]+) (µs|ms|s)/.exec((await simTime(page)) ?? "");
+  const m = /^([\d.]+) (µs|ms|s)/.exec((await simTime(page)) ?? "");
   return m ? parseFloat(m[1]) * { µs: 1e-6, ms: 1e-3, s: 1 }[m[2] as "µs" | "ms" | "s"] : NaN;
 }
 

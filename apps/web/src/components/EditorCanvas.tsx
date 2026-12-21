@@ -2,19 +2,9 @@
 
 import type { ShownScreen as Screen } from "@/engine/runner";
 import { Maximize, Palette, Waves, ZoomIn, ZoomOut } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { wireFlows } from "@/editor/flow";
-import {
-  add,
-  distToSegment,
-  eq,
-  GRID,
-  key,
-  onSegmentInterior,
-  route,
-  snapPt,
-  type Pt,
-} from "@/editor/geometry";
+import { distToSegment, eq, GRID, key, onSegmentInterior, route, snapPt, type Pt } from "@/editor/geometry";
 import {
   isEmpty,
   NOTHING,
@@ -27,13 +17,12 @@ import {
 } from "@/editor/model";
 import type { Connectivity } from "@/editor/netlist";
 import { pinPositions } from "@/editor/netlist";
-import type { Edit } from "@/editor/ops";
+import { apply, type Edit } from "@/editor/ops";
 import {
   createNote,
   DEFAULT_TEXT_SIZE,
   handleAt,
   isDegenerate,
-  moveNote,
   noteAt,
   noteBounds,
   notesInBox,
@@ -58,6 +47,16 @@ import { hoverKey, hoverShows, pick, type PartUnder } from "./pick";
 import { WireLine } from "./WireLine";
 import { ProbeMarkers } from "./ProbeMarkers";
 import type { ProbeMarker } from "@/editor/probes";
+import {
+  reshapeRun,
+  runAt,
+  selectedRun,
+  wireRun,
+  type Reshaped,
+  type RunHandle,
+  type WireRun,
+} from "@/editor/wireRun";
+import { handleNear, pieceAt, WireHandles } from "./WireHandles";
 import { canvasTakesFocus, usesSpace } from "./shortcuts";
 import { IconButton } from "./ui";
 import { useOverlays } from "./useFlags";
@@ -65,6 +64,8 @@ import { shortcutsBlocked, useMac } from "./useKeys";
 
 /** Editing tools; a note kind draws that kind of note. */
 export type Tool = "select" | "wire" | "probe" | NoteKind;
+/** A press of a zoom button. */
+export type ZoomStep = "in" | "out" | "fit";
 type ShapeKind = Exclude<NoteKind, "text">;
 const isShape = (t: Tool): t is ShapeKind => t === "box" || t === "ellipse" || t === "line";
 
@@ -83,7 +84,7 @@ const MAGNET = GRID * 0.75;
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 /**
  * Floating chrome over the canvas that "Fit to view" keeps the circuit clear of:
- * the zoom buttons and the movable tool strip (ToolStrip.tsx), both marked
+ * the zoom buttons and the movable tool panels (ToolPanel.tsx), both marked
  * `data-canvas-chrome`.
  */
 const CHROME = "[data-canvas-chrome]";
@@ -118,6 +119,8 @@ interface Props {
   markers?: ProbeMarker[];
   /** Space pressed and released without dragging the canvas (play / pause). */
   onSpaceTap?(): void;
+  /** Set to the function behind the zoom buttons, which the toolbar has too. */
+  zoomRef?: Ref<(step: ZoomStep) => void>;
 }
 
 type Gesture =
@@ -125,6 +128,7 @@ type Gesture =
   | { mode: "pan"; button: number }
   | { mode: "box"; from: Pt; to: Pt; add: boolean }
   | { mode: "drag"; selection: Selection; from: Pt; delta: Pt }
+  | { mode: "reshape"; run: WireRun; handle: RunHandle; from: Pt; delta: Pt; result: Reshaped | null }
   | { mode: "pinch"; dist: number }
   | { mode: "actuate"; id: string }
   | { mode: "note"; kind: ShapeKind; from: Pt; to: Pt }
@@ -189,6 +193,11 @@ export function EditorCanvas(p: Props) {
   };
 
   const grid = dotGrid(view.k);
+  /** The selected wire, when a wire is all that is selected: it shows handles. */
+  const run = useMemo(
+    () => (p.tool === "select" ? selectedRun(p.doc, p.selection) : undefined),
+    [p.doc, p.selection, p.tool],
+  );
 
   const zoomAt = useCallback((factor: number, sx: number, sy: number) => {
     setView((v) => {
@@ -221,7 +230,7 @@ export function EditorCanvas(p: Props) {
     const bounds: [number, number, number, number] | null = pts.length
       ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
       : null;
-    // Floating chrome over the canvas, measured where it is now (the tool strip can be moved).
+    // Floating chrome over the canvas, measured where it is now (the tool panels can be moved).
     const chrome = [...(el.closest("main") ?? document).querySelectorAll(CHROME)].map((c) => {
       const b = c.getBoundingClientRect();
       return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
@@ -229,6 +238,17 @@ export function EditorCanvas(p: Props) {
     const insets = chromeInsets(r.width, r.height, chrome);
     setView(fitView(bounds, r.width, r.height, insets, { margin: FIT.margin, minK: MIN_K, maxK: FIT.maxK }));
   }, [p.doc]);
+
+  /** Zoom about the canvas's centre, or fit. */
+  const zoom = useCallback(
+    (step: ZoomStep) => {
+      if (step === "fit") return fit();
+      const r = svg.current!.getBoundingClientRect();
+      zoomAt(step === "in" ? 1.25 : 1 / 1.25, r.width / 2, r.height / 2);
+    },
+    [fit, zoomAt],
+  );
+  useImperativeHandle(p.zoomRef, () => zoom, [zoom]);
 
   // Fit whenever a different document is opened (`p.opened` changes); edits keep the user's view.
   const fitted = useRef<number | null>(null);
@@ -279,11 +299,10 @@ export function EditorCanvas(p: Props) {
       if (shortcutsBlocked(target) || (e.key === " " && target && usesSpace(target))) return;
       const id = matchShortcut(e);
       if (id === "runPause") spaceEvent("down");
-      else if (id === "fit" && !e.repeat) fit();
-      else if (id === "zoomIn" || id === "zoomOut") {
-        const r = svg.current!.getBoundingClientRect();
-        zoomAt(id === "zoomIn" ? 1.25 : 1 / 1.25, r.width / 2, r.height / 2);
-      } else return;
+      else if (id === "fit" && !e.repeat) zoom("fit");
+      else if (id === "zoomIn") zoom("in");
+      else if (id === "zoomOut") zoom("out");
+      else return;
       e.preventDefault();
     };
     const up = (e: KeyboardEvent) => e.key === " " && spaceEvent("up") && onSpaceTap.current?.();
@@ -300,13 +319,13 @@ export function EditorCanvas(p: Props) {
       window.removeEventListener("pointermove", drag);
       window.removeEventListener("blur", lost);
     };
-  }, [cancel, fit, zoomAt]);
+  }, [cancel, zoom]);
 
   /** Snap to the grid, or to a nearby pin / wire end when drawing wires or labels. */
   const magnetic =
     p.tool === "wire" || p.tool === "probe" || p.placing?.kind === "label" || p.placing?.kind === "ground";
-  const snapCursor = (world: Pt): Pt => {
-    if (!magnetic) return snapPt(world);
+  const snapCursor = (world: Pt, magnet = magnetic): Pt => {
+    if (!magnet) return snapPt(world);
     const targets = [...p.doc.parts.flatMap(pinPositions), ...p.doc.wires.flatMap((w) => [w.a, w.b])];
     let best: Pt | null = null;
     let bestD = MAGNET;
@@ -329,7 +348,7 @@ export function EditorCanvas(p: Props) {
       if (!seen) under.push({ id, body });
       else seen.body ||= body;
     }
-    return pick({
+    const found = pick({
       under,
       parts: p.doc.parts,
       running: p.running,
@@ -345,6 +364,8 @@ export function EditorCanvas(p: Props) {
       },
       noteAt: (tol) => noteAt(p.doc.notes, at, tol)?.id,
     });
+    // A wire is picked as a whole, up to its next connections; the piece hit comes first.
+    return found.wires.length ? { ...found, wires: wireRun(p.doc, found.wires[0])!.ids } : found;
   };
 
   /** What the probe tool measures at a point: a two-pin part's current, else the net there. */
@@ -444,6 +465,11 @@ export function EditorCanvas(p: Props) {
       p.selection.notes?.length === 1 ? p.doc.notes?.find((n) => n.id === p.selection.notes![0]) : undefined;
     const grip = lone ? handleAt(lone, world, (touch ? 14 : 8) / view.k) : -1;
     if (lone && grip >= 0) return setGesture({ mode: "resize", note: lone, handle: grip, to: snapPt(world) });
+    // So do the handles of a selected wire.
+    const reshape = (run: WireRun, handle: RunHandle) =>
+      setGesture({ mode: "reshape", run, handle, from: snapPt(world), delta: [0, 0], result: null });
+    const held = run && !e.shiftKey ? handleNear(run, world, (touch ? 14 : 7) / view.k) : undefined;
+    if (run && held) return reshape(run, held);
     const target = hit(e.clientX, e.clientY, world);
     if (isEmpty(target)) {
       return setGesture(
@@ -470,6 +496,9 @@ export function EditorCanvas(p: Props) {
     ].every(Boolean);
     const selection = already ? p.selection : target;
     if (!already) p.onSelect(target);
+    // A wire by itself is dragged piece by piece; with other things it moves along with them.
+    const wire = selectedRun(p.doc, selection);
+    if (wire) return reshape(wire, { kind: "piece", index: pieceAt(wire, world) });
     setGesture({ mode: "drag", selection, from: snapPt(world), delta: [0, 0] });
   };
 
@@ -497,6 +526,17 @@ export function EditorCanvas(p: Props) {
     } else if (gesture.mode === "drag" && travel.current > TAP_SLOP) {
       const now = snapPt(world);
       setGesture({ ...gesture, delta: [now[0] - gesture.from[0], now[1] - gesture.from[1]] });
+    } else if (gesture.mode === "reshape" && travel.current > TAP_SLOP) {
+      const { run, handle } = gesture;
+      const isEnd = handle.kind === "point" && [0, run.points.length - 1].includes(handle.index);
+      // A dragged end snaps to pins and wires.
+      const from = isEnd ? run.points[handle.index] : gesture.from;
+      const now = snapCursor(world, isEnd);
+      const delta: Pt = [now[0] - from[0], now[1] - from[1]];
+      if (eq(delta, gesture.delta)) return;
+      // Where the wire cannot go (it would join another net) it waits at the last good place.
+      const result = reshapeRun(p.doc, run, handle, delta);
+      if (result) setGesture({ ...gesture, delta, result });
     } else if (gesture.mode === "note" || gesture.mode === "resize") {
       const to = snapPt(world);
       if (!eq(to, gesture.to)) setGesture({ ...gesture, to });
@@ -519,6 +559,12 @@ export function EditorCanvas(p: Props) {
       p.onActuate(gesture.id, "up");
     } else if (gesture.mode === "drag") {
       if (!wasTap) p.onEdit({ type: "move", selection: gesture.selection, delta: gesture.delta });
+    } else if (gesture.mode === "reshape") {
+      const { run, handle, delta, result } = gesture;
+      if (result && !wasTap && !eq(delta, [0, 0])) {
+        p.onEdit({ type: "reshapeWire", id: run.ids[0], handle, delta });
+        p.onSelect({ parts: [], wires: runAt(result.schematic, result.at)?.ids ?? [] });
+      }
     } else if (gesture.mode === "note") {
       const note = createNote(p.doc.notes, gesture.kind, gesture.from, snapPt(world));
       if (!isDegenerate(note)) {
@@ -571,42 +617,29 @@ export function EditorCanvas(p: Props) {
     p.onEdit({ type: "addPart", ...placing, at: snapPt(toWorld(...local(e))) });
   };
 
-  const center = (): [number, number] => {
-    const r = svg.current!.getBoundingClientRect();
-    return [r.width / 2, r.height / 2];
-  };
-
-  // While dragging, show the selection and the wire ends attached to it at their new place.
+  // While dragging, show the circuit as dropping it here would leave it.
   const sel = p.selection;
   const drag = gesture.mode === "drag" ? gesture : null;
-  const dragParts = new Set(drag?.selection.parts);
-  const dragWires = new Set(drag?.selection.wires);
-  const movedPoints = new Set(
-    drag
-      ? [
-          ...p.doc.parts.filter((q) => dragParts.has(q.id)).flatMap(pinPositions),
-          ...p.doc.wires.filter((w) => dragWires.has(w.id)).flatMap((w) => [w.a, w.b]),
-        ].map(key)
-      : [],
+  const [dx, dy] = drag?.delta ?? [0, 0];
+  const dragged = drag?.selection;
+  const reshaped = gesture.mode === "reshape" ? gesture.result : null;
+  const shown = useMemo(
+    () =>
+      reshaped?.schematic ??
+      (dragged ? apply(p.doc, { type: "move", selection: dragged, delta: [dx, dy] }) : p.doc),
+    [p.doc, reshaped, dragged, dx, dy],
   );
-  const shift = (q: Pt, always = false) =>
-    drag && (always || movedPoints.has(key(q))) ? add(q, drag.delta) : q;
-  const shown = (q: Part): Part =>
-    drag && (dragParts.has(q.id) || (pinPositions(q).length === 1 && movedPoints.has(key(q.at))))
-      ? { ...q, at: add(q.at, drag.delta) }
-      : q;
+  const shownRun = reshaped ? runAt(reshaped.schematic, reshaped.at) : run;
+  // Wires keep the net (and so the tint) they had before the drag.
+  const wireNet = useMemo(
+    () => new Map(p.doc.wires.map((w) => [w.id, p.conn.netAt.get(key(w.a))])),
+    [p.doc.wires, p.conn],
+  );
 
-  const dragNotes = new Set(drag?.selection.notes);
   const resizing = gesture.mode === "resize" ? gesture : null;
-  const notes = (p.doc.notes ?? [])
+  const notes = (shown.notes ?? [])
     .filter((n) => n.id !== editing?.id)
-    .map((n) =>
-      resizing?.note.id === n.id
-        ? resizeNote(n, resizing.handle, resizing.to)
-        : dragNotes.has(n.id)
-          ? moveNote(n, drag!.delta)
-          : n,
-    );
+    .map((n) => (resizing?.note.id === n.id ? resizeNote(n, resizing.handle, resizing.to) : n));
   const draft = gesture.mode === "note" ? createNote(notes, gesture.kind, gesture.from, gesture.to) : null;
 
   const hoverNet = cursor ? p.conn.netAt.get(key(cursor)) : undefined;
@@ -625,8 +658,8 @@ export function EditorCanvas(p: Props) {
     return `color-mix(in oklab, var(${v >= 0 ? "--volt-pos" : "--volt-neg"}) ${pct}%, var(--wire))`;
   };
   const flows = useMemo(
-    () => (showFlow && p.currents && !drag ? wireFlows(p.doc, p.currents) : null),
-    [showFlow, p.currents, p.doc, drag],
+    () => (showFlow && p.currents && !drag && !reshaped ? wireFlows(p.doc, p.currents) : null),
+    [showFlow, p.currents, p.doc, drag, reshaped],
   );
   const hoverV = hoverNet !== undefined ? voltageOf(hoverNet) : undefined;
   const ghost: Part | null =
@@ -645,6 +678,8 @@ export function EditorCanvas(p: Props) {
   const hovered = hoverShows({ tool: p.tool, placing: !!p.placing, gesture: gesture.mode, spaceHeld })
     ? hover
     : null;
+  const hoveredRun = hovered?.startsWith("w:") ? wireRun(p.doc, hovered.slice(2)) : undefined;
+  const markedWires = [...(reshaped ? (shownRun?.ids ?? []) : sel.wires), ...(hoveredRun?.ids ?? [])];
   const markedNotes = [...(sel.notes ?? []), ...(hovered?.startsWith("n:") ? [hovered.slice(2)] : [])];
 
   return (
@@ -654,6 +689,7 @@ export function EditorCanvas(p: Props) {
         role="application"
         aria-label="Schematic editor"
         data-testid="canvas"
+        data-zoom={Math.round(view.k * 100)}
         // Focusable from script only (not in the Tab order): an opened document lands here.
         tabIndex={-1}
         className={`h-full w-full touch-none select-none outline-none ${p.tool !== "select" || p.placing ? "cursor-crosshair" : ""} ${gesture.mode === "pan" && moving ? "cursor-grabbing" : ""} ${spaceHeld ? (gesture.mode === "pan" ? "cursor-grabbing! **:cursor-grabbing!" : "cursor-grab! **:cursor-grab!") : ""}`}
@@ -691,22 +727,21 @@ export function EditorCanvas(p: Props) {
 
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <NotesLayer notes={draft ? [...notes, draft] : notes} marked={markedNotes} />
-          {p.doc.wires.map((w) => {
-            const selected = sel.wires.includes(w.id) || hovered === `w:${w.id}`;
-            const [a, b] = [shift(w.a, dragWires.has(w.id)), shift(w.b, dragWires.has(w.id))];
-            const tint =
-              showVolts && !selected ? voltTint(voltageOf(p.conn.netAt.get(key(w.a)) ?? "")) : null;
-            return <WireLine key={w.id} id={w.id} a={a} b={b} marked={selected} tint={tint} />;
+          {shown.wires.map((w) => {
+            const selected = markedWires.includes(w.id);
+            const tint = showVolts && !selected ? voltTint(voltageOf(wireNet.get(w.id) ?? "")) : null;
+            return <WireLine key={w.id} id={w.id} a={w.a} b={w.b} marked={selected} tint={tint} />;
           })}
           {flows && <CurrentFlow flows={flows} />}
           {!drag &&
+            !reshaped &&
             p.conn.junctions.map(([x, y]) => (
               <circle key={`${x},${y}`} cx={x} cy={y} r={3} fill="var(--wire)" />
             ))}
-          {p.doc.parts.map((q) => (
+          {shown.parts.map((q) => (
             <PartView
               key={q.id}
-              part={shown(q)}
+              part={q}
               state={{
                 currents: p.currents?.[q.id],
                 screen: p.screens?.[q.id],
@@ -720,6 +755,7 @@ export function EditorCanvas(p: Props) {
           ))}
           {p.markers && <ProbeMarkers markers={p.markers} k={view.k} />}
           <NoteSelection notes={notes.filter((n) => sel.notes?.includes(n.id))} k={view.k} />
+          {shownRun && <WireHandles run={shownRun} k={view.k} />}
           {wireStart && cursor && (
             <polyline
               points={[wireStart, ...route(wireStart, cursor).map((s) => s[1])]
@@ -808,7 +844,8 @@ export function EditorCanvas(p: Props) {
 
       <div
         data-canvas-chrome
-        className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-line bg-panel/90 p-0.5 shadow-sm backdrop-blur"
+        // Zoom sits in the toolbar where that has room; only the live overlays stay here then.
+        className={`${p.voltages ? "" : "roomy:hidden"} absolute right-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-line bg-panel/90 p-0.5 shadow-sm backdrop-blur`}
       >
         {p.voltages && (
           <>
@@ -822,29 +859,23 @@ export function EditorCanvas(p: Props) {
             <IconButton label="Show current flow" active={showFlow} onClick={() => setShowFlow(!showFlow)}>
               <Waves size={16} />
             </IconButton>
-            <span className="mx-0.5 h-5 w-px bg-line" />
+            <span className="mx-0.5 h-5 w-px bg-line roomy:hidden" />
           </>
         )}
-        <IconButton
-          label="Zoom out"
-          {...keyTip("zoomOut", "Zoom out", mac)}
-          onClick={() => zoomAt(1 / 1.25, ...center())}
-        >
-          <ZoomOut size={16} />
-        </IconButton>
-        <span className="w-12 text-center font-mono text-xs text-muted tabular-nums">
-          {Math.round(view.k * 100)}%
-        </span>
-        <IconButton
-          label="Zoom in"
-          {...keyTip("zoomIn", "Zoom in", mac)}
-          onClick={() => zoomAt(1.25, ...center())}
-        >
-          <ZoomIn size={16} />
-        </IconButton>
-        <IconButton label="Fit to view" {...keyTip("fit", "Fit to view", mac)} onClick={fit}>
-          <Maximize size={16} />
-        </IconButton>
+        <div className="flex items-center gap-0.5 roomy:hidden">
+          <IconButton label="Zoom out" {...keyTip("zoomOut", "Zoom out", mac)} onClick={() => zoom("out")}>
+            <ZoomOut size={16} />
+          </IconButton>
+          <span className="w-12 text-center font-mono text-xs text-muted tabular-nums">
+            {Math.round(view.k * 100)}%
+          </span>
+          <IconButton label="Zoom in" {...keyTip("zoomIn", "Zoom in", mac)} onClick={() => zoom("in")}>
+            <ZoomIn size={16} />
+          </IconButton>
+          <IconButton label="Fit to view" {...keyTip("fit", "Fit to view", mac)} onClick={fit}>
+            <Maximize size={16} />
+          </IconButton>
+        </div>
       </div>
     </div>
   );

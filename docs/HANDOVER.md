@@ -44,7 +44,7 @@ the short history. Paths are relative to the repository root.
 - `parts/registry.ts` rewritten (pins, params, toElements); `parts/symbols.tsx` new.
   Parts: R, C, L, diode, DC V, DC I, ground, net label.
 - Components: EditorCanvas (place/drag/rotate/wire/pan/zoom/pinch/drop), Workbench (keys,
-  tool strip, live DC), PropertiesPanel (name, params, results), Toolbar (file name, new/open/
+  tool panels, live DC), PropertiesPanel (name, params, results), Toolbar (file name, new/open/
   save, undo/redo), useDocument. Removed circuit/schematic.ts, SchematicCanvas, components/symbols.
 - Checks: check:rust OK, lint OK, 36 Vitest OK, build OK. Browser: run → 4 V / 800 µA; R2=10k →
   6 V; label join → 1 V; drag, rotate, undo, reload restores autosave, dark, mobile tap-place.
@@ -391,7 +391,7 @@ Supersedes the "not yet fixed" list above.
 - Done by Opus agents, reviewed by Fable: export SVG/PNG/PDF (`lib/export/`), notes
   (`editor/notes.ts`), share link in URL fragment (`lib/share.ts`), chip picker
   (`parts/chipIndex.ts`), examples library (21, `src/examples/`, card dialog), UI restyle to the
-  owner's own design (File menu, centred run cluster with Step/Auto/Max, movable `ToolStrip`,
+  owner's own design (File menu, centred run cluster with Step/Auto/Max, movable `ToolPanel`s,
   Common palette group + counts, fixed-size net flags `parts/netFlag.ts`, no voltage badges, brand
   blue #1967f8, rounded tokens, file name without extension). See ARCHITECTURE.md rows
   "Phase 12 (share and polish)" and "UI restyle to the owner's design".
@@ -451,7 +451,7 @@ Details are in the `ARCHITECTURE.md` decision rows dated 2026-12-19. Nothing is 
 
 - Brown-out from fuses / config words, flash kept across reset (`Machine::keep_flash_of`), per-part 5 V tolerance of logic inputs, op-amp supply current through the rails, sourced quiescent currents and pull-ups (`parts/models.ts`, `BOARD_PULL_UPS`).
 - Geometry 4: Blue/Black Pill top row mirrored, DS1307 header has 7 pins.
-- Fit to view keeps clear of the floating tool strip (`lib/fitView.ts`).
+- Fit to view keeps clear of the floating tool panels (`lib/fitView.ts`).
 - Screenshot sweep of every example while it runs: `npm run e2e:sweep` (13 category tests, images in `apps/web/test-results/examples-sweep/`).
 
 ### Drawings, pins and titles (2026-12-19, last round)

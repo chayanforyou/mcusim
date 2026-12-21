@@ -32,9 +32,9 @@ async function screenOf(page: Page, x: number, y: number) {
 }
 
 async function zoomTo(page: Page, percent: number) {
-  const shown = page.getByText(/^\d+%$/);
+  const canvas = page.getByTestId("canvas");
   for (let i = 0; i < 20; i++) {
-    const k = Number((await shown.textContent())!.replace("%", ""));
+    const k = Number(await canvas.getAttribute("data-zoom"));
     if (k > percent * 1.12) await page.getByRole("button", { name: "Zoom out" }).click();
     else if (k < percent / 1.12) await page.getByRole("button", { name: "Zoom in" }).click();
     else return;

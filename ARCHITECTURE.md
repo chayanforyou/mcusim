@@ -75,6 +75,8 @@ The document is plain JSON data, so it can be saved, diffed and undone by snapsh
 | `model.ts`    | `Schematic { version, name, parts, wires }`; a `Part` has a kind, origin, rotation, params, text  |
 | `netlist.ts`  | `connectivity()`: drawing → engine netlist, net names, junction dots, warnings                    |
 | `ops.ts`      | Every user action is an `Edit`; `apply()` is a pure reducer; copy/paste                           |
+| `router.ts`   | Wire routes that connect to nothing on the way (straight, L or a detour), for moved parts         |
+| `wireRun.ts`  | A wire between two connections as one thing; moving its pieces, corners and ends                  |
 | `wires.ts`    | Wire clean-up after edits: merge collinear overlaps, prune dead-end stubs                         |
 | `history.ts`  | Undo/redo over snapshots (200 steps)                                                              |
 | `storage.ts`  | File validation (`parseSchematic`), JSON download, IndexedDB autosave                             |

@@ -122,7 +122,9 @@ export function BottomDock(p: {
   const floats = (id: BuiltIn) => desktop && !!windows[id]?.float;
   const float = (id: BuiltIn, on: boolean) => {
     const index = TABS.findIndex((t) => t.id === id);
-    setWindow(id, { ...(windows[id] ?? defaultLayout(index, window.innerWidth)), float: on });
+    // Plots start larger than the text tabs.
+    const size = id === "scope" || id === "logic" ? ([640, 400] as const) : [];
+    setWindow(id, { ...(windows[id] ?? defaultLayout(index, window.innerWidth, ...size)), float: on });
   };
   const detached = inst ? inst.floating : floats(current!.id);
   const detachable = inst ? !!inst.onFloat || inst.floating : desktop;

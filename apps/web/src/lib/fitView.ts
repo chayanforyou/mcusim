@@ -1,6 +1,6 @@
 /**
  * "Fit to view": the zoom and offset that show a circuit's bounds in the part
- * of the canvas that floating chrome (the tool strip, the zoom buttons) leaves
+ * of the canvas that floating chrome (the tool panels, the zoom buttons) leaves
  * free. Pure maths; the canvas measures the rects.
  */
 

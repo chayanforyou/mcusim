@@ -20,7 +20,7 @@ export function IconButton({
       title={label}
       aria-pressed={active}
       className={`grid size-9 shrink-0 place-items-center transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${
-        shape === "tile" ? "rounded-lg" : "rounded-full"
+        shape === "tile" ? "rounded" : "rounded-full"
       } ${active ? "bg-accent/12 text-accent" : idle} ${className}`}
       {...rest}
     />

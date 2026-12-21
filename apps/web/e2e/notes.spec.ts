@@ -7,10 +7,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function pickNoteTool(page: Page, name: string) {
-  // Scoped to the strip: the parts palette has a "Notes" category too.
-  const strip = page.getByTestId("tool-strip");
-  await strip.getByRole("button", { name: "Notes" }).click();
-  await strip.getByRole("button", { name }).click();
+  await page.getByTestId("tools-drawing").getByRole("button", { name }).click();
 }
 
 /** Drag on the canvas from (x0, y0) to (x1, y1), in pixels from its top left. */

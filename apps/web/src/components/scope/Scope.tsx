@@ -1,6 +1,16 @@
 "use client";
 
-import { Activity, Crosshair, ExternalLink, Pause, Play, SlidersHorizontal, Trash2, X } from "lucide-react";
+import {
+  Activity,
+  Crosshair,
+  ExternalLink,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Table2,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SCOPE_CHANNELS } from "@/editor/model";
 import type { TraceBuffer } from "@/engine/trace";
@@ -8,6 +18,7 @@ import { measure, type Measurements } from "@/lib/measure";
 import { formatSI } from "@/lib/units";
 import { useZoomGestures } from "./useZoomGestures";
 import { useViewHost } from "./viewHost";
+import { useSize } from "./useSize";
 import { DockEmpty } from "../DockEmpty";
 import { IconButton } from "../ui";
 import { decimate, DIVS_X, DIVS_Y, extent, findTrigger, niceRange, niceStep, signal } from "./view";
@@ -92,6 +103,8 @@ const nameOf = (t: Trace) => {
 /** How far back the trigger search looks, in screen widths. */
 const TRIGGER_LOOKBACK = 4;
 const MARGIN = { left: 52, right: 52, top: 8, bottom: 20 };
+/** From this width on, a scope in a window has room for its measurements beside the plot. */
+const WIDE = 900;
 /** Measurements refresh this often (ms); the plot redraws on every chunk. */
 const STATS_MS = 250;
 
@@ -105,6 +118,10 @@ export function Scope(p: Props) {
   );
   const [triggered, setTriggered] = useState<boolean | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  /** Measurements shown or hidden by the user; null: by the room there is. */
+  const [measures, setMeasures] = useState<boolean | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const { width } = useSize(root);
   const canvas = useRef<HTMLCanvasElement>(null);
   const div = win.div ?? niceStep(p.span / DIVS_X);
   const hold = win.end !== null;
@@ -177,6 +194,11 @@ export function Scope(p: Props) {
     fit: () => setWin({ ...win, div: null }),
   });
 
+  // In a window the plot comes first: a narrow one shows the numbers on request (or for the
+  // cursors), below the plot.
+  const beside = !hosted && width >= WIDE;
+  const showMeasures = measures ?? (hosted || beside || cursors !== null);
+
   // Drag pans (and holds); with cursors on, dragging near one moves it.
   const drag = useRef<{ x: number; end: number; cursor: 0 | 1 | null } | null>(null);
   const fraction = (e: React.PointerEvent) => {
@@ -222,7 +244,7 @@ export function Scope(p: Props) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1">
+    <div ref={root} className="flex h-full min-h-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1">
         {p.traces.map((t) => (
           <span
@@ -290,6 +312,11 @@ export function Scope(p: Props) {
           >
             <Crosshair size={15} />
           </IconButton>
+          {!hosted && p.traces.length > 0 && (
+            <IconButton label="Measurements" active={showMeasures} onClick={() => setMeasures(!showMeasures)}>
+              <Table2 size={15} />
+            </IconButton>
+          )}
           {p.settings && (
             <IconButton
               label="Channel and trigger settings"
@@ -312,7 +339,9 @@ export function Scope(p: Props) {
         </div>
       </div>
       {showSettings && p.settings}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row">
+      <div
+        className={`flex min-h-0 flex-1 gap-2 ${hosted ? "flex-col md:flex-row" : beside ? "" : "flex-col"}`}
+      >
         <div className="relative min-h-24 min-w-0 flex-1">
           <canvas
             ref={canvas}
@@ -329,8 +358,13 @@ export function Scope(p: Props) {
             </DockEmpty>
           )}
         </div>
-        {p.traces.length > 0 && (
-          <MeasureTable traces={p.traces} stats={stats} readout={cursors ? readout : null} />
+        {p.traces.length > 0 && showMeasures && (
+          <MeasureTable
+            className={hosted ? "md:w-[26rem]" : beside ? "w-[26rem]" : "max-h-1/2"}
+            traces={p.traces}
+            stats={stats}
+            readout={cursors ? readout : null}
+          />
         )}
       </div>
     </div>
@@ -346,13 +380,14 @@ function prevStep(x: number) {
 }
 
 function MeasureTable(p: {
+  className: string;
   traces: Trace[];
   stats: Record<string, Measurements | null>;
   readout: { t: [number, number]; v: Record<string, [number, number]> } | null;
 }) {
   const cols = p.readout ? ["C1", "C2", "Δ"] : ["Min", "Max", "Avg", "RMS", "Freq"];
   return (
-    <div className="shrink-0 overflow-auto md:w-[26rem]">
+    <div className={`shrink-0 overflow-auto ${p.className}`}>
       <table className="w-full font-mono text-xs tabular-nums">
         <thead className="text-muted">
           <tr>

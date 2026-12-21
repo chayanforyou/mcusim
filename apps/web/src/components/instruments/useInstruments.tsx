@@ -68,9 +68,8 @@ const subscribeDesktop = (cb: () => void) => {
 export const useDesktop = () => useSyncExternalStore(subscribeDesktop, isDesktop, () => false);
 
 /** Where a newly floated window goes: the top right, clear of the toolbar. */
-export function defaultLayout(index: number, vw: number): PanelLayout {
-  const w = 520;
-  return { float: true, x: Math.max(8, vw - w - 300 - 28 * index), y: 64 + 28 * index, w, h: 300 };
+export function defaultLayout(index: number, vw: number, w = 520, h = 300): PanelLayout {
+  return { float: true, x: Math.max(8, vw - w - 300 - 28 * index), y: 64 + 28 * index, w, h };
 }
 
 /**

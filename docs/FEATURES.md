@@ -78,13 +78,26 @@ analyser parts open with their channels and settings there. Each instrument has 
 bottom dock; on a desktop it can pop out into a floating window, also by itself on Run. See
 `docs/INSTRUMENTS_PLAN.md`.
 
+Click a wire to select all of it up to its next connections, then drag its handles: a middle one
+moves that piece, a corner moves both pieces at it, an end can be taken to another pin. Wires follow
+a part that moves and stay connected.
+
+The scope and logic analyzer lay themselves out by the size of their window: in a small floating one
+the plot takes the room and the Measurements button shows the numbers.
+
 Editor: `V` select, `W` wire, `L` net label, `P` probe, `R` rotate (also while placing a part),
 `Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
 `Ctrl+Shift+Z` undo/redo, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D` copy, cut, paste, duplicate,
 `Ctrl+A` select all, `Shift+click` add to selection; `?` lists every shortcut (⌘ works for Ctrl).
 Drag on empty canvas to box-select; pan with `Space`+drag, right- or middle-drag, or one finger on
-touch; wheel or pinch to zoom. The tool strip floats over the canvas and can be dragged; both side
-panels and the bottom dock collapse.
+touch; wheel or pinch to zoom. Two tool panels float over the canvas, Wiring
+and Drawing, at its top right: drag the title bar to move one, pull its left or right side to lay its tools out in one
+row, several rows or one column, fold it with the button, double-click the title to put it back. The toolbar
+has undo, redo, copy, cut, paste, delete and zoom; in windows under 1100 px zoom floats over the canvas and
+delete is in Wiring. The simulation's buttons sit at its right: one button runs, pauses and resumes. The
+speed button also shows the simulated time during a run, and the speed reached when the circuit is too
+heavy for the one asked for. Both
+side panels and the bottom dock collapse.
 
 Files and sharing (File menu, Share button): a new visit starts with an empty circuit; Examples
 opens a searchable library of 179 ready circuits in 13 categories (basics to microcontrollers), each checked

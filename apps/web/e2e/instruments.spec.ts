@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  */
 const DEMO = path.join(process.cwd(), "e2e/fixtures/instruments.mcusim.json");
 
-/** Simulated time in seconds, from the toolbar's "t = 183 ms". */
+/** Simulated time in seconds, from the toolbar's "183 ms". */
 async function simTime(page: Page) {
   const m = /([\d.]+)\s*(µ|m)?s/.exec((await page.getByTestId("sim-time").textContent()) ?? "")!;
   return Number(m[1]) * (m[2] === "m" ? 1e-3 : m[2] === "µ" ? 1e-6 : 1);

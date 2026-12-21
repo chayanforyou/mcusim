@@ -1,0 +1,110 @@
+"use client";
+
+import {
+  Activity,
+  Circle,
+  CopyPlus,
+  MousePointer2,
+  RotateCw,
+  Slash,
+  Spline,
+  Square,
+  Trash2,
+  Type,
+} from "lucide-react";
+import type { NoteKind } from "@/editor/model";
+import { EDGE, panelWidth } from "@/lib/floating";
+import { keyTip, type ShortcutId } from "@/lib/shortcuts";
+import type { Tool } from "./EditorCanvas";
+import { NetLabelIcon } from "./NetLabelIcon";
+import { ToolPanel, type ToolButton } from "./ToolPanel";
+import { useMac } from "./useKeys";
+import { ROOMY, useMedia } from "./useMedia";
+
+const NOTES: { kind: NoteKind; label: string; key: ShortcutId; icon: React.ReactNode }[] = [
+  { kind: "text", label: "Text note", key: "textNote", icon: <Type size={16} /> },
+  { kind: "box", label: "Box note", key: "boxNote", icon: <Square size={16} /> },
+  { kind: "ellipse", label: "Ellipse note", key: "ellipseNote", icon: <Circle size={16} /> },
+  { kind: "line", label: "Line note", key: "lineNote", icon: <Slash size={16} /> },
+];
+
+/** Columns the panels start with: Drawing down the right edge, Wiring beside it in two rows. */
+const DRAWING_COLS = 1;
+const WIRING_COLS = 4;
+
+/** The two tool panels over the canvas: wiring the circuit, and drawing notes on the sheet. */
+export function CanvasTools(p: {
+  /** The tool in hand; null while a part or a net label is being placed. */
+  tool: Tool | null;
+  labelPlacing: boolean;
+  hasSelection: boolean;
+  /** A selection or a part being placed can be turned. */
+  canRotate: boolean;
+  onTool(t: Tool): void;
+  onLabel(): void;
+  onRotate(): void;
+  onDuplicate(): void;
+  onDelete(): void;
+}) {
+  const mac = useMac();
+  const roomy = useMedia(ROOMY, true);
+  const keys = (id: ShortcutId, name: string) => keyTip(id, name, mac);
+  const pick = (t: Tool) => ({ active: p.tool === t, onClick: () => p.onTool(t) });
+  const wiring: ToolButton[] = [
+    {
+      label: "Select (Esc)",
+      tip: { title: "Select (V, Esc)", "aria-keyshortcuts": "V Escape" },
+      icon: <MousePointer2 size={16} />,
+      ...pick("select"),
+    },
+    { label: "Wire (W)", tip: keys("wire", "Wire"), icon: <Spline size={16} />, ...pick("wire") },
+    {
+      label: "Net label",
+      tip: keys("label", "Net label"),
+      icon: <NetLabelIcon size={16} />,
+      active: p.labelPlacing,
+      onClick: p.onLabel,
+    },
+    { label: "Probe (P)", tip: keys("probe", "Probe"), icon: <Activity size={16} />, ...pick("probe") },
+    {
+      label: "Rotate (R)",
+      tip: keys("rotate", "Rotate"),
+      icon: <RotateCw size={16} />,
+      disabled: !p.canRotate,
+      onClick: p.onRotate,
+    },
+    {
+      label: "Duplicate (Ctrl+D)",
+      tip: keys("duplicate", "Duplicate"),
+      icon: <CopyPlus size={16} />,
+      disabled: !p.hasSelection,
+      onClick: p.onDuplicate,
+    },
+  ];
+  // The toolbar has the delete button where it has room.
+  if (!roomy)
+    wiring.push({
+      label: "Delete (Del)",
+      tip: keys("delete", "Delete"),
+      icon: <Trash2 size={16} />,
+      disabled: !p.hasSelection,
+      onClick: p.onDelete,
+    });
+  const drawing: ToolButton[] = NOTES.map(({ kind, label, key, icon }) => ({
+    label,
+    tip: keys(key, label),
+    icon,
+    ...pick(kind),
+  }));
+  return (
+    <>
+      <ToolPanel
+        id="wiring"
+        title="Wiring"
+        home={{ cols: WIRING_COLS, right: panelWidth(DRAWING_COLS) + EDGE }}
+        tools={wiring}
+      />
+      <ToolPanel id="drawing" title="Drawing" home={{ cols: DRAWING_COLS, right: 0 }} tools={drawing} />
+    </>
+  );
+}
