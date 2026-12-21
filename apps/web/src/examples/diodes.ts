@@ -120,7 +120,7 @@ export const DIODES: Example[] = [
     ],
     build: () => {
       const s = new Sketch("diode-direction.mcusim")
-        .add("BAT1", "battery", [100, 280])
+        .add("BAT1", "battery", [100, 260])
         .add("D1", "diode", [260, 180], { rot: 1, model: "1N4148" })
         .add("D2", "diode", [400, 180], { rot: 3, model: "1N4148" })
         .wire("BAT1.1", [100, 100], [260, 100], [400, 100], "D2.cathode")
@@ -155,7 +155,7 @@ export const DIODES: Example[] = [
       const colors = ["Red", "Yellow", "Green", "Blue", "White"];
       const xs = colors.map((_, k) => 220 + 180 * k);
       const s = new Sketch("led-colours.mcusim")
-        .add("V1", "dcVoltage", [80, 260], { params: { volts: 9 } })
+        .add("V1", "dcVoltage", [80, 220], { params: { volts: 9 } })
         .wire("V1.1", [80, 120], ...xs.map((x): [number, number] => [x, 120]))
         .ground("V1.2");
       colors.forEach((color, k) => {
@@ -185,25 +185,26 @@ export const DIODES: Example[] = [
     ],
     build: () =>
       new Sketch("bridge-rectifier.mcusim")
-        .add("V1", "sineVoltage", [100, 240], { params: { amplitude: 15, freq: 50 } })
-        .add("D1", "diode", [260, 160], { rot: 3, model: "1N4007" })
-        .add("D2", "diode", [260, 320], { rot: 3, model: "1N4007" })
-        .add("D3", "diode", [420, 160], { rot: 3, model: "1N4007" })
-        .add("D4", "diode", [420, 320], { rot: 3, model: "1N4007" })
-        .add("C1", "capacitor", [540, 240], { rot: 1, params: { farads: 470e-6 } })
-        .add("RL", "resistor", [660, 240], { rot: 1, params: { ohms: 1e3 } })
-        .wire("V1.1", "D1.anode")
-        .wire("D1.anode", "D2.cathode")
-        .wire("D3.anode", "D4.cathode")
-        .wire("V1.2", [100, 420], [340, 420], [340, 240], [420, 240])
-        .wire("D1.cathode", "D3.cathode")
-        .wire("D3.cathode", [540, 120], "C1.1")
-        .wire([540, 120], [660, 120], "RL.1")
+        // The source lies across the bridge, between the middles of its two legs.
+        .add("V1", "sineVoltage", [260, 240], { rot: 3, params: { amplitude: 15, freq: 50 } })
+        .add("D1", "diode", [160, 180], { rot: 3, model: "1N4007" })
+        .add("D2", "diode", [160, 300], { rot: 3, model: "1N4007" })
+        .add("D3", "diode", [360, 180], { rot: 3, model: "1N4007" })
+        .add("D4", "diode", [360, 300], { rot: 3, model: "1N4007" })
+        .add("C1", "capacitor", [500, 240], { rot: 1, params: { farads: 470e-6 } })
+        .add("RL", "resistor", [620, 240], { rot: 1, params: { ohms: 1e3 } })
+        .wire("D1.anode", [160, 240], "D2.cathode")
+        .wire("D3.anode", [360, 240], "D4.cathode")
+        .wire([160, 240], "V1.1")
+        .wire("V1.2", [360, 240])
+        .wire("D1.cathode", [160, 120], [360, 120], "D3.cathode")
+        .wire([360, 120], [500, 120], "C1.1")
+        .wire([500, 120], [620, 120], "RL.1")
         .ground("D2.anode")
         .ground("D4.anode")
         .ground("C1.2")
         .ground("RL.2")
-        .label([600, 120], "out", 3)
+        .label([560, 120], "out", 3)
         .probes("out")
         .done(),
   },
@@ -381,7 +382,7 @@ export const DIODES: Example[] = [
     ],
     build: () =>
       new Sketch("voltage-doubler.mcusim")
-        .add("V1", "sineVoltage", [100, 260], { params: { amplitude: 10, freq: 50 } })
+        .add("V1", "sineVoltage", [100, 280], { params: { amplitude: 10, freq: 50 } })
         .add("C1", "capacitor", [220, 180], { params: { farads: 47e-6 } })
         .add("D1", "diode", [320, 280], { rot: 3, model: "1N4007" })
         .add("D2", "diode", [400, 180], { model: "1N4007" })

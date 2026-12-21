@@ -21,7 +21,7 @@ describe("selected wire", () => {
     const svg = wire(true);
     expect(svg).toContain(`class="${MARKED}"`);
     expect(svg).toContain('stroke="var(--wire)"');
-    expect(svg).toContain('stroke-width="2.5"');
+    expect(svg).toContain('stroke-width="3"');
     expect(svg).not.toContain("#123456");
   });
 
@@ -29,7 +29,7 @@ describe("selected wire", () => {
     const svg = wire(false);
     expect(svg).not.toContain(MARKED);
     expect(svg).toContain("#123456");
-    expect(svg).toContain('stroke-width="1.5"');
+    expect(svg).toContain('stroke-width="2"');
   });
 });
 

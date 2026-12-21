@@ -1,9 +1,10 @@
 /**
- * Documents saved before the oscilloscope and logic analyser parts were removed (the dock's
- * Scope and Logic tabs replaced them). On load each such part is dropped, each connected
+ * Documents saved before the oscilloscope, logic analyser and virtual terminal parts were removed
+ * (the dock's Scope, Logic and Serial tabs replaced them). On load each such part is dropped, each connected
  * channel becomes a stored probe (`Schematic.probes` for scope channels A to D, in order;
  * `Schematic.logic` for analyser inputs D0 to D7), and the wires, net labels and ground
- * symbols that only led to the part go with it.
+ * symbols that only led to the part go with it. A virtual terminal leaves nothing behind: a serial
+ * probe reads and sends on the same nets.
  *
  * The first scope's channel scales, offsets, couplings and trigger move to
  * `Schematic.scopeSettings` on the dock channel each probe lands on; the first analyser's
@@ -43,6 +44,8 @@ const LEGACY: Record<string, { pins: Pt[]; channels: number; into: "probes" | "l
     channels: 8,
     into: "logic",
   },
+  // RX, TX, RTS, CTS: no stored channels.
+  terminal: { pins: [0, 1, 2, 3].map((k): Pt => [-60, -30 + 20 * k]), channels: 0, into: "logic" },
 };
 
 /** A removed instrument as it was in the file: where its pins were, its settings. */
@@ -153,7 +156,9 @@ export function dropInstruments(s: Schematic, old: LegacyInstrument[]): Schemati
   const landed = { probes: new Map<Channel, number>(), logic: new Map<Channel, number>() };
   for (const into of ["probes", "logic"] as const) {
     const named = wanted[into].map((c) => [c, resolve(c.refs)] as const);
-    const refs = [...new Set([...named.flatMap(([, r]) => r ?? []), ...(s[into] ?? [])])];
+    const refs = [
+      ...new Set([...named.flatMap(([, r]) => r ?? []), ...(s[into] ?? []).flatMap((r) => r ?? [])]),
+    ];
     for (const [c, r] of named) landed[into].set(c, r ? refs.indexOf(r) : -1);
     if (refs.length) out[into] = refs;
   }

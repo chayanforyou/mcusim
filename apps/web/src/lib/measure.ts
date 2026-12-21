@@ -13,9 +13,10 @@ export interface Measurements {
 
 /**
  * Measure `v(t)` for the samples `t[i], v[i]` (times ascending). NaN samples
- * are skipped. Returns null when there are no finite samples.
+ * are skipped. Returns null when there are no finite samples. A signal that moves by no more than
+ * `floor` (or a millionth of its level) is steady: it has no frequency.
  */
-export function measure(t: ArrayLike<number>, v: ArrayLike<number>): Measurements | null {
+export function measure(t: ArrayLike<number>, v: ArrayLike<number>, floor = 0): Measurements | null {
   let min = Infinity;
   let max = -Infinity;
   for (let i = 0; i < v.length; i++) {
@@ -44,13 +45,25 @@ export function measure(t: ArrayLike<number>, v: ArrayLike<number>): Measurement
   const avg = span > 0 ? sum / span : only();
   const rms = span > 0 ? Math.sqrt(sum2 / span) : Math.abs(only());
 
-  return { min, max, avg, rms, freq: frequency(t, v, min, max) };
+  return { min, max, avg, rms, freq: frequency(t, v, min, max, floor) };
 }
 
+/**
+ * A peak-to-peak below this share of the level is solver noise on a steady signal, not a waveform
+ * (measured on the DC examples: up to 1e-8).
+ */
+const STEADY = 1e-6;
+
 /** Rising crossings of the mid level; the signal must first dip 10 % below it (noise immunity). */
-function frequency(t: ArrayLike<number>, v: ArrayLike<number>, min: number, max: number): number | null {
+function frequency(
+  t: ArrayLike<number>,
+  v: ArrayLike<number>,
+  min: number,
+  max: number,
+  floor: number,
+): number | null {
   const range = max - min;
-  if (!(range > 0)) return null;
+  if (!(range > Math.max(floor, STEADY * Math.max(Math.abs(min), Math.abs(max))))) return null;
   const mid = (max + min) / 2;
   const lo = mid - range * 0.1;
   const crossings: number[] = [];

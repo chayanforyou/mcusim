@@ -55,6 +55,8 @@ export function useLiveRun(
   const [values, setValues] = useState<LiveValues | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
+  /** The next run takes one tick, then waits paused (Step pressed while stopped). */
+  const [stepIn, setStepIn] = useState(false);
   const [speedOverride, setSpeedOverride] = useState<number | null>(null);
   const [serial, setSerial] = useState<Record<string, string>>({});
   const [screens, setScreens] = useState<Record<string, ShownScreen>>({});
@@ -81,19 +83,21 @@ export function useLiveRun(
   }
   const speed = speedOverride ?? preset ?? settings?.speed ?? 1e-2;
 
-  // Latest speed, probes and circuit for the start effect, without restarting on their change.
-  const latest = useRef({ speed, probes, netlist });
+  // Latest values for the start effect, without restarting on their change.
+  const latest = useRef({ speed, probes, netlist, paused });
   useEffect(() => {
-    latest.current = { speed, probes, netlist };
+    latest.current = { speed, probes, netlist, paused };
   });
 
   const [run, setRun] = useState<{ key: string | null; active: boolean }>({ key, active });
   if (run.key !== key || run.active !== active) {
-    // A new run: reset what the previous one reported (render-time adjustment).
+    // A new run: reset what the previous one reported (render-time adjustment). An edit to a
+    // paused circuit leaves it paused.
     setRun({ key, active });
     setValues(null);
     setError(null);
-    setPaused(false);
+    setPaused(active && (stepIn || paused));
+    if (!active) setStepIn(false);
     setSerial({});
     setScreens({});
     setClamped([]);
@@ -138,10 +142,15 @@ export function useLiveRun(
       pending = last ? { time: e.time, ratio: e.ratio, voltages, currents: e.currents } : pending;
       timer ??= setTimeout(flush, UI_MS);
     });
-    const { speed: s, probes: p, netlist: n } = latest.current;
+    const { speed: s, probes: p, netlist: n, paused: wait } = latest.current;
     live
       .start(n ?? (JSON.parse(key) as Netlist), settings.params, s, p)
       .catch((e: Error) => setError(e.message));
+    if (wait) {
+      // The worker takes messages in order: these follow the start, before its first tick.
+      void live.control("pause");
+      void live.control("step");
+    }
     return () => {
       off();
       if (timer) clearTimeout(timer);
@@ -167,6 +176,13 @@ export function useLiveRun(
   const togglePause = () => {
     void live.control(paused ? "resume" : "pause");
     setPaused(!paused);
+    setStepIn(false);
+  };
+  const step = () => {
+    if (!active) return setStepIn(true);
+    if (!paused) void live.control("pause");
+    void live.control("step");
+    setPaused(true);
   };
 
   return {
@@ -184,8 +200,8 @@ export function useLiveRun(
     error: active ? error : null,
     paused,
     togglePause,
-    /** Advance a paused run by one tick. */
-    step: useCallback(() => void live.control("step"), [live]),
+    /** Advance by one tick and stay paused; while stopped, the next run starts that way. */
+    step,
     speed,
     autoSpeed: speedOverride === null,
     setSpeed: setSpeedOverride,

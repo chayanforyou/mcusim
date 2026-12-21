@@ -1,7 +1,7 @@
 /**
  * UART decoding from a digitised line: start-bit edges, then each bit read
  * at its middle from the edge list (so the trace's sample spacing does not
- * matter, only that every edge was caught). Shared by the virtual terminal
+ * matter, only that every edge was caught). Shared by the serial monitor
  * and the logic analyser's decoder.
  */
 import type { Digital } from "@/components/logic/analyzer";

@@ -299,7 +299,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
           />
           {(p.channels.length === 0 || p.buffer.length === 0) && (
             <DockEmpty icon={Cpu} overlay>
-              {p.channels.length > 0 ? "Run (Space)" : p.onAdd ? "Add channels (P)" : "Wire the inputs"}
+              {p.channels.length > 0 ? "Run (Space)" : p.onAdd ? "Add channels (Shift+P)" : "Wire the inputs"}
             </DockEmpty>
           )}
         </div>

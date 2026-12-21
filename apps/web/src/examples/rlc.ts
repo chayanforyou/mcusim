@@ -148,7 +148,7 @@ export const RLC: Example[] = [
     ],
     build: () => {
       const s = new Sketch("capacitor-sizes.mcusim")
-        .add("V1", "pulseVoltage", [100, 200], {
+        .add("V1", "pulseVoltage", [100, 240], {
           params: { v1: 0, v2: 5, period: 1, width: 0.5, rise: 1e-6, fall: 1e-6 },
         })
         .wire("V1.1", [100, 120])
@@ -406,7 +406,7 @@ export const RLC: Example[] = [
         .ground("V1.2")
         .ground("R3.2")
         .ground("RV1.end 2")
-        .label([300, 260], "a", 3)
+        .label([320, 260], "a", 3)
         .label([460, 260], "b", 3)
         .probes("a", "b")
         .done(),

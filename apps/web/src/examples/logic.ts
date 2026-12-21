@@ -37,7 +37,7 @@ function switchInputs(s: Sketch, ins: Input[], ys: number[], top?: number): Sket
       .add(r, "resistor", [240, y + 60], { rot: 1, params: { ohms: 10e3 } })
       .wire(`${sw}.2`, [240, y], `${r}.1`)
       .ground(`${r}.2`)
-      .label([280, y], net, 3);
+      .label([300, y], net, 3);
   });
   const bus = ins.map((_, k) => `S${k + 1}.1`);
   return top === undefined ? s.wire("V1.1", ...bus) : s.wire("V1.1", [60, top], [120, top], ...bus);
@@ -449,38 +449,15 @@ export const LOGIC: Example[] = [
         nets.map((net) => ({ net })),
         rows(6),
       );
-      addGate(s, "U1", "not", [440, 760]);
-      addGate(s, "U2", "not", [440, 900]);
-      // Vertical buses: SEL0, ~SEL0, SEL1, ~SEL1.
-      const [s0, ns0, s1, ns1] = [560, 600, 640, 680];
-      s.wire([240, 700], [s0, 700])
-        .wire([340, 700], [340, 760], "U1.A")
-        .wire("U1.Y", [ns0, 760])
-        .wire([240, 840], [s1, 840])
-        .wire([340, 840], [340, 900], "U2.A")
-        .wire("U2.Y", [ns1, 900]);
-      const terms = [
-        [ns1, ns0],
-        [ns1, s0],
-        [s1, ns0],
-        [s1, s0],
-      ];
-      const ends: Record<number, number[]> = {};
-      terms.forEach((xs, k) => {
+      // The inverters' outputs reach the ANDs by name, so no select wire crosses a data wire.
+      addGate(s, "U1", "not", [440, 700]).wire([240, 700], "U1.A").label("U1.Y", "N0");
+      addGate(s, "U2", "not", [440, 840]).wire([240, 840], "U2.A").label("U2.Y", "N1");
+      ["N1 N0", "N1 SEL0", "SEL1 N0", "SEL1 SEL0"].forEach((term, k) => {
         const u = `U${k + 3}`;
-        addGate(s, u, "and", [800, 160 + 140 * k], 3).wire([240, 140 + 140 * k], `${u}.A`);
-        xs.forEach((x, j) => {
-          const [, y] = s.pin(`${u}.${"BC"[j]}`);
-          s.wire([x, y], [760, y]);
-          (ends[x] ??= []).push(y);
-        });
+        addGate(s, u, "and", [640, 160 + 140 * k], 3).wire([240, 140 + 140 * k], `${u}.A`);
+        s.bus([`${u}.B`, `${u}.C`], term.split(" "));
       });
-      const from: Record<number, number> = { [s0]: 700, [ns0]: 760, [s1]: 840, [ns1]: 900 };
-      for (const [x, ys] of Object.entries(ends)) {
-        const all = [...ys, from[+x]].sort((p, q) => p - q);
-        s.wire(...all.map((y): Pt => [+x, y]));
-      }
-      addGate(s, "U7", "or", [960, 380], 4);
+      addGate(s, "U7", "or", [860, 370], 4);
       fan(
         s,
         [3, 4, 5, 6].map((k) => s.pin(`U${k}.Y`)),

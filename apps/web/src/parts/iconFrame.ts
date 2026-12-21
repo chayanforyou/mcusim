@@ -1,8 +1,8 @@
 /**
  * How a schematic symbol is framed in its palette icon (tests and the generator only; the
- * result is the table in `iconFrames.ts`). The symbol's body fills the square and its leads
- * are cut short: a lead is a straight stroke ending on a pin, and the frame keeps a stub of
- * each, so a two-pin part still reads as one, but the body is drawn as large as it fits.
+ * result is the table in `iconFrames.ts`). A lead is a straight stroke ending on a pin. Small
+ * bodies keep long leads, so parts show at one scale (a capacitor stays smaller than an
+ * op-amp); a body too large for that is drawn as large as it fits, with short stubs.
  */
 import type { Pt } from "@/editor/geometry";
 import { boundsOf, type Shape } from "./ink";
@@ -12,6 +12,8 @@ import type { Box } from "./outline";
 export const FILL = 0.88;
 /** A lead stub beyond the body, as a share of the body's long side. */
 const STUB = 0.2;
+/** Leads of a smaller body run on until the drawing is this long, in symbol units. */
+const SPAN = 60;
 
 /** Icon frame: centre and side of the square viewBox, in symbol units, rounded to halves. */
 export type Frame = [cx: number, cy: number, side: number];
@@ -25,13 +27,15 @@ export function frameOf(shapes: Shape[], pins: Pt[]): Frame {
   const leads = (s: Shape) => "seg" in s && (onPin(s.seg[0], pins) || onPin(s.seg[1], pins));
   const bodyPts = shapes.filter((s) => !leads(s)).flatMap((s) => ("seg" in s ? s.seg : s.area));
   const body: Box = bodyPts.length ? boundsOf(bodyPts) : all;
-  const stub = STUB * Math.max(body[2] - body[0], body[3] - body[1], 1);
-  // Grow the body box towards every side the drawing reaches beyond it, at most by `stub`.
+  const [w, h] = [body[2] - body[0], body[3] - body[1]];
+  const stub = STUB * Math.max(w, h, 1);
+  const [sx, sy] = [Math.max(stub, (SPAN - w) / 2), Math.max(stub, (SPAN - h) / 2)];
+  // Grow the body box towards every side the drawing reaches beyond it, at most by the stubs.
   const box: Box = [
-    Math.max(all[0], body[0] - stub),
-    Math.max(all[1], body[1] - stub),
-    Math.min(all[2], body[2] + stub),
-    Math.min(all[3], body[3] + stub),
+    Math.max(all[0], body[0] - sx),
+    Math.max(all[1], body[1] - sy),
+    Math.min(all[2], body[2] + sx),
+    Math.min(all[3], body[3] + sy),
   ];
   const side = half(Math.max(box[2] - box[0], box[3] - box[1]) / FILL);
   // Centre what shows inside the square: leads it now reaches further along widen the drawing.

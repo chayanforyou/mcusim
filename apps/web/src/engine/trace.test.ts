@@ -53,6 +53,15 @@ describe("TraceBuffer", () => {
     expect([b.length, b.value("v:b", 4999), b.value("v:a", 0)]).toEqual([5000, -4999, NaN]);
   });
 
+  it("keeps more samples of a circuit with few nets, within its memory", () => {
+    const capacity = (columns: number) => {
+      const b = new TraceBuffer();
+      b.append(["t", ...Array.from({ length: columns - 1 }, (_, k) => `v:n${k}`)], new Float64Array(columns));
+      return b.capacity;
+    };
+    expect([2, 16, 60].map(capacity)).toEqual([1_000_000, 2 ** 19, 200_000]);
+  });
+
   it("finds and interpolates by time", () => {
     const b = new TraceBuffer();
     b.append(["t", "v:a"], rows([0, 0], [1, 10], [3, 30]));

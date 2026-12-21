@@ -28,8 +28,9 @@ dsPIC (30F2010 and 30F4013) already runs. STC, Puya and WCH are planned and do n
    scope at the bottom draws the signals.
 4. Change a value, flip a switch or turn a knob, and see what happens.
 
-To build your own circuit, pick a part on the left, click the canvas to place it, and drag
-from pin to pin to wire it. Press `?` for the list of shortcuts.
+To build your own circuit, pick a part on the left, click the canvas to place it (every
+click places one more, `Esc` stops), and drag from pin to pin to wire it. Press `?` for the
+list of shortcuts.
 
 ## What you can do
 
@@ -38,9 +39,9 @@ from pin to pin to wire it. Press `?` for the list of shortcuts.
 - **Run microcontroller programs** without hardware: Arduino Uno (ATmega328P), PIC, dsPIC,
   STM32, ESP8266 and ESP32. Load the compiled file from the Arduino IDE and the chip drives
   the LEDs, displays and motors in your drawing.
-- **Measure like on a real bench**: click a wire with the probe tool to see it on the
-  four-channel oscilloscope or the logic analyser; add voltmeters, ammeters and a signal
-  generator.
+- **Measure like on a real bench**: click a wire with the scope probe or the logic probe to
+  see it on the four-channel oscilloscope or the logic analyser; add voltmeters, ammeters
+  and a signal generator.
 - **Use real modules**: LCD and TFT screens, LED matrices, motors, servos, sensors and clocks
   that show what your program sends them.
 - **Start from 179 ready examples**, from Ohm's law to an Arduino LED matrix clock.

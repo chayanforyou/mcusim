@@ -1,50 +1,52 @@
 /**
- * The probes a document opens with (`Schematic.probes`, `Schematic.logic`) name pins and net
- * labels rather than nets, so they survive edits that renumber the automatic net names. Here
- * they become the scope's signal keys: `v:<net>` for a voltage, `i:<part id>` for a current.
+ * Probes as shown: the engine element a current is read from, a net's title, and where the
+ * markers go on the canvas. Signals go by scope key: `v:<net>` for a voltage, `i:<part id>` for
+ * a current (`probeRefs.ts` makes them from the document).
  */
 import type { Box } from "@/parts/outline";
-import { netFlag } from "@/parts/netFlag";
-import { pinNamesOf } from "@/parts/registry";
+import { flagExtent } from "@/parts/netFlag";
+import { PARTS, pinNamesOf } from "@/parts/registry";
 import { designatorAt, designatorBoxes } from "@/parts/symbols";
 import { key as keyOf, type Pt } from "./geometry";
-import type { Schematic } from "./model";
-import { isGroundName, pinPositions, type Connectivity } from "./netlist";
+import type { Part, Schematic } from "./model";
+import { pinPositions, type Connectivity } from "./netlist";
 import { textBox } from "./notes";
 
-/**
- * Scope keys for `refs` on the document `s` whose pins are on `nets` (`Connectivity.nets`):
- * "U1.out" or "R1.2" is the net on that pin, a bare name is that net, "i:R1" is R1's current.
- * References to missing parts, pins or nets, and to ground, are dropped; duplicates once.
- */
-export function probeKeys(s: Schematic, nets: Record<string, string[]>, refs: string[] = []): string[] {
-  const known = new Set(Object.values(nets).flat());
-  const keys = refs.flatMap((ref): string[] => {
-    if (ref.startsWith("i:")) return s.parts.some((p) => p.id === ref.slice(2)) ? [ref] : [];
-    const dot = ref.indexOf(".");
-    let net: string | undefined = ref;
-    if (dot > 0) {
-      const part = s.parts.find((p) => p.id === ref.slice(0, dot));
-      const pin = ref.slice(dot + 1);
-      const k = /^\d+$/.test(pin) ? Number(pin) - 1 : part ? (pinNamesOf(part)?.indexOf(pin) ?? -1) : -1;
-      net = part ? nets[part.id]?.[k] : undefined;
-    }
-    return net && known.has(net) && !isGroundName(net) ? [`v:${net}`] : [];
+/** Id of the engine element whose current is `part`'s, as a current probe reads it. */
+export function currentElement(part: Part): string {
+  const suffix = PARTS[part.kind].currentElement;
+  return suffix ? `${part.id}:${suffix}` : part.id;
+}
+
+/** `traces` with the buffer column to read where it is not named by the trace's key. */
+export const traceColumns = <T extends { key: string; col?: string }>(traces: T[], parts: Part[]): T[] =>
+  traces.map((t) => {
+    const part = t.key.startsWith("i:") ? parts.find((p) => p.id === t.key.slice(2)) : undefined;
+    const col = part && `i:${currentElement(part)}`;
+    return col && col !== t.key ? { ...t, col } : t;
   });
-  return [...new Set(keys)];
+
+/** What to call `net` in a list: its label's name, or for an unnamed net also the first pin on it. */
+export function netTitle(s: Schematic, nets: Record<string, string[]>, net: string): string {
+  if (!/^N\d+$/.test(net)) return net;
+  for (const p of s.parts) {
+    const k = nets[p.id]?.indexOf(net) ?? -1;
+    if (k >= 0) return `${p.id}.${pinNamesOf(p)?.[k] ?? k + 1} (${net})`;
+  }
+  return net;
 }
 
 /**
  * A probe's marker on the canvas: a scope channel (round, letter A to D, in the channel's
- * colour) or a logic channel (square, its number, in the logic colour).
+ * colour), a logic channel (square, its number, in the logic colour) or a serial line (diamond, S1…).
  */
 export interface ProbeMarker {
-  kind: "scope" | "logic";
-  /** Scope key (`v:<net>`, `i:<id>`) or logic net. */
+  kind: "scope" | "logic" | "serial";
+  /** Scope key (`v:<net>`, `i:<id>`), or the logic channel's or serial line's net. */
   probe: string;
-  /** "A" to "D", or "0" to "15". */
+  /** "A" to "D", "0" to "15", or "S1", "S2"… */
   label: string;
-  /** Scope channel index (colour), or logic channel index. */
+  /** Scope channel index (colour), or logic channel or serial line index. */
   slot: number;
   at: Pt;
 }
@@ -52,14 +54,20 @@ export interface ProbeMarker {
 /** Half the width of a marker at 100 % (world units). */
 export const MARKER = 8;
 
-/** Boxes of the texts drawn in `s`: part ids and values, net-label names and text notes. */
+/** The box around `pts`. */
+const extent = (pts: Pt[]): Box => {
+  const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+};
+
+/** Boxes of the texts drawn in `s`: part ids and values, net labels (flag and name) and text notes. */
 export function textBoxes(s: Schematic): Box[] {
   return [
     ...s.parts.flatMap((p) => {
       const d = designatorAt(p);
       return d ? designatorBoxes(p, d) : [];
     }),
-    ...s.parts.flatMap((p) => (p.kind === "label" ? [netFlag(p).text.box] : [])),
+    ...s.parts.flatMap((p) => (p.kind === "label" ? [extent(flagExtent(p))] : [])),
     ...(s.notes ?? []).flatMap((n): Box[] => {
       if (n.kind !== "text") return [];
       const [[x0, y0], [x1, y1]] = textBox(n);
@@ -105,13 +113,14 @@ function anchor(s: Schematic, conn: Connectivity, probe: string, texts: Box[], t
   return free.find(clear(2)) ?? free.find(clear(1)) ?? free[0] ?? spots[0] ?? null;
 }
 
-/** Markers for the scope's traces (by channel) and the logic analyzer's nets (by index). */
+/** Markers for the scope's traces (by channel), the logic analyzer's nets and the serial lines' (by index). */
 export function probeMarkers(
   s: Schematic,
   conn: Connectivity,
   scope: { key: string; slot: number }[],
   logic: string[],
   channels: readonly string[],
+  serial: string[] = [],
 ): ProbeMarker[] {
   const texts = textBoxes(s);
   const taken: Pt[] = [];
@@ -126,5 +135,6 @@ export function probeMarkers(
       .sort((a, b) => a.slot - b.slot)
       .flatMap((t) => place({ kind: "scope", probe: t.key, label: channels[t.slot] ?? "", slot: t.slot })),
     ...logic.flatMap((net, k) => place({ kind: "logic", probe: net, label: String(k), slot: k })),
+    ...serial.flatMap((net, k) => place({ kind: "serial", probe: net, label: `S${k + 1}`, slot: k })),
   ];
 }

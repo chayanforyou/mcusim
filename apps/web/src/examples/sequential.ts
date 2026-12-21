@@ -5,7 +5,7 @@
 import type { Pt } from "@/editor/geometry";
 import type { Example } from "./types";
 import { Sketch } from "./build";
-import { exampleOf, gate, lamp, lampOn, resistorRows, supply } from "./kit";
+import { exampleOf, gate, lamp, resistorRows, supply } from "./kit";
 
 const base = exampleOf("Sequential");
 /** An example (see `exampleOf`) with its caption lines, and why it keeps supply labels if it does. */
@@ -34,13 +34,25 @@ function shiftOutPattern(bytes: number[]): string {
   return ["# bit 0 SER, bit 1 SRCLK, bit 2 RCLK: 8 bits MSB first, then latch", ...lines].join("\n");
 }
 
-/**
- * Lamps for nets `nets` in a column from `[x, y]`, 80 apart, so each LED's id
- * reads as its own. CD4000 outputs (400 Ω drive at 5 V) get 1 kΩ, so the LED
- * does not pull them out of the high band.
- */
-const lampColumn = (s: Sketch, nets: string[], [x, y]: Pt, color?: string, ohms?: number) =>
-  nets.forEach((net, k) => lampOn(s, k + 1, net, [x, y + 80 * k], color, ohms));
+/** Lamps on both Q outputs of dual flip-flop `id`: D1 above on 1Q, D2 below on 2Q, clear of the ~Q flags. */
+function outputLamps(s: Sketch, id: string, ohms?: number): Sketch {
+  const [x, y] = s.pin(`${id}.1Q`);
+  s.wire(`${id}.1Q`, [x + 40, y], [x + 40, y - 80]).wire(`${id}.2Q`, [x + 140, y + 40], [x + 140, y + 120]);
+  lamp(s, 1, [x + 40, y - 80], "Green", { to: [x + 180, y - 80], ohms }).label([x + 100, y - 80], "Q1", 3);
+  return lamp(s, 2, [x + 140, y + 120], "Green", { to: [x + 180, y + 120], ohms }).label(
+    [x + 140, y + 80],
+    "Q2",
+    0,
+  );
+}
+
+/** LED `D<n>` with its resistor `R<10 + n>` hanging down from `[x, y]`, for a stage drawn above it. */
+const lampBelow = (s: Sketch, n: number, [x, y]: Pt, color: string) =>
+  s
+    .add(`R${10 + n}`, "resistor", [x, y + 40], { rot: 1, params: { ohms: 330 } })
+    .add(`D${n}`, "led", [x, y + 140], { rot: 1, model: color })
+    .wire(`R${10 + n}.2`, `D${n}.anode`)
+    .ground(`D${n}.cathode`);
 
 /** A logic input as `switchInputs` draws it. */
 interface Input {
@@ -242,10 +254,11 @@ export const SEQUENTIAL: Example[] = [
         s.add(u, "chip", [x, 240], { model: "jkff" })
           .wire([x - 80, 140], [x - 80, 220], `${u}.J`)
           .wire([x - 80, 220], [x - 80, 240], `${u}.K`)
-          .label(`${u}.Q`, `Q${k}`, 3);
+          .wire(`${u}.Q`, [x + 80, 240], [x + 80, 360])
+          .label([x + 80, 320], `Q${k}`, 0);
+        lampBelow(s, k + 1, [x + 80, 360], "Green");
         if (k > 0) s.wire(`U${k}.~Q`, `${u}.CLK`);
       }
-      lampColumn(s, ["Q0", "Q1", "Q2", "Q3"], [400, 380], "Green");
       return s
         .wire("V1.1", [80, 140], ...rail)
         .wire("CLK1.out", "U1.CLK")
@@ -272,12 +285,13 @@ export const SEQUENTIAL: Example[] = [
         const [u, x] = [`U${k + 1}`, 460 + 200 * k];
         s.add(u, "chip", [x, 200], { model: "dff" })
           .wire([x - 80, 340], [x - 80, 220], `${u}.CLK`)
-          .label(`${u}.Q`, `Q${k}`, 3);
+          .wire(`${u}.Q`, [x + 80, 200], [x + 80, 400])
+          .label([x + 80, 280], `Q${k}`, 0);
+        lampBelow(s, k + 1, [x + 80, 400], "Yellow");
         drops.push([x - 80, 340]);
-        if (k > 0) s.wire(`U${k}.Q`, `${u}.D`);
+        if (k > 0) s.wire([x - 120, 200], `${u}.D`);
       }
       s.wire([240, 340], ...drops).wire([240, 200], "U1.D");
-      lampColumn(s, ["Q0", "Q1", "Q2", "Q3"], [460, 440], "Yellow");
       return s.logic("DATA", "CLK", "Q0", "Q1", "Q2", "Q3");
     },
     "Set S1, then press S2 to shift the bit in",
@@ -303,10 +317,10 @@ export const SEQUENTIAL: Example[] = [
         .wire([240, 380], "U1.2R")
         .wire([400, 380], [400, 300], "U1.1R")
         .bus(["U1.1D", "U1.1S", "U1.2D", "U1.2CLK", "U1.2S"], ["N1", "GND", "N2", "N1", "GND"])
-        .bus(["U1.1Q", "U1.1~Q", "U1.2Q", "U1.2~Q"], ["Q1", "N1", "Q2", "N2"])
+        .bus(["U1.1~Q", "U1.2~Q"], ["N1", "N2"])
         .logic("CLK", "Q1", "Q2");
-      lampColumn(s, ["Q1", "Q2"], [720, 440], "Green", 1e3);
-      return s.settings({ window: 3 });
+      // CD4000 outputs (400 Ω drive at 5 V) get 1 kΩ, so the LED does not pull them out of the high band.
+      return outputLamps(s, "U1", 1e3).settings({ window: 3 });
     },
   ),
   example(
@@ -343,11 +357,10 @@ export const SEQUENTIAL: Example[] = [
         .wire([240, 420], [360, 420], [360, 280], "U1.2~CLR")
         .wire([360, 280], [360, 200], "U1.1~CLR")
         .bus(["U1.1D", "U1.1~PRE", "U1.2D", "U1.2CLK", "U1.2~PRE"], ["N1", "vcc", "N2", "N1", "vcc"])
-        .bus(["U1.1Q", "U1.1~Q", "U1.2Q", "U1.2~Q"], ["Q1", "N1", "Q2", "N2"])
+        .bus(["U1.1~Q", "U1.2~Q"], ["N1", "N2"])
         .label("V1.1", "vcc", 3)
         .logic("T", "CLR", "Q1", "Q2");
-      lampColumn(s, ["Q1", "Q2"], [720, 420], "Green");
-      return s;
+      return outputLamps(s, "U1");
     },
     "Press S1 to count, S2 to clear",
   ),
@@ -503,8 +516,8 @@ export const SEQUENTIAL: Example[] = [
         .label("U1.~SRCLR", "vcc")
         .ground("U1.~OE")
         .wire("U1.QH'", [380, 320], [380, 380], "U2.A")
-        .wire("U2.Y", [180, 380], [180, 200], "U1.SER")
-        .label([180, 300], "ser", 2)
+        .wire("U2.Y", [160, 380], [160, 200], "U1.SER")
+        .label([160, 340], "ser", 2)
         .logic("clk", "ser");
       // One column per output, QH nearest, so the leads fan out without crossing.
       ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"].forEach((q, k) => {

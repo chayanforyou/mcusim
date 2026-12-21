@@ -156,7 +156,7 @@ export const SENSORS: Example[] = [
             "set",
             "temp",
           ),
-          [340, 300],
+          [360, 240],
           0.7,
         )
           .add("TH1", "ntc", [180, 240], { rot: 1 })
@@ -176,9 +176,9 @@ export const SENSORS: Example[] = [
         [840, 280],
         330,
       )
-        .wire("V1.1", [80, RAIL], [180, RAIL], [380, RAIL], [480, RAIL], [560, RAIL], [740, RAIL], "R3.1")
+        .wire("V1.1", [80, RAIL], [180, RAIL], [400, RAIL], [480, RAIL], [560, RAIL], [740, RAIL], "R3.1")
         .wire([180, RAIL], "TH1.1")
-        .wire("RV1.3", [380, RAIL])
+        .wire("RV1.3", [400, RAIL])
         .wire("U1.4", [480, RAIL])
         .wire("R2.1", [560, RAIL])
         .wire("BZ1.1", [740, RAIL])
@@ -355,7 +355,7 @@ export const SENSORS: Example[] = [
       )
         .wire("V1.1", [80, RAIL], [240, RAIL], "R3.1")
         .wire([240, RAIL], "R1.1")
-        .label([300, 360], "soil", 1)
+        .label([340, 360], "soil", 1)
         .probes("soil")
         .done(),
   },

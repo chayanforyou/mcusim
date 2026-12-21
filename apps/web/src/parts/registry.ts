@@ -61,7 +61,6 @@ import { dht, gasSensor, hcsr04, ldr, lm35, ntc, photodiode, pir, soilProbe, sol
 import { buzzer, ledBar, rgbLed } from "./indicators";
 import { fuse } from "./protection";
 import { tristate } from "./tristate";
-import { terminal } from "./terminal";
 import { PRESETS, type ModelFamily } from "./models";
 import type { Slider } from "./slider";
 
@@ -160,7 +159,6 @@ export type PartKind =
   | "darlington"
   | "uln"
   | "opto"
-  | "terminal"
   | "patternGen"
   | "max7219"
   | "tft"
@@ -306,6 +304,11 @@ export interface PartDef {
    * preferred (default: the first of them). See `partCurrents` (flow.ts).
    */
   drivePins?: number[];
+  /**
+   * Parts built from several engine elements: the one (id suffix) that carries the current into
+   * the first pin, which a current probe reads (default: the element with the part's id).
+   */
+  currentElement?: string;
 }
 
 /** Leakage between transformer windings (Ω). */
@@ -1682,11 +1685,11 @@ export const PARTS: Record<PartKind, PartDef> = {
       [0, 80],
       [-60, 20],
       [60, -20],
-      [-20, -80],
+      [-60, -40],
       [60, 20],
       [-60, 0],
       [-60, -20],
-      [20, -80],
+      [0, -80],
     ],
     // NE555 DIP-8 order, pin 1 first (TI SLFS022K).
     pinNames: ["gnd", "trig", "out", "reset", "ctrl", "thr", "dis", "vcc"],
@@ -1874,11 +1877,11 @@ export const PARTS: Record<PartKind, PartDef> = {
     prefix: "K",
     // Engine order: coil, coil, common, NC, NO.
     pins: [
-      [-40, -40],
-      [-40, 40],
-      [60, 40],
-      [40, -40],
-      [80, -40],
+      [-20, -40],
+      [20, -40],
+      [0, 40],
+      [-20, 40],
+      [20, 40],
     ],
     pinNames: ["coil 1", "coil 2", "common", "NC", "NO"],
     params: [
@@ -2104,7 +2107,6 @@ export const PARTS: Record<PartKind, PartDef> = {
   darlington,
   uln,
   opto,
-  terminal,
   patternGen,
   max7219,
   tft,
@@ -2445,7 +2447,6 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
       { name: "Voltmeter", kind: "voltmeter", keywords: "volt voltage" },
       { name: "Ammeter", kind: "ammeter", keywords: "amp current" },
       { name: "Pattern generator", kind: "patternGen", keywords: "digital word sequence bits stimulus" },
-      { name: "Virtual terminal", kind: "terminal", keywords: "uart serial rs232 console tx rx baud" },
       { name: "Wattmeter", kind: "wattmeter", keywords: "power watt va power factor energy" },
       { name: "Frequency counter", kind: "freqCounter", keywords: "frequency period duty count timer" },
       { name: "Function generator", kind: "funcGen", keywords: "signal sine square triangle sawtooth wave" },

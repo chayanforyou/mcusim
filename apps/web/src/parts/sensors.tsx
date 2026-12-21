@@ -36,6 +36,7 @@
  * MQ-2, a bare two-prong probe); supply currents 60 µA (LM35), 15 mA
  * (HC-SR04), 1.5 mA (DHT), 65 µA (PIR), 150 mA (MQ-2 heater) as resistors.
  */
+import type { ReactNode } from "react";
 import type { Pt } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import type { ElementSpec } from "@/engine/protocol";
@@ -56,6 +57,52 @@ const Leads = ({ xs }: { xs: number[] }) => (
 );
 
 const MM = 20 / 2.54;
+/** Boards drawn smaller than true scale, so that they do not dwarf the circuit around them. */
+const BOARD_MM = 0.6 * MM;
+
+/** The part number printed on a sensor. */
+const Mark = ({ y, size = 7, children }: { y: number; size?: number; children: string }) => (
+  <text y={y} textAnchor="middle" fontSize={size} stroke="none" className="fill-current select-none">
+    {children}
+  </text>
+);
+
+/** A small module: its board above three leads, a mounting hole in each upper corner, its name below. */
+const MODULE = { w: 64, h: 62, face: -L - 37 };
+const Module = ({ name, children }: { name: string; children: ReactNode }) => (
+  <g>
+    <Leads xs={[-20, 0, 20]} />
+    <rect
+      x={-MODULE.w / 2}
+      y={-L - MODULE.h}
+      width={MODULE.w}
+      height={MODULE.h}
+      rx={4}
+      className="fill-panel"
+    />
+    {[-1, 1].map((k) => (
+      <circle key={k} cx={k * 26} cy={-L - MODULE.h + 6} r={2.4} strokeWidth={1} />
+    ))}
+    <Mark y={-L - 5}>{name}</Mark>
+    <g transform={`translate(0 ${MODULE.face})`}>{children}</g>
+  </g>
+);
+
+/** Chords of a circle of radius `r`, `step` apart both ways: a wire mesh. */
+const mesh = (r: number, step: number) =>
+  [-2, -1, 0, 1, 2]
+    .map((k) => {
+      const [d, c] = [k * step, Math.sqrt(r * r - (k * step) ** 2)];
+      return `M${-c} ${d}H${c}M${d} ${-c}V${c}`;
+    })
+    .join("");
+
+/** Radial lines from radius `a` to `b`, `n` of them. */
+const spokes = (n: number, a: number, b: number) =>
+  Array.from({ length: n }, (_, k) => {
+    const [x, y] = [Math.sin((2 * Math.PI * k) / n), Math.cos((2 * Math.PI * k) / n)];
+    return `M${x * a} ${y * a}L${x * b} ${y * b}`;
+  }).join("");
 
 /** A sensed value as the part's summary shows it: whole numbers from 100 up, else 3 significant digits. */
 export const shown = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Number(v.toPrecision(3)).toString());
@@ -173,8 +220,9 @@ export const ldr: PartDef = {
   ],
 };
 
-/** HC-SR04 board: 45 × 20 mm, header VCC, Trig, Echo, Gnd along the bottom edge (Elecfreaks HC-SR04 datasheet). */
-const SR_W = 45 * MM;
+/** HC-SR04 board: 45 × 20 mm (drawn at `BOARD_MM`), header VCC, Trig, Echo, Gnd along the bottom edge (Elecfreaks HC-SR04 datasheet). */
+const SR_W = 45 * BOARD_MM;
+const SR_H = 20 * BOARD_MM;
 export const hcsr04: PartDef = {
   kind: "hcsr04",
   label: "HC-SR04 ultrasonic sensor",
@@ -285,11 +333,12 @@ export const solar: PartDef = {
       { kind: "variable", id: p.id, a: j, b: minus, what: "current", value: (t.isc * p.params.sun) / 1000 },
       { kind: "diode", id: `${p.id}:D`, anode: j, cathode: minus, model: { IS: is, N: n } },
       { kind: "resistor", id: `${p.id}:Rsh`, a: j, b: minus, ohms: 300 * t.cells },
-      { kind: "resistor", id: `${p.id}:Rs`, a: j, b: plus, ohms: 0.01 * t.cells },
+      { kind: "resistor", id: `${p.id}:Rs`, a: plus, b: j, ohms: 0.01 * t.cells },
     ];
   },
+  currentElement: "Rs",
   pinCurrents: elementPins(2, [
-    ["Rs", -1, 0],
+    ["Rs", 0, -1],
     ["", -1, 1],
     ["D", -1, 1],
     ["Rsh", -1, 1],
@@ -312,17 +361,21 @@ export const photodiode: PartDef = {
   interactive: "slider",
   slider: SLIDERS.photodiode,
   summary: (p) => `${shown(p.params.lux)} lx`,
-  toElements: (p, [a, k]) => [
-    { kind: "variable", id: p.id, a, b: k, what: "current", value: p.params.sens * p.params.lux },
-    { kind: "diode", id: `${p.id}:D`, anode: a, cathode: k, model: { IS: 2e-9, N: 1.1, CJO: 70e-12 } },
-  ],
-  // The current through the pins: the junction's minus the photocurrent.
-  pinCurrents: (p, dev) => {
-    const d = dev[`${p.id}:D`]?.[0];
-    const ph = dev[p.id]?.[0];
-    if (d === undefined || ph === undefined) return undefined;
-    return [d + ph, -(d + ph)];
+  // A 0 V source in series carries the pins' current: the junction's minus the photocurrent.
+  toElements: (p, [a, k]) => {
+    const s = `${p.id}:s`;
+    return [
+      { kind: "voltageSource", id: `${p.id}:I`, pos: a, neg: s, volts: 0 },
+      { kind: "variable", id: p.id, a: s, b: k, what: "current", value: p.params.sens * p.params.lux },
+      { kind: "diode", id: `${p.id}:D`, anode: s, cathode: k, model: { IS: 2e-9, N: 1.1, CJO: 70e-12 } },
+    ];
   },
+  currentElement: "I",
+  pinCurrents: elementPins(2, [
+    ["I", 0, -1],
+    ["", -1, 1],
+    ["D", -1, 1],
+  ]),
 };
 
 export const pir: PartDef = {
@@ -436,83 +489,69 @@ export const soilProbe: PartDef = {
   ],
 };
 
-/** The drawing of each sensor kind (true scale for the packages and boards). */
+/** DHT body width and height on the canvas. */
+const dhtSize = (part?: Part) => (isDht22(part) ? [15.1, 25] : [12, 15.5]).map((mm) => mm * BOARD_MM);
+
+/** The drawing of each sensor kind. */
 export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
   switch (kind) {
     case "lm35": {
-      const w = 4.8 * MM;
+      const r = 2.4 * MM;
       return (
         <g>
-          <path d="M-20 40V14M0 40V14M20 40V14" />
-          <path d={`M${-w / 2} 14V-8A${w / 2} ${w / 2} 0 0 1 ${w / 2} -8V14Z`} className="fill-panel" />
-          <text
-            x={0}
-            y={4}
-            textAnchor="middle"
-            fontSize={6}
-            stroke="none"
-            className="fill-current select-none"
-          >
-            LM35
-          </text>
+          <path d="M-20 40L-10 24V14M0 40V14M20 40L10 24V14" />
+          <path d={`M${-r} 14V-8A${r} ${r} 0 0 1 ${r} -8V14Z`} className="fill-panel" />
+          {/* The flat face of the TO-92 body. */}
+          <path d={`M${-r + 4} 14V-5L${-r + 8} -10H${r - 8}L${r - 4} -5V14`} strokeWidth={1} opacity={0.5} />
+          <Mark y={5}>LM35</Mark>
         </g>
       );
     }
     case "ntc":
     case "ldr": {
-      const r = (kind === "ntc" ? 5 : 5.1) * MM * 0.5;
+      const r = 2.55 * MM;
       return (
         <g>
           <path d={`M-40 0H${-r}M${r} 0H40`} />
           <circle r={r} className="fill-panel" />
+          <circle r={r - 3.5} strokeWidth={1} opacity={0.5} />
           {kind === "ldr" ? (
+            // The light-sensitive track winding between the two electrodes.
             <path
-              d={`M${-r * 0.6} ${-r * 0.5}h${r * 0.4}v${r * 0.5}h${r * 0.4}v${r * 0.5}h${r * 0.4}`}
-              strokeWidth={1}
+              d="M-11 0H-9V-6A1.8 1.8 0 0 1 -5.4 -6V6A1.8 1.8 0 0 0 -1.8 6V-6A1.8 1.8 0 0 1 1.8 -6V6A1.8 1.8 0 0 0 5.4 6V-6A1.8 1.8 0 0 1 9 -6V0H11"
+              strokeWidth={1.4}
             />
           ) : (
-            <text y={3} textAnchor="middle" fontSize={7} stroke="none" className="fill-current select-none">
-              NTC
-            </text>
+            <Mark y={3}>NTC</Mark>
           )}
         </g>
       );
     }
-    case "hcsr04": {
-      const [h, eye] = [20 * MM, 8 * MM];
+    case "hcsr04":
       return (
         <g>
           <Leads xs={[-30, -10, 10, 30]} />
-          <rect x={-SR_W / 2} y={-L - h} width={SR_W} height={h} rx={3} className="fill-panel" />
+          <rect x={-SR_W / 2} y={-L - SR_H} width={SR_W} height={SR_H} rx={4} className="fill-panel" />
           {[-1, 1].map((k) => (
-            <g key={k}>
-              <circle cx={k * 13 * MM} cy={-L - h / 2} r={eye} />
-              <circle cx={k * 13 * MM} cy={-L - h / 2} r={eye * 0.6} strokeDasharray="2 2" strokeWidth={1} />
+            <g key={k} transform={`translate(${k * 13 * BOARD_MM} ${-L - SR_H / 2})`}>
+              <circle r={8 * BOARD_MM} className="fill-panel" />
+              <circle r={6.4 * BOARD_MM} strokeWidth={1} opacity={0.5} />
+              <circle r={4.8 * BOARD_MM} strokeDasharray="2 2" strokeWidth={1} />
             </g>
           ))}
-          <text
-            x={0}
-            y={-20}
-            textAnchor="middle"
-            fontSize={7}
-            stroke="none"
-            className="fill-current select-none"
-          >
-            HC-SR04
-          </text>
+          <Mark y={-L - 5}>HC-SR04</Mark>
         </g>
       );
-    }
     case "solar":
+      // A panel of 3 × 2 cells, each with its contact lines, and the sun on it.
       return (
         <g>
-          <path d="M0 -40V-4M0 4V40M-16 -4H16" />
-          <path d="M-9 4H9" strokeWidth={3} />
-          <rect x={-22} y={-14} width={44} height={28} rx={2} fill="none" strokeWidth={1} />
-          <text x={12} y={-22} fontSize={8} stroke="none" className="fill-current select-none">
-            +
-          </text>
-          <path d="M-34 -34l8 8M-40 -24l10 4M-24 -40l4 10" strokeWidth={1} />
+          <path d="M0 -40V-22M0 22V40" />
+          <rect x={-30} y={-22} width={60} height={44} rx={2} className="fill-panel" />
+          <path d="M-10 -22V22M10 -22V22M-30 0H30" strokeWidth={1} />
+          <path d="M-30 -11H30M-30 11H30" strokeWidth={0.8} opacity={0.4} />
+          <path d="M6 -31h6M9 -34v6M6 31h6" strokeWidth={1.2} />
+          <path d="M-40 -40l9 9M-31 -35v4h-4M-28 -42l7 11M-21 -36v5h-5" strokeWidth={1} />
         </g>
       );
     case "photodiode":
@@ -524,74 +563,72 @@ export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
         </g>
       );
     case "soilProbe":
+      // The bare fork: a head with the two pads, two long tinned prongs, and a drop of water.
       return (
         <g>
           <path d="M-40 0H-12M12 0H40" />
           <path
-            d="M-12 -8V14L-9 20L-6 14V-8ZM6 -8V14L9 20L12 14V-8Z"
+            d="M-18 -8Q-18 -11 -15 -11H15Q18 -11 18 -8V28L12 40L6 28V11H-6V28L-12 40L-18 28Z"
             className="fill-panel"
-            strokeWidth={1}
           />
-          <path d="M-14 -8H14" />
+          <path d="M-12 0V28M12 0V28" strokeWidth={3} opacity={0.4} />
+          <circle cx={-12} r={2} className="fill-panel" strokeWidth={1} />
+          <circle cx={12} r={2} className="fill-panel" strokeWidth={1} />
+          <path d="M0 18Q4.5 24 4.5 27A4.5 4.5 0 0 1 -4.5 27Q-4.5 24 0 18Z" strokeWidth={1} />
         </g>
       );
-    // PIR and gas modules: drawn in the style of the HC-SR04 and DHT (leads, board, name).
-    case "pir":
+    case "pir": {
+      // The faceted lens; it lights up, with waves beside it, while there is motion.
+      const motion = part !== undefined && part.params.closed >= 0.5;
       return (
-        <g>
-          <Leads xs={[-20, 0, 20]} />
-          <rect x={-30} y={-L - 46} width={60} height={46} rx={3} className="fill-panel" />
+        <Module name="HC-SR501">
+          <circle r={18} className="fill-panel" style={motion ? { fill: "var(--go)" } : undefined} />
+          <circle r={12} strokeWidth={1} opacity={0.6} />
+          <circle r={5.5} strokeWidth={1} opacity={0.6} />
+          <path d={spokes(6, 5.5, 12) + spokes(12, 12, 18)} strokeWidth={1} opacity={0.6} />
           <path
-            d="M-16 -38A16 16 0 0 1 16 -38Z"
-            strokeWidth={1}
-            style={part && part.params.closed >= 0.5 ? { fill: "var(--go)" } : undefined}
-            className="fill-panel"
+            d="M-22 -8A23.4 23.4 0 0 0 -22 8M22 -8A23.4 23.4 0 0 1 22 8M-26.5 -10A28.3 28.3 0 0 0 -26.5 10M26.5 -10A28.3 28.3 0 0 1 26.5 10"
+            strokeWidth={1.2}
+            opacity={motion ? 1 : 0}
           />
-          <path
-            d="M-12 -46l-6 -6M12 -46l6 -6M0 -54v-8"
-            strokeWidth={1}
-            opacity={part && part.params.closed >= 0.5 ? 1 : 0}
-          />
-          <text
-            x={0}
-            y={-22}
-            textAnchor="middle"
-            fontSize={7}
-            stroke="none"
-            className="fill-current select-none"
-          >
-            HC-SR501
-          </text>
-        </g>
+        </Module>
       );
+    }
     case "gasSensor":
+      // The steel can and the wire mesh in its opening.
       return (
-        <g>
-          <Leads xs={[-20, 0, 20]} />
-          <rect x={-30} y={-L - 50} width={60} height={50} rx={3} className="fill-panel" />
-          <circle cx={0} cy={-44} r={11} strokeWidth={1} className="fill-panel" />
-          <path d="M-7 -44h14M0 -51v14M-5 -49l10 10M5 -49l-10 10" strokeWidth={0.6} />
-          <text
-            x={0}
-            y={-22}
-            textAnchor="middle"
-            fontSize={7}
-            stroke="none"
-            className="fill-current select-none"
-          >
-            MQ-2
-          </text>
-        </g>
+        <Module name="MQ-2">
+          <circle r={19} className="fill-panel" />
+          <circle r={14.5} strokeWidth={1.2} />
+          <path d={mesh(14.5, 5)} strokeWidth={0.8} opacity={0.6} />
+        </Module>
       );
     case "dht": {
-      const [w, h] = isDht22(part) ? [15.1 * MM, 25 * MM] : [12 * MM, 15.5 * MM];
+      // The slotted front, two columns of openings, above the type name.
+      const [w, h] = dhtSize(part);
+      const rows = isDht22(part) ? 7 : 4;
+      const [x, slot] = [w / 2 - 7, (w - 14 - 5) / 2];
+      const top = -L - h + (isDht22(part) ? 18 : 8);
+      const pitch = (-L - 16 - top) / rows;
       return (
         <g>
           <Leads xs={[-20, 0, 20]} />
-          <rect x={-w / 2} y={-L - h} width={w} height={h} rx={2} className="fill-panel" />
-          {[0.25, 0.4, 0.55, 0.7].map((f) => (
-            <line key={f} x1={-w / 2 + 6} x2={w / 2 - 6} y1={-L - h * f} y2={-L - h * f} strokeWidth={1} />
-          ))}
+          <rect x={-w / 2} y={-L - h} width={w} height={h} rx={3} className="fill-panel" />
+          {isDht22(part) && <circle cy={-L - h + 9} r={4} strokeWidth={1} />}
+          {Array.from({ length: rows }, (_, k) =>
+            [-x, x - slot].map((sx) => (
+              <rect
+                key={`${k} ${sx}`}
+                x={sx}
+                y={top + k * pitch}
+                width={slot}
+                height={pitch - 4}
+                rx={2}
+                strokeWidth={1}
+              />
+            )),
+          )}
+          <Mark y={-L - 6}>{isDht22(part) ? "DHT22" : "DHT11"}</Mark>
         </g>
       );
     }
@@ -606,21 +643,20 @@ export function sensorBounds(kind: string, part?: Part): [number, number, number
     case "lm35":
       return [-20, -28, 20, 40];
     case "solar":
-      return [-40, -40, 22, 40];
+      return [-40, -42, 30, 40];
     case "hcsr04":
-      return [-SR_W / 2, -L - 20 * MM, SR_W / 2, 0];
+      return [-SR_W / 2, -L - SR_H, SR_W / 2, 0];
     case "dht": {
-      const [w, h] = isDht22(part) ? [15.1 * MM, 25 * MM] : [12 * MM, 15.5 * MM];
+      const [w, h] = dhtSize(part);
       return [-w / 2, -L - h, w / 2, 0];
     }
     case "photodiode":
       return [-40, -30, 40, 11];
     case "soilProbe":
-      return [-40, -8, 40, 20];
+      return [-40, -11, 40, 40];
     case "pir":
-      return [-30, -62, 30, 0];
     case "gasSensor":
-      return [-30, -L - 50, 30, 0];
+      return [-MODULE.w / 2, -L - MODULE.h, MODULE.w / 2, 0];
     default:
       return [-40, -20, 40, 20];
   }

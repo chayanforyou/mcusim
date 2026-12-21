@@ -1,6 +1,16 @@
 /** Rows allocated at first; storage grows `GROWTH`-fold up to `capacity` as samples arrive. */
 const INITIAL_ROWS = 4096;
 const GROWTH = 4;
+/**
+ * Samples kept: as many as `MEMORY` bytes hold, within these limits. At a 25 µs step 200 000 are only
+ * 5 s, less than a slow circuit's scope window, so circuits with few nets keep more.
+ */
+const MIN_CAPACITY = 200_000;
+const MAX_CAPACITY = 1_000_000;
+const MEMORY = 64 * 2 ** 20;
+/** Rows of `width` numbers to keep. */
+const rowsFor = (width: number) =>
+  Math.min(MAX_CAPACITY, Math.max(MIN_CAPACITY, Math.floor(MEMORY / (8 * width))));
 
 /**
  * Ring buffer of streamed samples: one time column plus named value columns
@@ -18,8 +28,13 @@ export class TraceBuffer {
   /** Bumped by `clear()`: readers keeping their own state per run start over when it changes. */
   epoch = 0;
 
-  constructor(readonly capacity = 200_000) {
-    this.t = new Float64Array(Math.min(capacity, INITIAL_ROWS));
+  /** Samples kept before the oldest go. */
+  capacity: number;
+
+  /** `fixed`: keep this many samples, whatever the number of columns. */
+  constructor(private readonly fixed?: number) {
+    this.capacity = fixed ?? MIN_CAPACITY;
+    this.t = new Float64Array(Math.min(this.capacity, INITIAL_ROWS));
   }
 
   get length() {
@@ -38,6 +53,8 @@ export class TraceBuffer {
   append(columns: string[], rows: Float64Array) {
     const w = columns.length;
     if (w < 1 || rows.length === 0) return;
+    // Settled by a run's first samples: the ring's indices depend on it.
+    if (this.count === 0) this.capacity = this.fixed ?? rowsFor(w);
     this.reserve(this.count + Math.floor(rows.length / w));
     const targets = columns.slice(1).map((c) => this.column(c));
     const listed = new Set(columns);

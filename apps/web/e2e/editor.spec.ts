@@ -69,6 +69,27 @@ test("box-selects, duplicates and deletes", async ({ page }) => {
   await expect(page.locator('[data-part="R1"]')).toBeVisible();
 });
 
+test("a picked part is placed by every click until Escape or another pick", async ({ page }) => {
+  const canvas = (await page.getByTestId("canvas").boundingBox())!;
+  const y = canvas.y + canvas.height - 60;
+  const click = (x: number) => page.mouse.click(canvas.x + x, y);
+  const parts = page.locator("[data-part]");
+  const before = await parts.count();
+  await page.getByRole("button", { name: "Capacitor" }).click();
+  await click(100);
+  await click(220);
+  await expect(page.locator('[data-part="C2"]')).toBeVisible();
+  // A second click on the same spot does not stack another one there.
+  await click(220);
+  // Another pick takes over.
+  await page.getByRole("button", { name: "Diode" }).click();
+  await click(340);
+  await expect(page.locator('[data-part="D1"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await click(460);
+  await expect(parts).toHaveCount(before + 3);
+});
+
 test("draws a wire with the wire tool", async ({ page }) => {
   const before = await page.locator("[data-wire]").count();
   await page.getByRole("button", { name: "Capacitor" }).click();
@@ -99,6 +120,7 @@ test("imports SPICE models and offers them for matching parts", async ({ page })
   await page.getByRole("button", { name: "NPN transistor" }).click();
   const canvas = (await page.getByTestId("canvas").boundingBox())!;
   await page.mouse.click(canvas.x + 160, canvas.y + canvas.height - 140);
+  await page.keyboard.press("Escape");
   await page.locator('[data-part="Q1"]').click();
   await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("myq");
   await expect(page.locator('[data-part="Q1"]')).toContainText("myq");

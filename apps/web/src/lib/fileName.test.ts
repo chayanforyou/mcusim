@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bareName, renamed } from "./fileName";
+import { bareName, renamed, saveName } from "./fileName";
 
 describe("file name in the toolbar", () => {
   it("hides the extension", () => {
@@ -12,6 +12,13 @@ describe("file name in the toolbar", () => {
 
   it("keeps a name that is only an extension", () => {
     expect(bareName(".mcusim")).toBe(".mcusim");
+  });
+
+  it("saves every document as .mcusim", () => {
+    expect(saveName("untitled.mcusim")).toBe("untitled.mcusim");
+    expect(saveName("divider.mcusim.json")).toBe("divider.mcusim");
+    expect(saveName("lab.json")).toBe("lab.mcusim");
+    expect(saveName("v1.2 board")).toBe("v1.2 board.mcusim");
   });
 
   it("keeps the document's extension when renamed", () => {

@@ -13,17 +13,20 @@ const FLOOR = 1e-3;
 /**
  * Moving dots along wires: direction follows the current, speed grows with
  * its size (square-root scale, relative to the largest current shown).
- * Animated outside React so the canvas does not re-render every frame.
+ * Animated outside React so the canvas does not re-render every frame. The dots stand still
+ * while `moving` is false (a paused run).
  */
-export function CurrentFlow({ flows }: { flows: WireFlow[] }) {
+export function CurrentFlow({ flows, moving }: { flows: WireFlow[]; moving: boolean }) {
   const lines = useRef(new Map<string, SVGLineElement>());
+  const phase = useRef(new Map<string, number>());
   const latest = useRef(flows);
   useEffect(() => {
     latest.current = flows;
   });
 
   useEffect(() => {
-    const phase = new Map<string, number>();
+    if (!moving) return;
+    const phases = phase.current;
     let last = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
       const dt = Math.min(0.1, (now - last) / 1000);
@@ -34,14 +37,14 @@ export function CurrentFlow({ flows }: { flows: WireFlow[] }) {
         const el = lines.current.get(id(f, i));
         if (!el || top === 0) return;
         const speed = TOP_SPEED * Math.sqrt(Math.abs(f.current) / top) * Math.sign(f.current);
-        const p = ((phase.get(id(f, i)) ?? 0) - speed * dt) % SPACING;
-        phase.set(id(f, i), p);
+        const p = ((phases.get(id(f, i)) ?? 0) - speed * dt) % SPACING;
+        phases.set(id(f, i), p);
         el.style.strokeDashoffset = String(p);
       });
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [moving]);
 
   const top = Math.max(...flows.map((f) => Math.abs(f.current)), 0);
   return (

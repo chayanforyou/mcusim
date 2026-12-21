@@ -10,7 +10,9 @@ export type ShortcutId =
   | "wire"
   | "label"
   | "ground"
-  | "probe"
+  | "scopeProbe"
+  | "logicProbe"
+  | "serialProbe"
   | "textNote"
   | "boxNote"
   | "ellipseNote"
@@ -71,7 +73,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "wire", label: "Wire tool", group: "Tools", combos: [k("w")] },
   { id: "label", label: "Place a net label", group: "Tools", combos: [k("l")] },
   { id: "ground", label: "Place a ground", group: "Tools", combos: [k("g")] },
-  { id: "probe", label: "Probe tool", group: "Tools", combos: [k("p")] },
+  { id: "scopeProbe", label: "Scope probe", group: "Tools", combos: [k("p")] },
+  { id: "logicProbe", label: "Logic probe", group: "Tools", combos: [k("p", { shift: true })] },
+  { id: "serialProbe", label: "Serial probe", group: "Tools", combos: [k("u")] },
   { id: "textNote", label: "Text note", group: "Tools", combos: [k("t")] },
   { id: "boxNote", label: "Box note", group: "Tools", combos: [k("b")] },
   { id: "ellipseNote", label: "Ellipse note", group: "Tools", combos: [k("e")] },

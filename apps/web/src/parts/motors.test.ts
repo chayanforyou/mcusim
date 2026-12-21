@@ -1,9 +1,18 @@
 /** Motors in the real wasm engine. */
 import { describe, expect, it } from "vitest";
 import { circuit, netlistOf, tran, V } from "./fixtures";
+import { drawnTurns } from "./motors";
 import { formatPattern } from "./pattern";
 
 describe("motors", () => {
+  it("the drawn rotor turns faster with the speed, back for a negative one, and never too fast to see", () => {
+    const turns = [0, 200, 2000, 9800, 11500, 1e6].map(drawnTurns);
+    expect(turns[0]).toBe(0);
+    for (let k = 1; k < turns.length; k++) expect(turns[k]).toBeGreaterThan(turns[k - 1]);
+    expect(turns.at(-1)).toBeLessThanOrEqual(4);
+    expect(drawnTurns(-200)).toBe(-drawnTurns(200));
+  });
+
   it("a DC motor at its rated voltage runs at its no-load speed and current", () => {
     const s = circuit([V(3, "v"), { kind: "dcMotor", id: "M1", model: "130", nets: ["v", "0"] }]);
     const r = tran(netlistOf(s), 0.3, 1e-4);

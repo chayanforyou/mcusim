@@ -2,7 +2,7 @@
  * Share links that need no server: the whole schematic travels in the URL fragment
  * (`#s=1.<data>`), which browsers never send to a server.
  *
- * Format version 1: the save-file JSON (`.mcusim.json`), deflated (`deflate-raw`), base64url.
+ * Format version 1: the save-file JSON (`.mcusim`), deflated (`deflate-raw`), base64url.
  * A link is untrusted input: sizes are capped before and while inflating, and the result goes
  * through the same validator as an opened file.
  */

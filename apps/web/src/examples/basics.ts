@@ -27,9 +27,12 @@ function rail(s: Sketch, from: At, xs: number[], tops: string[]): Sketch {
   return s;
 }
 
-/** A source at [100, 200], its − pin grounded, feeding a series string along the top rail (y 120). */
-function loop(name: string, kind: PartKind, volts: number, id = "V1"): Sketch {
-  return new Sketch(name).add(id, kind, [100, 200], { params: { volts } }).ground(`${id}.2`);
+/**
+ * A source at [100, y], its − pin grounded, feeding a series string along the top rail (y 120);
+ * `y` is 240 beside the tall `column` branches.
+ */
+function loop(name: string, kind: PartKind, volts: number, id = "V1", y = 200): Sketch {
+  return new Sketch(name).add(id, kind, [100, y], { params: { volts } }).ground(`${id}.2`);
 }
 
 export const BASICS: Example[] = [
@@ -172,8 +175,8 @@ export const BASICS: Example[] = [
           .wire(`VM${k + 1}.2`, `R${k + 1}.2`);
       });
       return s
-        .wire("R3.2", [620, 160])
-        .ground([620, 160])
+        .wire("R3.2", [620, 240])
+        .ground([620, 240])
         .label([400, 120], "a", 1)
         .label([520, 120], "b", 1)
         .probes("a", "b")
@@ -194,7 +197,11 @@ export const BASICS: Example[] = [
       "Change one resistor: only its own branch current changes.",
     ],
     build: () => {
-      const s = loop("parallel-resistors.mcusim", "dcVoltage", 6).add("AM4", "ammeter", [220, 120]);
+      const s = loop("parallel-resistors.mcusim", "dcVoltage", 6, "V1", 240).add(
+        "AM4",
+        "ammeter",
+        [220, 120],
+      );
       const xs = [340, 460, 580];
       xs.forEach((x, k) =>
         column(
@@ -224,7 +231,7 @@ export const BASICS: Example[] = [
       "AM2 and AM3 always add up to AM1, whatever the resistors.",
     ],
     build: () => {
-      const s = loop("kirchhoff-current-law.mcusim", "dcVoltage", 12)
+      const s = loop("kirchhoff-current-law.mcusim", "dcVoltage", 12, "V1", 240)
         .add("AM1", "ammeter", [220, 120])
         .add("R1", "resistor", [340, 120], { params: { ohms: 1e3 } })
         .wire("V1.1", [100, 120], "AM1.1")
@@ -370,7 +377,7 @@ export const BASICS: Example[] = [
       "Blue drops the most voltage, so it gets the least current.",
     ],
     build: () => {
-      const s = loop("leds-in-parallel.mcusim", "dcVoltage", 5);
+      const s = loop("leds-in-parallel.mcusim", "dcVoltage", 5, "V1", 240);
       const xs = [240, 360, 480];
       const nets = ["red", "green", "blue"];
       ["Red", "Green", "Blue"].forEach((model, k) =>
@@ -400,7 +407,7 @@ export const BASICS: Example[] = [
       "Drag its slider: VM1 sweeps from 10 V with the wiper at the top down to 0 V.",
     ],
     build: () =>
-      loop("potentiometer-divider.mcusim", "dcVoltage", 10)
+      loop("potentiometer-divider.mcusim", "dcVoltage", 10, "V1", 240)
         .add("RV1", "potentiometer", [300, 200], { rot: 1, params: { ohms: 10e3, position: 0.5 } })
         .add("VM1", "voltmeter", [460, 240], { rot: 1 })
         .wire("V1.1", [100, 120], [300, 120], "RV1.end 1")
@@ -454,7 +461,7 @@ export const BASICS: Example[] = [
       "the fuse blows, the LED goes out and stays out when SW1 opens again.",
     ],
     build: () => {
-      const s = loop("fuse-protection.mcusim", "dcVoltage", 12).add("F1", "fuse", [220, 120], {
+      const s = loop("fuse-protection.mcusim", "dcVoltage", 12, "V1", 240).add("F1", "fuse", [220, 120], {
         params: { amps: 0.2 },
       });
       column(s, 340, ["R1", "resistor", { params: { ohms: 1e3 } }], ["D1", "led", { model: "Red" }]);

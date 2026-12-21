@@ -263,21 +263,22 @@ export const TRANSISTORS: Example[] = [
     ],
     build: () => {
       const s = supplied("constant-current-led.mcusim", 12, [300, RAIL], [440, RAIL])
-        .add("R1", "resistor", [300, 180], { rot: 1, params: { ohms: 10e3 } })
-        .add("LED1", "led", [440, 180], { rot: 1, model: "Red" })
-        .add("LED2", "led", [440, 280], { rot: 1, model: "Red" })
-        .add("LED3", "led", [440, 380], { rot: 1, model: "Red" })
-        .add("Q1", "npn", [420, 480], { model: "2N2222A" })
-        .add("R4", "resistor", [440, 600], { rot: 1, params: { ohms: 33 } })
-        .add("Q2", "npn", [280, 580], { model: "2N3904" })
+        .add("LED1", "led", [300, 160], { rot: 1, model: "Red" })
+        .add("LED2", "led", [300, 240], { rot: 1, model: "Red" })
+        .add("LED3", "led", [300, 320], { rot: 1, model: "Red" })
+        .add("Q1", "npn", [280, 480], { model: "2N2222A" })
+        .add("R4", "resistor", [300, 600], { rot: 1, params: { ohms: 33 } })
+        .add("R1", "resistor", [440, 180], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q2", "npn", [420, 540], { model: "2N3904" })
         .wire("LED1.cathode", "LED2.anode")
         .wire("LED2.cathode", "LED3.anode")
         .wire("LED3.cathode", "Q1.collector")
-        .wire("R1.2", [300, 480], "Q1.base")
-        .wire("Q2.collector", [300, 480])
-        .wire("Q1.emitter", [440, 540], "R4.1")
-        .label([440, 540], "sense", 0)
-        .label("Q2.base", "sense")
+        .wire("Q1.emitter", [300, 540], "R4.1")
+        .wire([300, 540], "Q2.base")
+        .label([300, 540], "sense", 2)
+        // Q2's collector holds Q1's base down.
+        .wire("R1.2", [440, 400], "Q2.collector")
+        .wire([440, 400], [220, 400], [220, 480], "Q1.base")
         .ground("Q2.emitter")
         .ground("R4.2");
       return toRail(s, "R1.1", "LED1.anode").probes("sense", "i:LED1").done();
@@ -487,37 +488,38 @@ export const TRANSISTORS: Example[] = [
       "S1 turns Q1 on, the coil pulls in and the contact moves from red (NC) to green (NO).",
       "D1 catches the coil's kick when Q1 turns off.",
     ],
-    // The relay is turned half a turn so its common contact faces the rail and its contacts hang
-    // down to the LEDs; the coil is not polarised, so coil 2 takes the supply.
     build: () => {
-      const s = supplied("relay-driver.mcusim", 5, [280, RAIL], [500, RAIL], [600, RAIL])
-        .add("S1", "switch", [280, 220], { rot: 1, params: { closed: 1 } })
-        .add("R1", "resistor", [460, 460], { params: { ohms: 1e3 } })
-        .add("R2", "resistor", [520, 520], { rot: 1, params: { ohms: 10e3 } })
-        .add("Q1", "npn", [580, 460], { model: "2N2222A" })
-        .add("K1", "relay", [560, 160], { rot: 2 })
-        .add("D1", "diode", [680, 160], { rot: 3, model: "1N4148" })
-        .add("R3", "resistor", [400, 260], { rot: 1, params: { ohms: 220 } })
-        .add("D2", "led", [400, 360], { rot: 1, model: "Green" })
-        .add("R4", "resistor", [520, 260], { rot: 1, params: { ohms: 220 } })
-        .add("D3", "led", [520, 360], { rot: 1, model: "Red" })
-        .wire("S1.2", [280, 460], "R1.1")
-        .wire("R1.2", "Q1.base")
-        .wire("R2.1", [520, 460])
+      const s = supplied(
+        "relay-driver.mcusim",
+        5,
+        [280, RAIL],
+        [540, RAIL],
+        [640, RAIL],
+        [740, RAIL],
+        [840, RAIL],
+      )
+        .add("S1", "switch", [280, 140], { rot: 1, params: { closed: 1 } })
+        .add("R1", "resistor", [360, 280], { params: { ohms: 1e3 } })
+        .add("R2", "resistor", [440, 340], { rot: 1, params: { ohms: 10e3 } })
+        .add("Q1", "npn", [520, 280], { model: "2N2222A" })
+        .add("D1", "diode", [540, 140], { rot: 3, model: "1N4148" })
+        .add("K1", "relay", [620, 280])
+        .add("R3", "resistor", [740, 140], { rot: 1, params: { ohms: 220 } })
+        .add("D2", "led", [740, 220], { rot: 1, model: "Green" })
+        .add("R4", "resistor", [840, 140], { rot: 1, params: { ohms: 220 } })
+        .add("D3", "led", [840, 220], { rot: 1, model: "Red" })
+        .wire("S1.2", [280, 280], "R1.1")
+        .wire("R1.2", [440, 280], "Q1.base")
+        .wire([440, 280], "R2.1")
         .ground("R2.2")
         .ground("Q1.emitter")
-        .wire("K1.coil 1", "Q1.collector")
-        .wire("D1.anode", "K1.coil 1")
-        .wire("K1.NO", [480, 220], [400, 220], "R3.1")
-        .wire("R3.2", "D2.anode")
-        .ground("D2.cathode")
-        .wire("K1.NC", "R4.1")
-        .wire("R4.2", "D3.anode")
-        .ground("D3.cathode");
-      return toRail(s, "S1.1", "K1.common", "K1.coil 2")
-        .wire("D1.cathode", [680, RAIL], [600, RAIL])
-        .probes("Q1.collector")
-        .done();
+        .wire("D1.anode", "Q1.collector")
+        .wire("D1.anode", [600, 180], "K1.coil 1")
+        .wire("K1.common", [620, 340])
+        .ground([620, 340])
+        .wire("K1.NO", [640, 340], [740, 340], "D2.cathode")
+        .wire("K1.NC", [600, 380], [840, 380], "D3.cathode");
+      return toRail(s, "K1.coil 2").probes("Q1.collector").done();
     },
   },
   {
@@ -560,14 +562,15 @@ export const TRANSISTORS: Example[] = [
           .ground(`${q}.emitter`);
         toRail(s, `R${n}.1`, `${rb}.1`);
       }
-      return s
-        .wire([420, 340], "C2.1")
-        .label("C1.1", "c2", 2)
-        .wire([700, 340], [760, 340])
-        .label([760, 340], "c2")
-        .probes("Q1.collector", "Q2.collector")
-        .settings({ start: "zero", speed: 1, window: 3 })
-        .done();
+      return (
+        s
+          .wire([420, 340], "C2.1")
+          // Q2's collector goes back under both transistors to C1.
+          .wire([700, 340], [760, 340], [760, 480], [200, 480], [200, 340], "C1.1")
+          .probes("Q1.collector", "Q2.collector")
+          .settings({ start: "zero", speed: 1, window: 3 })
+          .done()
+      );
     },
   },
 ];

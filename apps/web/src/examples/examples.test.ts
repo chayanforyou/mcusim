@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { add, key, onSegmentInterior, rotate, type Pt } from "@/editor/geometry";
 import type { Part, Schematic } from "@/editor/model";
 import { connectivity, pinPositions } from "@/editor/netlist";
-import { probeKeys } from "@/editor/probes";
+import { probeKeys } from "@/editor/probeRefs";
 import { parseSchematic, withGeometry } from "@/editor/storage";
 import { pinOffsets, type PartKind } from "@/parts/registry";
 import { netFlag } from "@/parts/netFlag";
@@ -20,7 +20,7 @@ type Box = [number, number, number, number];
 /** Drawn bodies (local, before rotation) of symbols without a board outline. */
 const SYMBOL: Partial<Record<PartKind, Box>> = {
   timer555: [-40, -60, 40, 60],
-  relay: [-52, -40, 80, 40],
+  relay: [-20, -40, 20, 40],
   sevenSeg: [-40, -100, 40, 80],
   funcGen: [-30, -24, 30, 24],
   voltmeter: [-36, -24, 36, 24],

@@ -170,21 +170,6 @@ describe("pin currents", () => {
     expect(sum(i)).toBeCloseTo(0, 9);
   });
 
-  it("virtual terminal: each line returns through circuit ground", () => {
-    const i = run([
-      V(5, "rx"),
-      V(5, "cts"),
-      R(1e3, "tx", "0"),
-      R(1e3, "rts", "0"),
-      { kind: "terminal", id: "U1", nets: ["rx", "tx", "rts", "cts"] },
-    ]);
-    expect(i[0]).toBeCloseTo(5 / 10e6, 12);
-    expect(i[3]).toBeCloseTo(5 / 10e6, 12);
-    // TX idles high (5 V behind 100 Ω): current flows out into the load.
-    expect(i[1]).toBeCloseTo(-5 / 1100, 6);
-    expect(i[2]).toBeCloseTo(0, 9);
-  });
-
   it("UJT: the interbase current enters B2 and leaves B1", () => {
     const i = run([V(12, "b2"), V(0.5, "e"), { kind: "ujt", id: "U1", nets: ["e", "b2", "0"] }]);
     expect(i[1]).toBeCloseTo(12 / 7e3, 6);

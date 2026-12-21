@@ -1,5 +1,5 @@
 //! Serial transmitter: a voltage source that sends UART frames. Bytes arrive
-//! as a device input while the circuit runs (a virtual terminal's keyboard);
+//! as a device input while the circuit runs (text typed into the Serial tab);
 //! each is scheduled after the previous frame, so typing faster than the
 //! line can carry queues rather than garbles. Bit edges are breakpoints.
 

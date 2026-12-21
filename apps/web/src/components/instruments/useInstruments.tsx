@@ -1,17 +1,13 @@
 "use client";
 
-import { AudioWaveform, Binary, SquareTerminal, type LucideIcon } from "lucide-react";
+import { AudioWaveform, Binary, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { PanelLayout, Part, Schematic } from "@/editor/model";
-import type { TraceBuffer } from "@/engine/trace";
 import type { PartKind } from "@/parts/registry";
 import type { InstrumentTab } from "../BottomDock";
 import { FloatingPanel } from "./FloatingPanel";
 import { FuncGenPanel } from "./FuncGenPanel";
 import { PatternPanel } from "./PatternPanel";
-import { wiredNets } from "./wiredNets";
-import { terminalTx } from "@/parts/terminal";
-import { pumpTerminal, TerminalPanel, termSession } from "./TerminalPanel";
 
 /** What a running instrument panel can use. */
 export interface InstrumentContext {
@@ -19,12 +15,6 @@ export interface InstrumentContext {
   setParam(id: string, key: string, value: number): void;
   /** Set a part's text (a pattern generator's words). */
   setText(id: string, text: string): void;
-  /** Set an input of an element in the running circuit. */
-  setInput(element: string, index: number, value: number): void;
-  /** Nets on every part's pins. */
-  nets: Record<string, string[]>;
-  /** The live run's samples. */
-  buffer: TraceBuffer;
 }
 
 /** Parts with a panel of their own, and how to draw it. */
@@ -44,12 +34,6 @@ const INSTRUMENTS: Partial<
         onSet={(k, v) => c.setParam(p.id, k, v)}
         onText={(t) => c.setText(p.id, t)}
       />
-    ),
-  },
-  terminal: {
-    icon: SquareTerminal,
-    panel: (p, c) => (
-      <TerminalPanel part={p} nets={c.nets} buffer={c.buffer} running={c.running} setInput={c.setInput} />
     ),
   },
 };
@@ -97,25 +81,6 @@ export function useInstruments(
     }
     wasRunning.current = ctx.running;
   });
-
-  // Terminals keep sending typed bytes (and decoding) while their panel is closed.
-  const terminals = useRef({ parts, ctx });
-  useEffect(() => {
-    terminals.current = { parts, ctx };
-  });
-  useEffect(() => {
-    if (!ctx.running) return;
-    const timer = setInterval(() => {
-      const { parts: ps, ctx: c } = terminals.current;
-      for (const p of ps) {
-        if (p.kind !== "terminal") continue;
-        const wired = wiredNets(p, c.nets);
-        const send = wired[1] ? (b: number) => c.setInput(terminalTx(p.id), 0, b) : null;
-        pumpTerminal(termSession(c.buffer, p.id), p, wired, c.buffer, send);
-      }
-    }, 100);
-    return () => clearInterval(timer);
-  }, [ctx.running]);
 
   const float = (id: string, index: number) =>
     setLayout(id, { ...(layoutOf(id) ?? defaultLayout(index, window.innerWidth)), float: true });

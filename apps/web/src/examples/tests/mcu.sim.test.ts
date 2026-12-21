@@ -45,12 +45,6 @@ function matrixFont(): number[][] {
   return [...table.matchAll(/\{([^}]*)\}/g)].map((m) => m[1].split(",").map((v) => Number(v.trim())));
 }
 
-/** Type `text` on terminal `id`'s keyboard: one byte at a time into its transmitter, as the panel does. */
-function type(b: Bench, text: string, id = "TERM1"): Bench {
-  for (const c of text) b.set(`${id}:TX`, c.charCodeAt(0));
-  return b;
-}
-
 simulates(
   "Microcontrollers",
   {
@@ -63,10 +57,12 @@ simulates(
     },
 
     "avr-serial-echo": () => {
-      const b = new Bench(example("avr-serial-echo"), 1e-5).until(20e-3);
+      const b = new Bench(example("avr-serial-echo"), 1e-5, { keyboard: { net: "rx", baud: 9600 } }).until(
+        20e-3,
+      );
       expect(b.serial("U1")).toBe("Echo ready\r\n");
       // 10 bits per byte at 9600 baud: about 1 ms each way.
-      type(b, "Hi!\r").for(15e-3);
+      b.type("Hi!\r").for(15e-3);
       expect(b.serial("U1")).toBe("Echo ready\r\nHi!\r\n");
     },
 
@@ -115,9 +111,11 @@ simulates(
     },
 
     "avr-i2c-memory": () => {
-      const b = new Bench(example("avr-i2c-memory"), 1e-5).until(20e-3);
+      const b = new Bench(example("avr-i2c-memory"), 1e-5, { keyboard: { net: "rx", baud: 9600 } }).until(
+        20e-3,
+      );
       expect(b.serial("U1")).toBe("Memory: \r\n");
-      type(b, "mcusim\r").for(30e-3);
+      b.type("mcusim\r").for(30e-3);
       expect(b.serial("U1")).toBe("Memory: \r\nMemory: mcusim\r\n");
     },
 
@@ -265,9 +263,11 @@ simulates(
       const down = falls(r, "led", 1.65);
       expect(down[0]).toBeCloseTo(0.5, 2);
       expect(period(down)).toBeCloseTo(1, 3);
-      const b = new Bench(example("esp8266-blink-echo"), 1e-5).until(5e-3);
+      const b = new Bench(example("esp8266-blink-echo"), 1e-5, {
+        keyboard: { net: "rx", baud: 115200, high: 3.3 },
+      }).until(5e-3);
       expect(b.serial("U1")).toBe("ESP8266 echo\r\n");
-      type(b, "ok\r").for(5e-3);
+      b.type("ok\r").for(5e-3);
       expect(b.serial("U1")).toBe("ESP8266 echo\r\nok\r\n");
     },
 

@@ -40,6 +40,7 @@ import type { DcSolution, TranResult } from "@/engine/protocol";
 import type { Screen, TextScreen } from "@/engine/runner";
 import { TransientSession } from "@/engine/wasm/engine";
 import { autoSpeed, documentSpeed, speedLabel } from "@/engine/live";
+import { serialDriver, serialTx } from "@/lib/serialLink";
 import { dc, netlistOf, tran } from "@/parts/fixtures";
 import { pinNamesOf } from "@/parts/registry";
 import { BY_CATEGORY, EXAMPLES, type Category } from "../index";
@@ -165,6 +166,13 @@ export const LED_ON = 0.5e-3;
 export const displayText = (screen: TextScreen): string[] =>
   screen.rows.map((row) => String.fromCharCode(...row).replace(/[\0-\x07]/g, (c) => `{${c.charCodeAt(0)}}`));
 
+/** A net to type serial text into: its baud rate and logic high (V, default 5). */
+interface Keyboard {
+  net: string;
+  baud: number;
+  high?: number;
+}
+
 /**
  * A running circuit, as the canvas sees it: node voltages, the current into
  * every part's pins, displays and serial output, and inputs that can be
@@ -181,19 +189,34 @@ export class Bench {
   /**
    * Solves the operating point (or powers on from rest with `start: "zero"`), then takes one
    * solver point (at most `tstep`): the engine reports device currents only for accepted points,
-   * so without it `currents()` would read nothing until the first `until`.
+   * so without it `currents()` would read nothing until the first `until`. `keyboard` is what
+   * `type` sends on, as a line of the Serial tab does.
    */
   constructor(
     readonly schematic: Schematic,
     tstep = 1e-5,
-    opts: { maxStep?: number; start?: "op" | "zero" } = {},
+    { keyboard, ...opts }: { maxStep?: number; start?: "op" | "zero"; keyboard?: Keyboard } = {},
   ) {
-    this.session = new TransientSession(
-      JSON.stringify(netlistOf(schematic)),
-      JSON.stringify({ tstep, ...opts }),
-    );
+    const netlist = netlistOf(schematic);
+    if (keyboard)
+      netlist.elements.push(
+        ...serialDriver("KEYS", keyboard.net, {
+          baud: keyboard.baud,
+          bits: 8,
+          parity: "none",
+          stop: 1,
+          high: keyboard.high ?? 5,
+        }),
+      );
+    this.session = new TransientSession(JSON.stringify(netlist), JSON.stringify({ tstep, ...opts }));
     this.nodes = this.session.nodes();
     this.session.advance(tstep, 1);
+  }
+
+  /** Type `text` on the bench's keyboard (constructor option), 8N1. */
+  type(text: string): this {
+    for (const c of text) this.set(serialTx("KEYS"), c.charCodeAt(0));
+    return this;
   }
 
   /** Run on to simulated time `t` (seconds). */

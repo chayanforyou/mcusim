@@ -91,17 +91,29 @@ export interface Schematic {
   /** Simulation settings chosen by the user; a missing one follows the circuit. */
   sim?: SimSettings;
   /**
-   * Signals the scope shows when the document opens (a view setting, outside undo): a pin
-   * ("Q1.C", "U1.out", "R1.2"), a net label's name ("out"), or "i:<part id>" for a current.
+   * Signals on the scope's channels A to D (null: a free channel): a pin ("Q1.C", "U1.out",
+   * "R1.2"), a net label's name ("out"), or "i:<part id>" for a current (see `probeRefs.ts`).
    */
-  probes?: string[];
-  /** Nets the logic analyzer shows when the document opens: pins or net-label names, as `probes`. */
+  probes?: (string | null)[];
+  /** Nets on the logic analyzer's channels: pins or net-label names, as `probes`. */
   logic?: string[];
+  /** Nets the Serial tab reads, as `probes`. */
+  serial?: SerialProbe[];
   /** The dock scope's channel scales and trigger (absent: automatic, free running). */
   scopeSettings?: ScopeSettings;
   /** The dock logic analyzer's thresholds and protocol decoder (absent: from the supply, none). */
   logicSettings?: LogicSettings;
 }
+
+/** A net the Serial tab reads (8 data bits, no parity, 1 stop bit), and the one it sends on, if any. */
+export interface SerialProbe {
+  at: string;
+  baud: number;
+  sendTo?: string;
+}
+
+/** Probe lists to replace. */
+export type ProbeSet = Partial<Pick<Schematic, "probes" | "logic" | "serial">>;
 
 /** User overrides of the live run's automatic settings (seconds). */
 export interface SimSettings {

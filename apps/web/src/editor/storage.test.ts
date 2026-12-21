@@ -60,6 +60,12 @@ describe("parseSchematic", () => {
     const s = parseSchematic({ ...base(), probes: ["R1.2", "x", "i:R1", "x", "", 5], logic: ["x"] });
     expect(s.probes).toEqual(["R1.2", "x", "i:R1"]);
     expect(s.logic).toEqual(["x"]);
+    const channels = parseSchematic({ ...base(), probes: [null, "x", 5, null, "x"] });
+    expect(channels.probes).toEqual([null, "x", null]);
+    const line = { at: "x", baud: 9600 };
+    const serial = [line, { at: "R1.1", baud: 4800, sendTo: "x" }, { at: "", baud: 1 }, { at: "x" }, 3];
+    expect(parseSchematic({ ...base(), serial }).serial).toEqual(serial.slice(0, 2));
+    expect(parseSchematic({ ...base(), serial: [3] }).serial).toBeUndefined();
     expect(parseSchematic(JSON.stringify(withGeometry(s)))).toEqual(s);
     for (const bad of [[], "x", null, { a: 1 }, [1, ""]])
       expect(parseSchematic({ ...base(), probes: bad }).probes).toBeUndefined();

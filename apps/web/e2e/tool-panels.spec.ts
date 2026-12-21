@@ -21,10 +21,10 @@ test("tool panels take one, two or many rows by their sides, and remember it", a
   expect(row.x + row.width).toBeLessThan(drawing.x);
   expect(drawing.height).toBeGreaterThan(drawing.width * 3);
 
-  // The left edge in: two rows, four tools above two; the right side stays.
-  await drag(page, row.x, row.y + 40, 76);
+  // The left edge in: two rows, five tools above three; the right side stays.
+  await drag(page, row.x, row.y + 40, 114);
   const two = await box(page, "wiring");
-  expect(two.width).toBeCloseTo(row.width - 76, 0);
+  expect(two.width).toBeCloseTo(row.width - 114, 0);
   expect(two.x + two.width).toBeCloseTo(row.x + row.width, 0);
   expect(two.height).toBeCloseTo(row.height + 38, 0);
 
@@ -32,7 +32,7 @@ test("tool panels take one, two or many rows by their sides, and remember it", a
   await drag(page, two.x + two.width, two.y + 40, -400);
   const column = await box(page, "wiring");
   expect(column.x).toBeCloseTo(two.x, 0);
-  expect(column.height).toBeCloseTo(row.height + 5 * 38, 0);
+  expect(column.height).toBeCloseTo(row.height + 7 * 38, 0);
 
   await page.reload();
   await expect.poll(async () => box(page, "wiring")).toEqual(column);

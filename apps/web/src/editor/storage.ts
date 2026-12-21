@@ -1,7 +1,8 @@
 /**
- * Persistence: autosave in IndexedDB and `.mcusim.json` files.
+ * Persistence: autosave in IndexedDB and `.mcusim` files (JSON inside).
  * Files are validated on load; anything malformed is rejected with a message.
  */
+import { saveName } from "@/lib/fileName";
 import { PARTS, type PartKind } from "@/parts/registry";
 import type { Pt } from "./geometry";
 import {
@@ -15,6 +16,7 @@ import {
   type Schematic,
   type ScopeChannel,
   type ScopeSettings,
+  type SerialProbe,
   type SimSettings,
   type Wire,
 } from "./model";
@@ -54,8 +56,10 @@ const freshId = (v: unknown, seen: Set<string>): v is string =>
  * 9: the MAX7219 "Module wiring" default became generic (DIN on the left); a
  * part of a revision 5–8 document without the setting stays FC-16, written
  * out explicitly on load (`ParamDef.before`); no pins move.
+ * 10: the relay redrawn with its coil above its contacts, the 555 with RESET
+ * on the left; pins carried over by name the same way.
  */
-export const GEOMETRY = 9;
+export const GEOMETRY = 10;
 
 /** `s` as it is written to a file, the autosave or a share link. */
 export const withGeometry = (s: Schematic): Schematic => ({ ...s, geometry: GEOMETRY });
@@ -131,8 +135,9 @@ export function parseSchematic(input: string | unknown): Schematic {
   if (v.spice !== undefined && typeof v.spice !== "string") throw new Error("bad SPICE library text");
   const panels = parsePanels(v.panels, ids);
   const sim = parseSim(v.sim);
-  const probes = parseRefs(v.probes);
+  const probes = parseChannels(v.probes);
   const logic = parseRefs(v.logic);
+  const serial = parseSerial(v.serial);
   const scopeSettings = parseScopeSettings(v.scopeSettings);
   const logicSettings = parseLogicSettings(v.logicSettings);
   if (v.notes !== undefined && !Array.isArray(v.notes)) throw new Error("bad notes");
@@ -155,6 +160,7 @@ export function parseSchematic(input: string | unknown): Schematic {
       ...(sim ? { sim } : {}),
       ...(probes ? { probes } : {}),
       ...(logic ? { logic } : {}),
+      ...(serial ? { serial } : {}),
       ...(scopeSettings ? { scopeSettings } : {}),
       ...(logicSettings ? { logicSettings } : {}),
     },
@@ -162,10 +168,32 @@ export function parseSchematic(input: string | unknown): Schematic {
   );
 }
 
+const isRef = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/** Scope probes: as `parseRefs`, with null for a free channel. */
+function parseChannels(v: unknown): Schematic["probes"] {
+  if (!Array.isArray(v)) return undefined;
+  const refs = v
+    .filter((r) => r === null || isRef(r))
+    .filter((r, k, all) => r === null || all.indexOf(r) === k);
+  return refs.some(isRef) ? refs : undefined;
+}
+
+/** Serial probes; malformed ones are dropped (only a view). */
+function parseSerial(v: unknown): SerialProbe[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.flatMap((l): SerialProbe[] =>
+    isObj(l) && isRef(l.at) && isNum(l.baud) && l.baud > 0
+      ? [{ at: l.at, baud: l.baud, ...(isRef(l.sendTo) ? { sendTo: l.sendTo } : {}) }]
+      : [],
+  );
+  return out.length ? out : undefined;
+}
+
 /** Probe references (pins, net names, "i:<id>"); malformed entries are dropped (only a view). */
 function parseRefs(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out = [...new Set(v.filter((r): r is string => typeof r === "string" && r.trim() !== ""))];
+  const out = [...new Set(v.filter(isRef))];
   return out.length ? out : undefined;
 }
 
@@ -247,13 +275,16 @@ function parsePanels(v: unknown, ids: Set<string>): Schematic["panels"] {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Start a browser download of `s` as JSON. */
+/**
+ * Start a browser download of `s` as a `.mcusim` file. Typed as plain bytes, not JSON, so that no
+ * browser adds `.json` to the name.
+ */
 export function downloadSchematic(s: Schematic) {
-  const blob = new Blob([JSON.stringify(withGeometry(s), null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(withGeometry(s), null, 2)], { type: "application/octet-stream" });
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), {
     href: url,
-    download: s.name.endsWith(".json") ? s.name : `${s.name}.json`,
+    download: saveName(s.name),
   });
   a.click();
   URL.revokeObjectURL(url);

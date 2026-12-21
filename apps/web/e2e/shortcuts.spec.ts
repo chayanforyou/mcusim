@@ -20,7 +20,7 @@ test("W then two clicks draws a wire", async ({ page }) => {
 test("L starts placing a net label", async ({ page }) => {
   await page.keyboard.press("l");
   await expect(page.getByRole("button", { name: "Net label" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("Click to place · Esc to cancel")).toBeVisible();
+  await expect(page.getByText("Click to place · Esc to finish")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Net label" })).toHaveAttribute("aria-pressed", "false");
 });

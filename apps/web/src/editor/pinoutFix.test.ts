@@ -18,10 +18,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EXAMPLES } from "@/examples";
 import { pinNamesOf } from "@/parts/registry";
-import { key, type Pt } from "./geometry";
+import { add, key, rotate, type Pt } from "./geometry";
 import type { Part, Schematic } from "./model";
 import { isLegacyKind } from "./legacyInstruments";
 import { connectivity, pinPositions } from "./netlist";
+import { renamedIps, sorted } from "./fixtures/ipsNames";
 import { oldPinPlaces } from "./pinoutFix";
 import { BOARD_KINDS } from "@/parts/symbols";
 import { GEOMETRY, parseSchematic, withGeometry } from "./storage";
@@ -113,12 +114,8 @@ describe("files saved at pin-layout revision 2", () => {
 
   it("ips-inverter: the labels on the dsPIC's pins move (RF2 and RF3 swap rows), giving the example's netlist", () => {
     const s = parseSchematic(v2File("ips-inverter"));
-    // The example has since renamed its TLP250s from OC_* to U2–U5.
-    const renamed = JSON.stringify(connectivity(s).netlist).replace(
-      /OC_(ah|al|bh|bl)/g,
-      (_, ch: string) => ({ ah: "U2", al: "U3", bh: "U4", bl: "U5" })[ch]!,
-    );
-    expect(JSON.parse(renamed)).toEqual(connectivity(example("ips-inverter")).netlist);
+    const now = connectivity(example("ips-inverter"));
+    expect(renamedIps(connectivity(s).netlist, now)).toEqual(sorted(now.netlist));
     const raw = v2File("ips-inverter");
     const moved = s.parts.filter((p, i) => key(p.at) !== key(raw.parts[i].at));
     // Every label on a pin moves out with the widened package (8); only RF2's and RF3's change rows (3).
@@ -380,5 +377,47 @@ describe("files saved at pin-layout revision 5", () => {
       "ESPS1 pin VCC no longer exists: check the wire here",
     ]);
     expect(s.notes!.every((n) => n.color === "red")).toBe(true);
+  });
+});
+
+describe("files saved at pin-layout revision 9", () => {
+  // Straight out of the part from each old pin, in pin order.
+  const [up, down, left, right]: Pt[] = [
+    [0, -60],
+    [0, 60],
+    [-60, 0],
+    [60, 0],
+  ];
+  const cases = ([0, 1, 2, 3] as const).flatMap((rot) => [
+    ["relay", rot, [up, down, down, up, up]] as const,
+    ["timer555", rot, [down, left, right, up, right, left, left, up]] as const,
+  ]);
+  it.each(cases)("%s at rot %i: every pin keeps its net, by name", (kind, rot, outward) => {
+    const part: Part = { id: "X1", kind, at: [400, 400], rot, params: {} };
+    const old = oldPinPlaces(part, 9) as Pt[];
+    // A wire from each old pin to a named net.
+    const ends = old.map((at, k) => add(at, rotate(outward[k], rot)));
+    const raw: Schematic = {
+      version: 1,
+      geometry: 9,
+      name: kind,
+      parts: [
+        part,
+        ...ends.map((at, k): Part => ({
+          id: `NL${k + 1}`,
+          kind: "label",
+          at,
+          rot: 0,
+          params: {},
+          text: `net${k}`,
+        })),
+      ],
+      wires: ends.map((b, k) => ({ id: `W${k + 1}`, a: old[k], b })),
+    };
+    const s = parseSchematic(raw);
+    const nets = connectivity(s).nets;
+    expect(nets.X1).toEqual(ends.map((_, k) => nets[`NL${k + 1}`][0]));
+    expect(new Set(nets.X1).size).toBe(ends.length);
+    expect(s.notes).toBeUndefined();
   });
 });

@@ -33,4 +33,15 @@ test("a servo follows its pulses and a DC motor runs at its rated speed", async 
   // 600 °/s from 90°: 180° after 0.15 s of simulated time.
   await expect(page.getByTestId("servo-SV5")).toHaveAttribute("data-angle", "180.0", { timeout: 60_000 });
   await expect(page.locator('[data-part="M3"]').getByTestId("motor-rpm")).toHaveText(/^11[45]\d\d rpm$/);
+
+  // Its rotor turns while the run goes on, and stands still while it is paused.
+  const rotor = page.locator('[data-part="M3"]').getByTestId("motor-rotor");
+  const angle = () => rotor.getAttribute("transform");
+  const before = await angle();
+  await expect.poll(angle).not.toBe(before);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForTimeout(200);
+  const still = await angle();
+  await page.waitForTimeout(300);
+  expect(await angle()).toBe(still);
 });

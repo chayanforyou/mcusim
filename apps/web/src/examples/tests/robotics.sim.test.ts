@@ -46,8 +46,14 @@ simulates("Robotics", {
     const r = run(edit(s, { S1: { closed: 1 } }), 0.3, 1e-3);
     // An ideal 3 V battery: the 130 motor reaches its full no-load speed.
     expect(at(r, "M1:w", 0.3) / rad(11500)).toBeCloseTo(1, 2);
-    // 2 ms on a 0.544–2.4 ms scale for 0–180°; the angle node reads 0.01 V per degree.
-    expect(at(r, "SV1:angle", 0.3) * 100).toBeCloseTo(((2e-3 - 544e-6) / (2400e-6 - 544e-6)) * 180, 0);
+    // RV1 turns the servo from near one end to near the other; the angle node reads 0.01 V per degree.
+    const angle = (position: number) =>
+      at(run(edit(s, { RV1: { position } }), 0.8, 1e-3), "SV1:angle", 0.8) * 100;
+    const [left, middle, right] = [0, 0.5, 1].map(angle);
+    expect(left).toBeLessThan(15);
+    expect(middle).toBeGreaterThan(75);
+    expect(middle).toBeLessThan(105);
+    expect(right).toBeGreaterThan(165);
   },
 
   "motor-driver-transistor": () => {

@@ -95,3 +95,26 @@ test("disables export for an empty schematic", async ({ page }) => {
   await page.getByRole("button", { name: "File menu" }).click();
   await expect(page.getByRole("menuitem", { name: "Export" })).toBeDisabled();
 });
+
+test("saves as .mcusim, and that file opens again", async ({ page }, info) => {
+  await page.goto("/");
+  await openDivider(page);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.keyboard.press("ControlOrMeta+s"),
+  ]);
+  // The fixture's own name; no `.json` after it.
+  expect(download.suggestedFilename()).toMatch(/^[^.]+\.mcusim$/);
+  const file = info.outputPath(download.suggestedFilename());
+  await download.saveAs(file);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Run" })).toBeEnabled({ timeout: 20_000 });
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await expect(page.locator('[data-part="R2"]')).toHaveCount(0);
+  const input = page.locator('input[type="file"]').first();
+  await expect(input).toHaveAttribute("accept", /^\.mcusim,\.json/);
+  await input.setInputFiles(file);
+  await expect(page.locator('[data-part="R2"]')).toBeVisible();
+});

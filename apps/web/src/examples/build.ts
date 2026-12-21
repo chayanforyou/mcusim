@@ -3,7 +3,10 @@
  * wires, ground symbols and net labels. Pins are named "id.pin", where `pin`
  * is the pin's name ("U1.out", "D1.anode") or its 1-based number ("R1.2").
  */
-import { add, eq, route, rotate, type Pt, type Rot } from "@/editor/geometry";
+import { add, eq, GRID, onSegmentInterior, route, rotate, type Pt, type Rot } from "@/editor/geometry";
+import { pinPositions } from "@/editor/netlist";
+import { textBoxes } from "@/editor/probes";
+import type { Box } from "@/parts/outline";
 import type { Note, NoteColor, Part, Schematic, SimSettings, Wire } from "@/editor/model";
 import { defaultParams, pinNamesOf, pinOffsets, type PartKind } from "@/parts/registry";
 import { bodyCorners } from "@/parts/symbols";
@@ -14,6 +17,21 @@ export interface PartOptions {
   model?: string;
   text?: string;
 }
+
+/** The longest wire `levelGrounds` draws. */
+const MAX_DROP = 18 * GRID;
+
+const overlap = (a: Box, b: Box) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+
+/** The room a part takes: its body and pins, a symbol's drawing reaching a grid step beside them. */
+function partBox(p: Part): Box {
+  const pts = [...pinPositions(p), ...bodyCorners(p)];
+  const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+  return [Math.min(...xs) - GRID, Math.min(...ys), Math.max(...xs) + GRID, Math.max(...ys) + GRID];
+}
+
+/** Whether `q` is on the wire from `a` to `b`, ends included. */
+const onWire = (q: Pt, a: Pt, b: Pt) => eq(q, a) || eq(q, b) || onSegmentInterior(q, a, b);
 
 /** A point on the grid, or a pin reference ("R1.2", "U1.out"). */
 export type At = Pt | string;
@@ -156,7 +174,64 @@ export class Sketch {
     return this;
   }
 
+  /**
+   * Labels put on a wire stand off it on a wire one grid step long, so the flag touches neither
+   * the wire nor the parts on it; so do probed ones on a bare pin, whose marker needs the room.
+   * One already at the free end of a wire stays, as does one with no room.
+   */
+  private standOff(): void {
+    const probed = new Set([...this.probeRefs, ...this.logicRefs]);
+    for (const p of this.parts) {
+      if (p.kind !== "label") continue;
+      const step = rotate([GRID, 0], p.rot);
+      const back: Pt = [p.at[0] - step[0], p.at[1] - step[1]];
+      const to = add(p.at, step);
+      const on = this.wires.filter((w) => onWire(p.at, w.a, w.b));
+      const atEnd = on.length === 1 && onWire(back, on[0].a, on[0].b) && !onWire(to, on[0].a, on[0].b);
+      const taken =
+        this.wires.some((w) => onWire(to, w.a, w.b)) ||
+        this.parts.some((q) => pinOffsets(q).some((o) => eq(add(q.at, rotate(o, q.rot)), to)));
+      if (atEnd || taken || (!on.length && !probed.has(p.text ?? ""))) continue;
+      this.wires.push({ id: `w${this.wires.length + 1}`, a: p.at, b: to });
+      p.at = to;
+    }
+  }
+
+  /**
+   * Grounds hanging at different heights go down to the lowest one's level on a wire, so they
+   * stand in one row, where nothing is in the way and the wire stays short (`MAX_DROP`).
+   */
+  private levelGrounds(): void {
+    const grounds = this.parts.filter((p) => p.kind === "ground");
+    const foot = Math.max(...grounds.map((g) => g.at[1]));
+    const boxes = [
+      ...textBoxes({ version: 1, name: "", parts: this.parts, wires: [], notes: this.notes }),
+      ...this.parts.filter((p) => p.kind !== "label").map(partBox),
+    ];
+    for (const g of grounds) {
+      const [x, y] = g.at;
+      // One at the end of a wire from the side (an LED lamp's) ends that wire: it stays.
+      const sideways = this.wires.some((w) => w.a[1] === w.b[1] && onWire(g.at, w.a, w.b));
+      if (sideways || y === foot || foot - y > MAX_DROP) continue;
+      const path: Box = [x - GRID / 2, y + 1, x + GRID / 2, foot + GRID];
+      const blocked =
+        boxes.some((b) => b[1] > y && overlap(b, path)) ||
+        this.wires.some(({ a, b }) =>
+          overlap(
+            [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])],
+            path,
+          ),
+        );
+      if (blocked) continue;
+      this.wire(g.at, [x, foot]);
+      g.at = [x, foot];
+      boxes.push(partBox(g));
+    }
+  }
+
   done(): Schematic {
+    this.standOff();
+    this.levelGrounds();
     return {
       version: 1,
       name: this.name,
@@ -191,19 +266,4 @@ function outward(part: Part, k: number): Rot {
     side = far > 0 && Math.abs(x) === far ? (x < 0 ? 2 : 0) : y < 0 ? 3 : 1;
   }
   return ((side + part.rot) % 4) as Rot;
-}
-
-/** A part placed with a net on every pin ("0" = ground, "" = open): for large boards. */
-export interface Place extends PartOptions {
-  kind: PartKind;
-  id: string;
-  at: Pt;
-  nets: string[];
-}
-
-/** A schematic where every pin gets a net label (or a ground symbol), so no wires are needed. */
-export function build(name: string, places: Place[]): Schematic {
-  const s = new Sketch(name);
-  for (const { kind, id, at, nets, ...o } of places) s.add(id, kind, at, o).nets(id, nets);
-  return s.done();
 }

@@ -28,7 +28,7 @@ export function WireLine({
       className={marked ? MARKED : undefined}
       stroke="var(--wire)"
       style={tint && !marked ? { stroke: tint } : undefined}
-      strokeWidth={marked ? 2.5 : 1.5}
+      strokeWidth={marked ? 3 : 2}
       strokeLinecap="round"
     />
   );

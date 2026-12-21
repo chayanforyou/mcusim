@@ -36,6 +36,13 @@
  *   `dipX`), so each pin moved straight out from x ±`BOX_X` to the new
  *   width, same row. Packages that already fitted did not move.
  *
+ * Revision 10:
+ *
+ * - Relay: redrawn with the coil above its contacts, so every pin moved
+ *   (coil pins on top, NC, common and NO below). Names are unchanged.
+ * - 555 timer: RESET moved from the top to the left side, VCC to the middle
+ *   of the top. Names are unchanged.
+ *
  * A file gets every correction made after the revision it was saved at, the
  * latest undone first (a revision-3 Blue Pill gets revisions 4 and 7).
  * The user wired those parts by the pin names drawn, and the simulation
@@ -132,6 +139,18 @@ const LEADS_OUT: Partial<Record<string, Board>> = {
 /** Microcontrollers drawn as their DIP package, whose boxes widened at revision 8. */
 const PACKAGED_MCUS = new Set(["atmega328p", "picmid", "dspic30f2010", "dspic30f4013"]);
 
+/** Relay pins before revision 10: coil on the left, contacts on the right (coil 1, coil 2, common, NC, NO). */
+const RELAY_OLD: Pt[] = [
+  [-40, -40],
+  [-40, 40],
+  [60, 40],
+  [40, -40],
+  [80, -40],
+];
+
+/** 555 pins that moved at revision 10, by index: RESET and VCC were side by side on top. */
+const TIMER_OLD: Partial<Record<number, Pt>> = { 3: [-20, -80], 7: [20, -80] };
+
 const CORRECTIONS: Correction[] = [
   {
     since: 3,
@@ -198,6 +217,18 @@ const CORRECTIONS: Correction[] = [
       return o && [Math.sign(o[0]) * BOX_X, o[1]];
     },
     out: sideways,
+  },
+  {
+    since: 10,
+    applies: (p) => p.kind === "relay",
+    oldOffset: (k) => RELAY_OLD[k],
+    out: ([, y]) => [0, Math.sign(y)],
+  },
+  {
+    since: 10,
+    applies: (p) => p.kind === "timer555",
+    oldOffset: (k, offsets) => TIMER_OLD[k] ?? offsets[k],
+    out: ([x, y]) => (x ? [Math.sign(x), 0] : [0, Math.sign(y)]),
   },
 ];
 

@@ -152,7 +152,7 @@ export function PartsPalette({ placing, onPick }: { placing: Placing | null; onP
                               active ? "bg-raised text-accent" : "text-fg"
                             }`}
                           >
-                            <SymbolIcon kind={item.kind} />
+                            <SymbolIcon kind={item.kind} size="size-5" />
                             <span className="min-w-0 flex-1 truncate">{i.name}</span>
                             <span aria-hidden className="shrink-0 font-mono text-[11px] text-muted">
                               {PARTS[item.kind].prefix}
@@ -161,7 +161,7 @@ export function PartsPalette({ placing, onPick }: { placing: Placing | null; onP
                         ) : (
                           <span
                             title={`Planned for phase ${i.phase}`}
-                            className="flex h-9 items-center justify-between gap-2 px-3 pl-[2.875rem] text-sm text-muted"
+                            className="flex h-9 items-center justify-between gap-2 px-3 pl-[2.625rem] text-sm text-muted"
                           >
                             <span className="truncate">{i.name}</span>
                             <span className="text-[10px] tracking-wide uppercase">soon</span>

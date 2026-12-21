@@ -6,6 +6,7 @@ import { defaultParams, ownParams, PARTS, type PartKind } from "@/parts/registry
 import { add, eq, key, onSegmentInterior, rotate, snap, type Pt, type Rot } from "./geometry";
 import { nextId } from "./ids";
 import type {
+  ProbeSet,
   LogicSettings,
   Note,
   Part,
@@ -17,6 +18,7 @@ import type {
 } from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { moveNote, nextNoteId } from "./notes";
+import { followProbes, renameInProbes, withProbes } from "./probeRefs";
 import { routeClear, type Seg } from "./router";
 import { reshapeRun, wireRun, type RunHandle } from "./wireRun";
 import { cleanWires } from "./wires";
@@ -52,6 +54,8 @@ export type Edit =
   /** Replace the dock scope's or logic analyzer's settings (empty: back to automatic). */
   | { type: "setScopeSettings"; settings: ScopeSettings }
   | { type: "setLogicSettings"; settings: LogicSettings }
+  /** Replace the scope's, the logic analyzer's or the Serial tab's probes. */
+  | { type: "setProbes"; probes: ProbeSet }
   | { type: "renamePart"; id: string; newId: string }
   | { type: "setName"; name: string }
   | { type: "addNote"; note: Note }
@@ -277,6 +281,15 @@ function pivot(s: Schematic, sel: Selection): Pt {
 }
 
 export function apply(s: Schematic, e: Edit): Schematic {
+  const next = change(s, e);
+  if (next === s) return s;
+  // Edits that take away what a probe names.
+  if (e.type === "renamePart") return renameInProbes(next, e.id, e.newId);
+  const label = e.type === "setText" && s.parts.some((p) => p.id === e.id && PARTS[p.kind].netLabel);
+  return label || e.type === "delete" ? followProbes(s, next) : next;
+}
+
+function change(s: Schematic, e: Edit): Schematic {
   switch (e.type) {
     case "addPart": {
       const def = PARTS[e.kind];
@@ -368,6 +381,8 @@ export function apply(s: Schematic, e: Edit): Schematic {
       if (Object.keys(e.settings).length === 0) delete next[key];
       return next;
     }
+    case "setProbes":
+      return withProbes(s, e.probes);
     case "renamePart": {
       if (!canRename(s, e.id, e.newId)) return s;
       const renamed = mapPart(s, e.id, (p) => ({ ...p, id: e.newId }));

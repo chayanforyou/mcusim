@@ -26,8 +26,8 @@ import { decimate, DIVS_X, DIVS_Y, extent, findTrigger, niceRange, niceStep, sig
 
 /**
  * A signal on the scope and its colour slot (`--trace-<slot>`). Probed signals
- * give only `key` (a `ProbeKey`, also the column); a scope part's channels
- * name their column, reference and settings.
+ * have a `ProbeKey` as `key`, which is also their column unless `col` names it
+ * (a part built from several engine elements).
  */
 export interface Trace {
   key: string;
@@ -36,7 +36,7 @@ export interface Trace {
   col?: string;
   /** Column subtracted from `col` (a differential channel). */
   ref?: string;
-  /** Display name (default from the column: `V(net)`, `I(part)`). */
+  /** Display name (default from the key: `V(net)`, `I(part)`). */
   name?: string;
   /** Fixed scale per division (absent or 0: autoscale with the others of its unit). */
   div?: number;
@@ -52,6 +52,9 @@ export interface Trigger {
   level: number;
   rising: boolean;
 }
+
+/** Movement around zero that is solver noise, not a signal. */
+const NOISE = { volts: 1e-9, amps: 1e-12 };
 
 /** The scope's channels; a trace's `slot` is its channel (and colour). */
 export const CHANNELS = SCOPE_CHANNELS;
@@ -98,7 +101,7 @@ interface TimeWindow {
 const colOf = (t: Trace) => t.col ?? t.key;
 const unitOf = (t: Trace) => (colOf(t).startsWith("i:") ? "A" : "V");
 const nameOf = (t: Trace) => {
-  const c = colOf(t);
+  const c = t.key;
   return t.name ?? (c.startsWith("i:") ? `I(${c.slice(2)})` : `V(${c.slice(2)})`);
 };
 /** How far back the trigger search looks, in screen widths. */
@@ -643,7 +646,7 @@ function render(
     for (const t of traces) {
       const vs = new Float64Array(n);
       for (let i = 0; i < n; i++) vs[i] = signal(buffer, colOf(t), t.ref, i0 + i);
-      stats[t.key] = measure(ts, vs);
+      stats[t.key] = measure(ts, vs, t.key.startsWith("i:") ? NOISE.amps : NOISE.volts);
     }
   }
 

@@ -3,11 +3,11 @@
  * (what to press, drag or watch) on a smaller line under it when it has one.
  * Both are ordinary text notes, set above the top-left of the circuit so they
  * clear every part, wire, flag and label. A caption (what the circuit does,
- * what to try) goes under the circuit, left-aligned with it. The examples
+ * what to try) goes under the circuit in blue, left-aligned with it. The examples
  * dialog's thumbnails do not draw notes, so these do not shrink them.
  */
 import type { Pt } from "@/editor/geometry";
-import type { Note, Schematic } from "@/editor/model";
+import type { Note, NoteColor, Schematic } from "@/editor/model";
 import { noteBounds } from "@/editor/notes";
 import { drawnCorners, SYMBOL_REACH } from "@/parts/symbols";
 import type { Example } from "./types";
@@ -42,22 +42,24 @@ function drawnBounds(s: Schematic): [number, number, number, number] | null {
 export function withTitle(s: Schematic, title: string, hint?: string, caption: string[] = []): Schematic {
   const box = drawnBounds(s);
   if (!box) return s;
-  const text = (id: string, at: Pt, line: string, size: number): Note => ({
+  const text = (id: string, at: Pt, line: string, size: number, color: NoteColor): Note => ({
     id,
     kind: "text",
     at,
     text: line,
     size,
-    color: "grey",
+    color,
   });
   const height = TITLE.size * LINE + (hint ? TITLE.hint * LINE : 0);
   const at: Pt = [Math.floor(box[0]), Math.floor(box[1] - TITLE.gap - height)];
-  const notes: Note[] = [text("title", at, title, TITLE.size)];
-  if (hint) notes.push(text("hint", [at[0], at[1] + TITLE.size * LINE], hint, TITLE.hint));
+  const notes: Note[] = [text("title", at, title, TITLE.size, "ink")];
+  if (hint) notes.push(text("hint", [at[0], at[1] + TITLE.size * LINE], hint, TITLE.hint, "grey"));
   // Clear of the symbols' strokes too (a ground's bars hang below its pin).
   const below = Math.ceil(box[3] + SYMBOL_REACH + TITLE.gap);
   caption.forEach((line, k) =>
-    notes.push(text(`caption${k + 1}`, [at[0], below + k * TITLE.caption * LINE], line, TITLE.caption)),
+    notes.push(
+      text(`caption${k + 1}`, [at[0], below + k * TITLE.caption * LINE], line, TITLE.caption, "blue"),
+    ),
   );
   return { ...s, notes: [...notes, ...(s.notes ?? [])] };
 }

@@ -170,7 +170,8 @@ simulates("Transistors", {
     const s = example("relay-driver");
     const lit = (closed: number) => {
       const v = solve(edit(s, { S1: { closed } })).nodeVoltages;
-      return [v[net(s, "D2")] > 1.5, v[net(s, "D3")] > 1.5];
+      const drop = (d: string) => v[net(s, d, "anode")] - v[net(s, d, "cathode")];
+      return [drop("D2") > 1.5, drop("D3") > 1.5];
     };
     expect(lit(1)).toEqual([true, false]);
     expect(lit(0)).toEqual([false, true]);

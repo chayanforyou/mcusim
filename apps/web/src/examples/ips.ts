@@ -12,10 +12,11 @@
  * simulation's codes: battery 142 (12 V → 0.69 V, pot RV_BAT), NTC 700 (normal
  * temperature), ladder 898 = INV switch on (pot RV_SW; 0.5 → all three on)) and the 10 Ω gate resistors.
  */
+import type { Pt } from "@/editor/geometry";
 import type { Schematic } from "@/editor/model";
 import { DSPIC30F2010_PACKAGE } from "@/parts/chips";
 import { LCD_PINS } from "@/parts/lcdArt";
-import { build, type Place } from "./build";
+import { Sketch } from "./build";
 
 const CONTROLLER: Record<string, string> = {
   RB0: "an0",
@@ -54,83 +55,86 @@ const LCD: Record<string, string> = {
 /** Ids of the channels' TLP250s, continuing the U numbering after the controller. */
 const OPTO: Record<string, string> = { ah: "U2", al: "U3", bh: "U4", bl: "U5" };
 
-/** One gate-drive channel: 390 Ω + 6.8 kΩ, TLP250, 10 Ω, IRF3205. */
-function leg(ch: string, x: number, y: number, high: boolean, side: "a" | "b"): Place[] {
-  const out = `out_${side}`;
-  const ref = high ? out : "0";
-  const vcc = high ? `vh_${side}` : "vg";
-  return [
-    { kind: "resistor", id: `R_${ch}`, at: [x, y], nets: [`pwm_${ch}`, `led_${ch}`], params: { ohms: 390 } },
-    {
-      kind: "resistor",
-      id: `RP_${ch}`,
-      at: [x, y + 120],
-      nets: [`pwm_${ch}`, "0"],
-      params: { ohms: 6.8e3 },
-      rot: 1,
-    },
-    { kind: "tlp250", id: OPTO[ch], at: [x + 240, y], nets: [`led_${ch}`, "0", vcc, `drv_${ch}`, ref] },
-    {
-      kind: "resistor",
-      id: `RG_${ch}`,
-      at: [x + 480, y],
-      nets: [`drv_${ch}`, `g_${ch}`],
-      params: { ohms: 10 },
-    },
-    {
-      kind: "nmos",
-      id: `Q_${ch}`,
-      at: [x + 700, y],
-      model: "IRF3205",
-      nets: high ? ["vbat", `g_${ch}`, out] : [out, `g_${ch}`, "0"],
-    },
-  ];
+/** One gate-drive channel, left to right along `y`: 390 Ω with the 6.8 kΩ pull-down, TLP250, 10 Ω, IRF3205. */
+function leg(s: Sketch, ch: string, x: number, y: number, high: boolean, side: "a" | "b"): void {
+  const [opto, ref] = [OPTO[ch], high ? `out_${side}` : "0"];
+  s.add(`R_${ch}`, "resistor", [x, y], { params: { ohms: 390 } })
+    .add(`RP_${ch}`, "resistor", [x - 40, y + 60], { rot: 1, params: { ohms: 6.8e3 } })
+    .add(opto, "tlp250", [x + 160, y])
+    .nets(opto, ["", "0", high ? `vh_${side}` : "vg", "", ref])
+    .add(`RG_${ch}`, "resistor", [x + 380, y], { params: { ohms: 10 } })
+    .add(`Q_${ch}`, "nmos", [x + 520, y], { model: "IRF3205" })
+    .label(`R_${ch}.1`, `pwm_${ch}`)
+    .wire(`R_${ch}.1`, `RP_${ch}.1`)
+    .ground(`RP_${ch}.2`)
+    .wire(`R_${ch}.2`, `${opto}.A`)
+    .wire(`${opto}.VO`, `RG_${ch}.1`)
+    .wire(`RG_${ch}.2`, `Q_${ch}.gate`);
 }
+
+/** A divider from the 5 V rail at y = `RAIL` to ground, its middle on net `net`. */
+function divider(s: Sketch, [top, bottom]: [string, string], x: number, net: string, ohms: number): void {
+  s.add(top, "resistor", [x, RAIL + 60], { rot: 1, params: { ohms: 10e3 } })
+    .add(bottom, "resistor", [x, RAIL + 180], { rot: 1, params: { ohms } })
+    .wire([x, RAIL], `${top}.1`)
+    .wire(`${top}.2`, `${bottom}.1`)
+    .label([x, RAIL + 120], net, 0)
+    .ground(`${bottom}.2`);
+}
+
+const RAIL = -60;
 
 export function ipsExample(): Schematic {
   const nets = DSPIC30F2010_PACKAGE.map((p) => (p.nc ? "" : (CONTROLLER[p.name] ?? "")));
-  const places: Place[] = [
-    { kind: "dspic30f2010", id: "U1", at: [0, 0], nets, params: { clock: 24.576e6 } },
-    { kind: "lcd", id: "LCD1", model: "1602", at: [-400, -300], nets: LCD_PINS.map((n) => LCD[n] ?? "") },
-    { kind: "dcVoltage", id: "VDD", at: [-400, 0], nets: ["vdd", "0"], params: { volts: 5 } },
-    { kind: "dcVoltage", id: "VBAT", at: [-400, 160], nets: ["vbat", "0"], params: { volts: 12 } },
-    { kind: "dcVoltage", id: "VG", at: [-400, 320], nets: ["vg", "0"], params: { volts: 15 } },
-    { kind: "dcVoltage", id: "VHA", at: [-280, 320], nets: ["vh_a", "out_a"], params: { volts: 15 } },
-    { kind: "dcVoltage", id: "VHB", at: [-160, 320], nets: ["vh_b", "out_b"], params: { volts: 15 } },
-    // AC channels (mains in, AC out, CT) idle at mid-scale.
-    ...["an0", "an1", "an2"].flatMap((n, k): Place[] => [
-      { kind: "resistor", id: `RH${k}`, at: [-700, 80 * k], nets: ["vdd", n], params: { ohms: 10e3 } },
-      { kind: "resistor", id: `RL${k}`, at: [-520, 80 * k], nets: [n, "0"], params: { ohms: 10e3 } },
-    ]),
-    {
-      kind: "potentiometer",
-      id: "RV_BAT",
-      at: [-700, 280],
-      nets: ["vbat", "an3", "0"],
-      params: { ohms: 10e3, position: 0.942 },
-    },
-    { kind: "resistor", id: "RNTC", at: [-700, 400], nets: ["vdd", "an4"], params: { ohms: 10e3 } },
-    { kind: "resistor", id: "RT", at: [-520, 400], nets: ["an4", "0"], params: { ohms: 22e3 } },
-    {
-      kind: "potentiometer",
-      id: "RV_SW",
-      at: [-700, 520],
-      nets: ["vdd", "an5", "0"],
-      params: { ohms: 10e3, position: 0.12 },
-    },
-    ...leg("ah", 400, -240, true, "a"),
-    ...leg("al", 400, 0, false, "a"),
-    ...leg("bh", 400, 240, true, "b"),
-    ...leg("bl", 400, 480, false, "b"),
-    {
-      kind: "resistor",
-      id: "RLOAD",
-      at: [1260, 100],
-      nets: ["out_a", "out_b"],
-      params: { ohms: 10 },
-      rot: 1,
-    },
-  ];
-  // The four gate-drive PWM lines open on the logic analyzer.
-  return { ...build("IPS inverter (dsPIC30F2010)", places), logic: ["pwm_ah", "pwm_al", "pwm_bh", "pwm_bl"] };
+  const s = new Sketch("IPS inverter (dsPIC30F2010)")
+    .add("U1", "dspic30f2010", [0, 0], { params: { clock: 24.576e6 } })
+    .nets("U1", nets)
+    .add("LCD1", "lcd", [-400, -300], { model: "1602" })
+    .nets(
+      "LCD1",
+      LCD_PINS.map((n) => LCD[n] ?? ""),
+    )
+    .add("VDD", "dcVoltage", [-980, 60], { params: { volts: 5 } })
+    .ground("VDD.2");
+  for (const [id, x, volts, nets] of [
+    ["VBAT", -400, 12, ["vbat", "0"]],
+    ["VG", -280, 15, ["vg", "0"]],
+    ["VHA", -160, 15, ["vh_a", "out_a"]],
+    ["VHB", -40, 15, ["vh_b", "out_b"]],
+  ] as const)
+    s.add(id, "dcVoltage", [x, 360], { params: { volts } }).nets(id, [...nets]);
+
+  // Analog inputs: the AC channels (mains in, AC out, CT) idle at mid-scale, then the NTC.
+  const columns = [-860, -720, -580, -440];
+  [0, 1, 2].forEach((k) => divider(s, [`RH${k}`, `RL${k}`], columns[k], `an${k}`, 10e3));
+  divider(s, ["RNTC", "RT"], columns[3], "an4", 22e3);
+  s.wire("VDD.1", [-980, RAIL], ...columns.map((x): Pt => [x, RAIL]))
+    .label([-920, RAIL], "vdd", 3)
+    .add("RV_BAT", "potentiometer", [-860, 360], { params: { ohms: 10e3, position: 0.942 } })
+    .nets("RV_BAT", ["vbat", "an3", "0"])
+    .add("RV_SW", "potentiometer", [-600, 360], { params: { ohms: 10e3, position: 0.12 } })
+    .nets("RV_SW", ["vdd", "an5", "0"]);
+
+  leg(s, "ah", 380, -260, true, "a");
+  leg(s, "al", 380, -60, false, "a");
+  leg(s, "bh", 380, 140, true, "b");
+  leg(s, "bl", 380, 340, false, "b");
+  // The H-bridge: each half's middle goes to one end of the load.
+  return (
+    s
+      .label("Q_ah.drain", "vbat")
+      .label("Q_bh.drain", "vbat")
+      .wire("Q_ah.source", "Q_al.drain")
+      .wire("Q_bh.source", "Q_bl.drain")
+      .ground("Q_al.source")
+      .ground("Q_bl.source")
+      .add("RLOAD", "resistor", [1040, 40], { rot: 1, params: { ohms: 10 } })
+      .wire([920, -160], [1040, -160], "RLOAD.1")
+      .wire([920, 240], [1040, 240], "RLOAD.2")
+      .label([980, -160], "out_a", 3)
+      .label([980, 240], "out_b", 1)
+      // The four gate-drive PWM lines open on the logic analyzer.
+      .logic("pwm_ah", "pwm_al", "pwm_bh", "pwm_bl")
+      .done()
+  );
 }

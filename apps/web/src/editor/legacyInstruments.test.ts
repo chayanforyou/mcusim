@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { connectivity } from "./netlist";
-import { probeKeys } from "./probes";
+import { probeKeys } from "./probeRefs";
 import { parseSchematic } from "./storage";
 
 const fixture = (id: string) =>
@@ -65,6 +65,19 @@ describe("documents with an oscilloscope or logic analyser part", () => {
       thresholds: { low: 1, high: 2 },
       decoder: { name: "I2C", inputs: [1, -1] },
     });
+  });
+
+  it("open without a virtual terminal, and without the wires and labels that only led to it", () => {
+    const raw = JSON.parse(
+      readFileSync(new URL("../../e2e/fixtures/uno-terminal.mcusim.json", import.meta.url), "utf8"),
+    );
+    const s = parseSchematic(raw);
+    expect(raw.parts.map((p: { kind: string }) => p.kind)).toContain("terminal");
+    expect(s.parts.map((p) => p.kind)).toContain("arduinoUno");
+    expect(s.parts.map((p) => p.kind)).not.toContain("terminal");
+    const conn = connectivity(s);
+    expect(conn.warnings).toEqual([]);
+    expect(s.probes ?? s.logic).toBeUndefined();
   });
 
   it("drop an unconnected instrument without a trace", () => {

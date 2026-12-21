@@ -22,6 +22,7 @@ import {
 import { PIC_DEVICES } from "@/parts/picDevices";
 import { PARTS, picDevice, picPackage, picPins, pinOffsets } from "@/parts/registry";
 import type { Part, Schematic } from "./model";
+import { renamedIps, sorted } from "./fixtures/ipsNames";
 import { connectivity } from "./netlist";
 import { GEOMETRY, parseSchematic, withGeometry } from "./storage";
 
@@ -105,12 +106,9 @@ describe("files saved before package pinouts", () => {
       // The same engine netlist as the example drawn today on the package layout.
       const c = connectivity(s);
       expect(c.warnings).toEqual([]);
-      // (The IPS inverter example has since renamed its TLP250s from OC_* to U2–U5.)
-      const renamed = JSON.stringify(c.netlist).replace(
-        /OC_(ah|al|bh|bl)/g,
-        (_, ch: string) => ({ ah: "U2", al: "U3", bh: "U4", bl: "U5" })[ch]!,
-      );
-      expect(JSON.parse(renamed)).toEqual(connectivity(example(id)).netlist);
+      const now = connectivity(example(id));
+      if (id === "ips-inverter") expect(renamedIps(c.netlist, now)).toEqual(sorted(now.netlist));
+      else expect(c.netlist).toEqual(now.netlist);
     });
   }
 

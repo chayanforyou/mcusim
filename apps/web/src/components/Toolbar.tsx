@@ -62,7 +62,7 @@ interface Props {
   running: boolean;
   run: RunState;
   onTogglePause(): void;
-  /** Advance a paused run by one tick. */
+  /** Advance by one tick, then stay paused (from a running, paused or stopped circuit). */
   onStep(): void;
   /** Null returns to the automatic speed. */
   onSpeed(speed: number | null): void;
@@ -185,7 +185,7 @@ export function Toolbar(p: Props) {
         <input
           ref={file}
           type="file"
-          accept=".json,application/json"
+          accept=".mcusim,.json,application/json"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -274,12 +274,11 @@ const runButton =
   "size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40";
 
 /**
- * One button that runs, pauses and resumes, then step and stop. Step and stop look dimmed when they
- * can do nothing but stay focusable (`aria-disabled`), so focus is not lost when the state flips.
+ * One button that runs, pauses and resumes, then step and stop. Stop looks dimmed when it can do
+ * nothing but stays focusable (`aria-disabled`), so focus is not lost when the state flips.
  */
 function RunControls(p: Props) {
   const live = p.running && !p.run.paused;
-  const canStep = p.running && p.run.paused;
   const mac = useMac();
   const action = live ? "Pause" : p.running ? "Resume" : "Run";
   return (
@@ -298,12 +297,12 @@ function RunControls(p: Props) {
       <button
         type="button"
         aria-label="Step"
-        title={`Step: advance a paused run by one tick (${keyHint("step", mac)})`}
+        title={`Step: advance by one tick, then pause (${keyHint("step", mac)})`}
         aria-keyshortcuts="."
-        onClick={() => canStep && p.onStep()}
-        aria-disabled={!canStep || undefined}
-        // Hidden on phones until it can act: the toolbar is full there.
-        className={`${runButton} ${canStep ? "grid text-fg hover:bg-raised" : "hidden cursor-default text-muted opacity-50 sm:grid"}`}
+        onClick={p.onStep}
+        disabled={p.engine.state !== "ready" && !p.running}
+        // On phones only while paused: the toolbar is full there.
+        className={`${runButton} text-fg hover:bg-raised ${p.running && p.run.paused ? "grid" : "hidden sm:grid"}`}
       >
         <StepForward size={17} />
       </button>

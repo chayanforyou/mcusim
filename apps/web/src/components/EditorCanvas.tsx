@@ -72,7 +72,17 @@ import { useOverlays } from "./useFlags";
 import { shortcutsBlocked, useMac } from "./useKeys";
 
 /** Editing tools; a note kind draws that kind of note. */
-export type Tool = "select" | "wire" | "probe" | NoteKind;
+/** The probe tools: what each one tapped goes to the scope or to the logic analyzer. */
+export type ProbeTool = "scopeProbe" | "logicProbe" | "serialProbe";
+export type Tool = "select" | "wire" | ProbeTool | NoteKind;
+/** What each probe tool measures, shown until the pointer is on a net. */
+const PROBE_HINT: Record<ProbeTool, string> = {
+  scopeProbe: "Click a wire: voltage · a part: current",
+  logicProbe: "Click a wire or pin: logic level",
+  serialProbe: "Click a wire or pin: serial text",
+};
+export const isProbe = (t: Tool): t is ProbeTool =>
+  t === "scopeProbe" || t === "logicProbe" || t === "serialProbe";
 /** A press of a zoom button. */
 export type ZoomStep = "in" | "out" | "fit";
 type ShapeKind = Exclude<NoteKind, "text">;
@@ -105,10 +115,12 @@ interface Props {
   opened: number;
   selection: Selection;
   tool: Tool;
-  /** Part kind waiting to be placed (from the palette), if any. */
+  /** Part in hand (from the palette), if any: every click places one until it is put away. */
   placing: Placing | null;
   /** True while the circuit runs: interactive parts are operated instead of selected. */
   running: boolean;
+  /** The run is paused: the current dots and turning motors stand still. */
+  paused: boolean;
   /** Operate an interactive part: pointer down / up on it, or dragged by `drag` (fraction of its range). */
   onActuate(id: string, action: "down" | "up" | { drag: number }): void;
   /** Net voltages while running. */
@@ -121,9 +133,10 @@ interface Props {
   readings?: Record<string, number | null> | null;
   onEdit(e: Edit): void;
   onSelect(s: Selection): void;
+  /** A part or a note was put on the canvas. */
   onPlaced(): void;
-  /** Probe tool: a net or part was tapped. */
-  onProbe(key: ProbeKey): void;
+  /** A net was tapped with a probe tool, or a part with the scope's. */
+  onProbe(key: ProbeKey, tool: ProbeTool): void;
   /** Markers of the probed signals (scope channels and logic channels). */
   markers?: ProbeMarker[];
   /** Space pressed and released without dragging the canvas (play / pause). */
@@ -335,7 +348,7 @@ export function EditorCanvas(p: Props) {
 
   /** Snap to the grid, or to a nearby pin / wire end when drawing wires or labels. */
   const magnetic =
-    p.tool === "wire" || p.tool === "probe" || p.placing?.kind === "label" || p.placing?.kind === "ground";
+    p.tool === "wire" || isProbe(p.tool) || p.placing?.kind === "label" || p.placing?.kind === "ground";
   const snapCursor = (world: Pt, magnet = magnetic): Pt => {
     if (!magnet) return snapPt(world);
     const targets = [...p.doc.parts.flatMap(pinPositions), ...p.doc.wires.flatMap((w) => [w.a, w.b])];
@@ -380,15 +393,19 @@ export function EditorCanvas(p: Props) {
     return found.wires.length ? { ...found, wires: wireRun(p.doc, found.wires[0])!.ids } : found;
   };
 
-  /** What the probe tool measures at a point: a two-pin part's current, else the net there. */
-  const probeAt = (clientX: number, clientY: number, at: Pt): ProbeKey | null => {
+  /**
+   * What a probe tool measures at a point: the net there, or with the scope's on a two-pin part
+   * its current (the logic analyzer and the serial monitor have no currents).
+   */
+  const probeAt = (tool: ProbeTool, clientX: number, clientY: number, at: Pt): ProbeKey | null => {
     const near = snapCursor(at);
     const pinNet = p.conn.netAt.get(key(near));
     const target = hit(clientX, clientY, at);
     const part = p.doc.parts.find((q) => q.id === target.parts[0]);
     // A tap right on a pin probes that pin's net, even on a part.
     if (part && !(pinNet && pinPositions(part).some((q) => eq(q, near)))) {
-      if (pinPositions(part).length === 2 && !PARTS[part.kind].netLabel) return `i:${part.id}`;
+      if (pinPositions(part).length === 2 && !PARTS[part.kind].netLabel)
+        return tool === "scopeProbe" ? `i:${part.id}` : null;
     }
     const wire = p.doc.wires.find((w) => w.id === target.wires[0]);
     const net = pinNet ?? (wire && p.conn.netAt.get(key(wire.a))) ?? (part && p.conn.nets[part.id]?.[0]);
@@ -605,15 +622,20 @@ export function EditorCanvas(p: Props) {
     } else if (gesture.mode === "pan" && wasTap) {
       if (gesture.button === 2) cancel();
       else if (gesture.button === 0 && p.placing) {
-        p.onEdit({ type: "addPart", ...p.placing, at: snapCursor(world) });
-        p.onPlaced();
+        const { kind } = p.placing;
+        const at = snapCursor(world);
+        // A double click must not stack two of them on one spot.
+        if (!p.doc.parts.some((q) => q.kind === kind && eq(q.at, at))) {
+          p.onEdit({ type: "addPart", ...p.placing, at });
+          p.onPlaced();
+        }
       } else if (gesture.button === 0 && p.tool === "text") {
         setEditing({ at: snapPt(world), text: "" });
       } else if (gesture.button === 0 && p.tool === "wire") {
         placeWire(snapCursor(world));
-      } else if (gesture.button === 0 && p.tool === "probe") {
-        const target = probeAt(e.clientX, e.clientY, world);
-        if (target) p.onProbe(target);
+      } else if (gesture.button === 0 && isProbe(p.tool)) {
+        const target = probeAt(p.tool, e.clientX, e.clientY, world);
+        if (target) p.onProbe(target, p.tool);
       } else if (gesture.button === 0) {
         p.onSelect(hit(e.clientX, e.clientY, world));
       }
@@ -744,11 +766,11 @@ export function EditorCanvas(p: Props) {
             const tint = showVolts && !selected ? voltTint(voltageOf(wireNet.get(w.id) ?? "")) : null;
             return <WireLine key={w.id} id={w.id} a={w.a} b={w.b} marked={selected} tint={tint} />;
           })}
-          {flows && <CurrentFlow flows={flows} />}
+          {flows && <CurrentFlow flows={flows} moving={!p.paused} />}
           {!drag &&
             !reshaped &&
             p.conn.junctions.map(([x, y]) => (
-              <circle key={`${x},${y}`} cx={x} cy={y} r={3} fill="var(--wire)" />
+              <circle key={`${x},${y}`} cx={x} cy={y} r={3.5} fill="var(--wire)" />
             ))}
           {shown.parts.map((q) => (
             <PartView
@@ -758,6 +780,7 @@ export function EditorCanvas(p: Props) {
                 currents: p.currents?.[q.id],
                 screen: p.screens?.[q.id],
                 reading: p.readings ? (p.readings[q.id] ?? null) : undefined,
+                paused: p.paused,
               }}
               loose={p.conn.loose[q.id]}
               // Selected or hovered: the whole part (net labels too) in --selected.
@@ -839,13 +862,13 @@ export function EditorCanvas(p: Props) {
       {(hoverNet || p.placing || p.tool !== "select") && (
         <div className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-line bg-panel/90 px-2 py-1 font-mono text-xs text-muted shadow-sm backdrop-blur">
           {p.placing
-            ? "Click to place · Esc to cancel"
+            ? "Click to place · Esc to finish"
             : p.tool === "text"
               ? "Click where the text goes"
               : isShape(p.tool)
                 ? "Drag to draw · Esc to cancel"
-                : p.tool === "probe" && !hoverNet
-                  ? "Click a wire: voltage · a part: current"
+                : isProbe(p.tool) && !hoverNet
+                  ? PROBE_HINT[p.tool]
                   : p.tool === "wire" && !hoverNet
                     ? wireStart
                       ? "Click to add a corner · Esc to finish"

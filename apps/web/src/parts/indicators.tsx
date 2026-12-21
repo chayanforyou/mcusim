@@ -58,6 +58,7 @@ export const buzzer: PartDef = {
           { kind: "resistor", id: `${p.id}:R`, a: n, b: minus, ohms: 140 },
         ];
   },
+  currentElement: "R",
   pinCurrents: (p, dev) => {
     const r = dev[`${p.id}:R`];
     return r ? [r[0], -r[0]] : undefined;

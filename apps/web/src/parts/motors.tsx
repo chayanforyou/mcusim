@@ -29,7 +29,7 @@
  * Assumed: the presets' figures are typical datasheet values; the servo
  * draws a fixed 10 mA; no load torque on any shaft.
  */
-import type { CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 import type { Pt, Rot } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import type { ElementSpec } from "@/engine/protocol";
@@ -126,6 +126,7 @@ export const dcMotor: PartDef = {
       },
     ];
   },
+  currentElement: "Ra",
   // Past the pins: the shaft speed (rad/s), from the friction resistor's current.
   pinCurrents: (p, dev) => {
     const i = dev[`${p.id}:Ra`]?.[0] ?? 0;
@@ -232,30 +233,64 @@ export const stepper: PartDef = {
   },
 };
 
-/** DC motor: a circle with M, spinning spokes while it turns, and its speed. */
-export function DcMotorArt({ speed, rot = 0 }: { speed?: number; rot?: Rot }) {
+/** Drawn turns per second of a motor at `FULL_RPM`: slow enough for a screen to show as turning. */
+const TOP_TURNS = 4;
+const FULL_RPM = 12_000;
+
+/**
+ * Drawn turns per second (signed) at `rpm`: grows with the square root, so that a 200 rpm gear
+ * motor and a 10 000 rpm one both turn visibly, each faster as it speeds up. Below 1 rpm: 0.
+ */
+export function drawnTurns(rpm: number): number {
+  if (Math.abs(rpm) < 1) return 0;
+  return Math.sign(rpm) * TOP_TURNS * Math.sqrt(Math.min(1, Math.abs(rpm) / FULL_RPM));
+}
+
+/** The rotor's bands: arcs on opposite sides of the hub, with round ends. */
+const BANDS = "M12.2 -14.6A19 19 0 0 1 16.5 9.5M-12.2 14.6A19 19 0 0 1 -16.5 -9.5";
+
+/**
+ * Turns the group behind the returned ref at `turns` per second, outside React so that the canvas
+ * does not re-render every frame; a new speed goes on from the present angle.
+ */
+function useSpin(turns: number) {
+  const rotor = useRef<SVGGElement>(null);
+  const angle = useRef(0);
+  useEffect(() => {
+    if (!turns) return;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function tick(now) {
+      const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
+      last = now;
+      angle.current = (angle.current + 360 * turns * dt) % 360;
+      rotor.current?.setAttribute("transform", `rotate(${angle.current.toFixed(1)})`);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [turns]);
+  return rotor;
+}
+
+/**
+ * DC motor: its case, a rotor with two bands around the hub with M, and the speed below. The rotor
+ * turns with `speed` (rad/s, + is clockwise) and stands still while the run is `paused`.
+ */
+export function DcMotorArt({ speed, paused, rot = 0 }: { speed?: number; paused?: boolean; rot?: Rot }) {
   const rpm = ((speed ?? 0) * 60) / (2 * Math.PI);
-  // One drawn turn per 60/|rpm| s, at most 4 per second so it reads as turning.
-  const turn = Math.abs(rpm) > 1 ? Math.max(0.25, 60 / Math.abs(rpm)) : 0;
-  const spin: CSSProperties | undefined = turn
-    ? {
-        animation: `mcusim-spin ${turn}s linear infinite`,
-        animationDirection: rpm < 0 ? "reverse" : "normal",
-        transformOrigin: "0 0",
-      }
-    : undefined;
+  const turns = drawnTurns(rpm);
+  const rotor = useSpin(paused ? 0 : turns);
+  const colour = turns ? "var(--accent)" : "currentColor";
   return (
     <g>
-      <style>{"@keyframes mcusim-spin { to { transform: rotate(360deg); } }"}</style>
       <line x1={-40} y1={0} x2={-28} y2={0} />
       <line x1={28} y1={0} x2={40} y2={0} />
       <circle r={28} fill="var(--surface)" />
-      <g style={spin} opacity={0.3}>
-        <path d="M0 -24V24M-24 0H24" strokeWidth={1.5} />
+      <g ref={rotor} fill="none" stroke={colour} opacity={turns ? 1 : 0.5} data-testid="motor-rotor">
+        <path d={BANDS} strokeWidth={7} />
       </g>
       {/* Texts stay upright; the speed reads below the motor, or left of it when it stands upright. */}
       <g transform={`rotate(${-90 * rot})`}>
-        <text y={6} fontSize={18} textAnchor="middle" stroke="none" className="fill-current select-none">
+        <text y={5} fontSize={14} textAnchor="middle" stroke="none" className="fill-current select-none">
           M
         </text>
         {speed !== undefined && (
@@ -276,16 +311,19 @@ export function DcMotorArt({ speed, rot = 0 }: { speed?: number; rot?: Rot }) {
   );
 }
 
+/** Servos are drawn at 60 % of true scale, so that they do not dwarf the circuit around them. */
+const SERVO_MM = 0.6 * MM;
+
 /** Drawn extent of servo `p` (body, tabs and the horn's sweep). */
 export function servoBounds(p?: Part): [number, number, number, number] {
-  const [w, h] = servoType(p).body.map((v) => v * MM);
-  const reach = 16 * MM;
-  return [-10, 20 - h / 2 - reach + h / 2, 30 + w + 4.7 * MM + reach / 2, 20 + reach];
+  const [w, h] = servoType(p).body.map((v) => v * SERVO_MM);
+  const reach = 16 * SERVO_MM;
+  return [-10, 20 - h / 2 - reach + h / 2, 30 + w + 4.7 * SERVO_MM + reach / 2, 20 + reach];
 }
 
-/** Servo top view at true scale: body, mounting tabs and the horn at `angle` (0° right, 180° left). */
+/** Servo top view, its parts to scale with each other: body, mounting tabs and the horn at `angle` (0° right, 180° left). */
 export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
-  const [w, h] = servoType(part).body.map((v) => v * MM);
+  const [w, h] = servoType(part).body.map((v) => v * SERVO_MM);
   const x0 = 30;
   const y0 = 20 - h / 2;
   const shaft: Pt = [x0 + w - h / 2, 20];
@@ -296,10 +334,10 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
         <line key={y} x1={0} y1={y} x2={x0} y2={20} strokeWidth={1.2} opacity={0.7} />
       ))}
       <rect
-        x={x0 - 4.7 * MM}
-        y={20 - 2.5 * MM}
-        width={w + 9.4 * MM}
-        height={5 * MM}
+        x={x0 - 4.7 * SERVO_MM}
+        y={20 - 2.5 * SERVO_MM}
+        width={w + 9.4 * SERVO_MM}
+        height={5 * SERVO_MM}
         rx={3}
         fill="var(--surface)"
       />
@@ -309,8 +347,11 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
         data-angle={a.toFixed(1)}
         data-testid={part ? `servo-${part.id}` : undefined}
       >
-        <path d={`M0 -${3 * MM}L${16 * MM} -${1.5 * MM}V${1.5 * MM}L0 ${3 * MM}Z`} fill="var(--surface)" />
-        <circle r={3 * MM} fill="var(--surface)" />
+        <path
+          d={`M0 -${3 * SERVO_MM}L${16 * SERVO_MM} -${1.5 * SERVO_MM}V${1.5 * SERVO_MM}L0 ${3 * SERVO_MM}Z`}
+          fill="var(--surface)"
+        />
+        <circle r={3 * SERVO_MM} fill="var(--surface)" />
       </g>
       <circle cx={shaft[0]} cy={shaft[1]} r={4} />
     </g>
@@ -379,6 +420,7 @@ export const solenoid: PartDef = {
     { kind: "resistor", id: `${p.id}:R`, a, b: `${p.id}:n`, ohms: p.params.ohms },
     { kind: "inductor", id: `${p.id}:L`, a: `${p.id}:n`, b, henries: p.params.henries },
   ],
+  currentElement: "R",
   pinCurrents: (p, dev) => {
     const i = dev[`${p.id}:L`]?.[0];
     return i === undefined ? undefined : [i, -i];

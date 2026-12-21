@@ -17,6 +17,8 @@ import { EDGE, panelWidth } from "@/lib/floating";
 import { keyTip, type ShortcutId } from "@/lib/shortcuts";
 import type { Tool } from "./EditorCanvas";
 import { NetLabelIcon } from "./NetLabelIcon";
+import { SerialProbeIcon } from "./SerialProbeIcon";
+import { SquareWaveIcon } from "./SquareWaveIcon";
 import { ToolPanel, type ToolButton } from "./ToolPanel";
 import { useMac } from "./useKeys";
 import { ROOMY, useMedia } from "./useMedia";
@@ -64,7 +66,24 @@ export function CanvasTools(p: {
       active: p.labelPlacing,
       onClick: p.onLabel,
     },
-    { label: "Probe (P)", tip: keys("probe", "Probe"), icon: <Activity size={16} />, ...pick("probe") },
+    {
+      label: "Scope probe (P)",
+      tip: keys("scopeProbe", "Scope probe"),
+      icon: <Activity size={16} />,
+      ...pick("scopeProbe"),
+    },
+    {
+      label: "Logic probe (Shift+P)",
+      tip: keys("logicProbe", "Logic probe"),
+      icon: <SquareWaveIcon size={16} />,
+      ...pick("logicProbe"),
+    },
+    {
+      label: "Serial probe (U)",
+      tip: keys("serialProbe", "Serial probe"),
+      icon: <SerialProbeIcon size={16} />,
+      ...pick("serialProbe"),
+    },
     {
       label: "Rotate (R)",
       tip: keys("rotate", "Rotate"),

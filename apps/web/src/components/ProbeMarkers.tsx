@@ -5,7 +5,7 @@ const FONT = 10;
 
 /**
  * Probe markers on the canvas: a scope channel is a round tag in its channel's colour with its
- * letter, a logic channel a square tag in the logic colour with its number. Below 100 % they
+ * letter, a logic channel a square tag in the logic colour with its number, a serial line a diamond. Below 100 % they
  * keep their screen size down to 50 % (readable), then shrink with the drawing.
  */
 export function ProbeMarkers({ markers, k }: { markers: ProbeMarker[]; k: number }) {
@@ -14,12 +14,20 @@ export function ProbeMarkers({ markers, k }: { markers: ProbeMarker[]; k: number
   return (
     <g className="pointer-events-none" data-export="skip">
       {markers.map((m) => {
-        const fill = m.kind === "scope" ? `var(--trace-${m.slot})` : "var(--probe-logic)";
+        const fill = m.kind === "scope" ? `var(--trace-${m.slot})` : `var(--probe-${m.kind})`;
         const [x, y] = m.at;
         return (
           <g key={`${m.kind}:${m.slot}`} data-probe-marker={m.kind} data-channel={m.label}>
             {m.kind === "scope" ? (
               <circle cx={x} cy={y} r={r} fill={fill} stroke="var(--surface)" strokeWidth={1.5 * s} />
+            ) : m.kind === "serial" ? (
+              <path
+                d={`M${x} ${y - 1.4 * r}L${x + 1.4 * r} ${y}L${x} ${y + 1.4 * r}L${x - 1.4 * r} ${y}Z`}
+                fill={fill}
+                stroke="var(--surface)"
+                strokeWidth={1.5 * s}
+                strokeLinejoin="round"
+              />
             ) : (
               <rect
                 x={x - r}

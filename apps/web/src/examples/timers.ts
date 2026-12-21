@@ -30,8 +30,8 @@ function astable(
     .add(rB, "resistor", [x - 140, y + 20], { rot: 1, params: { ohms: rb } })
     .add(cT, "capacitor", [x - 80, y + 140], { rot: 1, params: { farads: c } })
     .wire(`${rA}.1`, [x - 140, top])
-    .wire(`${u}.reset`, [x - 20, top])
-    .wire(`${u}.vcc`, [x + 20, top])
+    .wire(`${u}.reset`, [x - 60, top])
+    .wire(`${u}.vcc`, [x, top])
     .ground(`${u}.gnd`)
     .wire(`${rA}.2`, `${rB}.1`)
     .wire(`${rB}.1`, `${u}.dis`)
@@ -49,8 +49,8 @@ function astable(
 /** Where the supply rail at `top` meets astable `U<n>` at `at`, left to right: RA<n>, RESET, VCC. */
 const rail = ([x, y]: Pt, top = y - 160): Pt[] => [
   [x - 140, top],
-  [x - 20, top],
-  [x + 20, top],
+  [x - 60, top],
+  [x, top],
 ];
 
 export const TIMERS: Example[] = [
@@ -77,9 +77,9 @@ export const TIMERS: Example[] = [
         .add("C2", "capacitor", [500, 320], { rot: 1, params: { farads: 10e-9 } })
         .add("R3", "resistor", [560, 240], { params: { ohms: 470 } })
         .add("D1", "led", [640, 300], { rot: 1, model: "Red" })
-        .wire("V1.1", [160, 100], "RA.1", [380, 100], [420, 100])
-        .wire("U1.reset", [380, 100])
-        .wire("U1.vcc", [420, 100])
+        .wire("V1.1", [160, 100], "RA.1", [340, 100], [400, 100])
+        .wire("U1.reset", [340, 100])
+        .wire("U1.vcc", [400, 100])
         .ground("V1.2")
         .wire("RA.2", "RB.1")
         .wire("RB.1", "U1.dis")
@@ -160,9 +160,9 @@ export const TIMERS: Example[] = [
         .add("C2", "capacitor", [500, 320], { rot: 1, params: { farads: 10e-9 } })
         .add("R3", "resistor", [560, 240], { params: { ohms: 470 } })
         .add("D1", "led", [640, 300], { rot: 1, model: "Red" })
-        .wire("V1.1", [80, 100], "R2.1", "RT.1", [380, 100], [420, 100])
-        .wire("U1.reset", [380, 100])
-        .wire("U1.vcc", [420, 100])
+        .wire("V1.1", [80, 100], "R2.1", "RT.1", [340, 100], [400, 100])
+        .wire("U1.reset", [340, 100])
+        .wire("U1.vcc", [400, 100])
         .ground("V1.2")
         .wire("RT.2", "C1.1")
         .ground("C1.2")
@@ -376,40 +376,57 @@ export const TIMERS: Example[] = [
       "The 555 switches Q1, which drives the relay coil; D1 absorbs the coil's spike.",
       "The changeover contact lights D2 and D3 in turn.",
     ],
-    build: () => {
-      const s = new Sketch("relay-flasher-555.mcusim")
-        .add("V1", "dcVoltage", [160, 280], { params: { volts: 12 } })
-        .add("K1", "relay", [760, 160], { rot: 2 })
-        .add("D1", "diode", [860, 160], { rot: 3, model: "1N4148" })
-        .add("R4", "resistor", [600, 260], { rot: 1, params: { ohms: 1e3 } })
-        .add("D2", "led", [600, 340], { rot: 1, model: "Green" })
-        .add("R5", "resistor", [720, 260], { rot: 1, params: { ohms: 1e3 } })
-        .add("D3", "led", [720, 340], { rot: 1, model: "Red" })
-        .add("R3", "resistor", [620, 460], { params: { ohms: 1e3 } })
-        .add("Q1", "npn", [780, 460], { model: "2N2222A" })
-        .ground("V1.2");
-      // The relay is turned half a turn so its common contact faces the rail and its contacts
-      // hang down to the LEDs; the coil is not polarised, so coil 2 takes the supply.
-      return astable(s, 1, [400, 260], 10e3, 68e3, 10e-6, { cap: "cap" })
-        .wire("V1.1", [160, 100], ...rail([400, 260]), [700, 100], [800, 100], [860, 100])
-        .wire("K1.common", [700, 100])
-        .wire("K1.coil 2", [800, 100])
-        .wire("D1.cathode", [860, 100])
-        .wire("D1.anode", [860, 200], "K1.coil 1")
-        .wire("K1.coil 1", "Q1.collector")
-        .wire("U1.out", [560, 240], [560, 460], "R3.1")
-        .wire("R3.2", "Q1.base")
-        .ground("Q1.emitter")
-        .wire("K1.NO", [680, 220], [600, 220], "R4.1")
-        .wire("R4.2", "D2.anode")
-        .ground("D2.cathode")
-        .wire("K1.NC", "R5.1")
-        .wire("R5.2", "D3.anode")
-        .ground("D3.cathode")
-        .label([800, 300], "coil", 0)
+    // One band under the supply rail, left to right: supply, 555, driver, relay, LEDs. The LEDs
+    // hang from the rail and the relay's contacts take one of them to ground.
+    build: () =>
+      new Sketch("relay-flasher-555.mcusim")
+        .add("V1", "dcVoltage", [120, 180], { params: { volts: 12 } })
+        .add("RA1", "resistor", [240, 120], { rot: 1, params: { ohms: 10e3 } })
+        .add("RB1", "resistor", [240, 240], { rot: 1, params: { ohms: 68e3 } })
+        .add("C1", "capacitor", [240, 340], { rot: 1, params: { farads: 10e-6 } })
+        .add("U1", "timer555", [400, 220], { model: "NE555" })
+        .add("CC1", "capacitor", [500, 280], { rot: 1, params: { farads: 10e-9 } })
+        .add("R3", "resistor", [580, 200], { params: { ohms: 1e3 } })
+        .add("Q1", "npn", [680, 260], { model: "2N2222A" })
+        .add("D1", "diode", [700, 120], { rot: 3, model: "1N4148" })
+        .add("K1", "relay", [780, 260])
+        .add("R4", "resistor", [880, 120], { rot: 1, params: { ohms: 1e3 } })
+        .add("D2", "led", [880, 200], { rot: 1, model: "Green" })
+        .add("R5", "resistor", [980, 120], { rot: 1, params: { ohms: 1e3 } })
+        .add("D3", "led", [980, 200], { rot: 1, model: "Red" })
+        .wire("V1.1", [120, 80], "RA1.1", [340, 80], [400, 80], "D1.cathode", [800, 80], "R4.1", "R5.1")
+        .wire("V1.2", [120, 240])
+        .ground([120, 240])
+        // Timing: RA1 and RB1 charge C1, DIS empties it through RB1.
+        .wire("RA1.2", "RB1.1", "U1.dis")
+        .wire("RB1.2", "C1.1")
+        .wire("RB1.2", [300, 280], [300, 240], [300, 220], "U1.thr")
+        .wire([300, 240], "U1.trig")
+        .wire("C1.2", [240, 400])
+        .ground([240, 400])
+        .wire([340, 80], "U1.reset")
+        .wire([400, 80], "U1.vcc")
+        .wire("U1.gnd", [400, 320])
+        .ground([400, 320])
+        .wire("U1.ctrl", "CC1.1")
+        .wire("CC1.2", [500, 340])
+        .ground([500, 340])
+        // Driver: Q1 pulls the coil down, D1 catches its kick.
+        .wire("U1.out", "R3.1")
+        .wire("R3.2", [620, 260], "Q1.base")
+        .wire("Q1.emitter", [700, 320])
+        .ground([700, 320])
+        .wire("D1.anode", "Q1.collector")
+        .wire("D1.anode", [760, 160], "K1.coil 1")
+        .wire([800, 80], "K1.coil 2")
+        .wire("K1.common", [780, 320])
+        .ground([780, 320])
+        .wire("K1.NO", [800, 320], [880, 320], "D2.cathode")
+        .wire("K1.NC", [760, 360], [980, 360], "D3.cathode")
+        .label("RB1.2", "cap", 2)
+        .label([700, 200], "coil", 2)
         .probes("cap", "coil")
         .settings({ speed: 1, window: 3 })
-        .done();
-    },
+        .done(),
   },
 ];

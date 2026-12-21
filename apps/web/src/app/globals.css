@@ -76,6 +76,7 @@
   --trace-5: #a16207;
   /* Logic analyzer channels and their square probe markers. */
   --probe-logic: #0f766e;
+  --probe-serial: #a21caf;
 }
 
 .dark {
@@ -117,6 +118,7 @@
   --trace-4: #f472b6;
   --trace-5: #facc15;
   --probe-logic: #2dd4bf;
+  --probe-serial: #f0abfc;
 }
 
 /* A selected or hovered canvas item (part, net label, wire, note; `MARKED` in parts/symbols.tsx):

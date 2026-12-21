@@ -3,33 +3,21 @@
  * Add an example here and its simulation check in `tests/mixed.sim.test.ts`.
  */
 import type { Example } from "./types";
-import { Sketch } from "./build";
+import type { Pt } from "@/editor/geometry";
+import { Sketch, type At } from "./build";
 import { resistorRows } from "./kit";
 
 /** A 5 V supply V1 at `at`, its − pin grounded; the caller wires its + pin. */
 const source = (s: Sketch, at: [number, number]) =>
   s.add("V1", "dcVoltage", at, { params: { volts: 5 } }).ground("V1.2");
 
-/** A 5 V supply on net "vcc", for the example that keeps supply labels. */
-const vcc = (s: Sketch, at: [number, number]) => source(s, at).label("V1.1", "vcc");
-
 /**
  * A chain of equal resistors standing at `x` from `top` down, each one's lower
- * pin on the next one's upper pin, ground at the bottom; with `vcc`, net "vcc" on top
- * (else the caller wires the top).
+ * pin on the next one's upper pin, ground at the bottom; the caller wires the top.
  */
-function chain(
-  s: Sketch,
-  prefix: string,
-  x: number,
-  top: number,
-  n: number,
-  ohms: number,
-  vcc = true,
-): Sketch {
+function chain(s: Sketch, prefix: string, x: number, top: number, n: number, ohms: number): Sketch {
   for (let j = 0; j < n; j++)
     s.add(`${prefix}${j + 1}`, "resistor", [x, top + 40 + 80 * j], { rot: 1, params: { ohms } });
-  if (vcc) s.label(`${prefix}1.1`, "vcc");
   return s.ground(`${prefix}${n}.2`);
 }
 
@@ -215,7 +203,7 @@ export const MIXED_SIGNAL: Example[] = [
         .wire([400, 80], [480, 80], "D1.anode")
         .ground("RV1.end 2")
         .wire("RV1.wiper", [200, 160], [200, 220], "U1.in −")
-        .label([200, 220], "level", 2)
+        .label([200, 180], "level", 0)
         .wire("FG1.out", [160, 260], "U1.in +")
         .label([160, 260], "tri", 2)
         .ground("FG1.com")
@@ -286,38 +274,50 @@ export const MIXED_SIGNAL: Example[] = [
     ],
     supplyLabels: "ten comparators each with their own supply pins",
     build: () => {
-      const s = chain(vcc(new Sketch("led-bar-graph.mcusim"), [80, 400]), "RD", 200, 60, 11, 1e3)
-        .add("RV1", "potentiometer", [80, 200], { rot: 1 })
-        .add("BAR1", "ledBar", [1000, 400], { model: "Red" })
-        .label("RV1.end 1", "vcc")
-        .ground("RV1.end 2")
-        .label("RV1.wiper", "vin");
-      for (let k = 1; k <= 10; k++) {
-        // Threshold k is the tap k resistors up from the bottom of the chain.
-        s.label(`RD${11 - k}.2`, `t${k}`, 0);
-        const at: [number, number] = [k <= 5 ? 360 : 600, 160 + 160 * ((k - 1) % 5)];
-        s.add(`U${k}`, "comparator", at, { model: "LM339" }).nets(`U${k}`, [
-          `t${k}`,
-          "vin",
-          `o${k}`,
-          "vcc",
-          "0",
-        ]);
-        // Segment 1 is drawn at the top, so the highest threshold drives it.
-        s.label(`BAR1.K${k}`, `o${11 - k}`, 0);
+      const s = source(new Sketch("led-bar-graph.mcusim"), [40, 140])
+        .add("RV1", "potentiometer", [220, 120], { rot: 1 })
+        .add("BAR1", "ledBar", [1020, 700], { model: "Red" })
+        .wire("V1.1", [40, 40], [120, 40], [220, 40], "RV1.end 1")
+        .label([80, 40], "vcc", 3)
+        .ground("RV1.end 2");
+      // The divider down x = 120, tap k (k steps up) level with comparator k's + input; the
+      // potentiometer's voltage runs down x = 300 to every − input.
+      const tap = (k: number) => 260 + 120 * (10 - k);
+      const inputs: Pt[] = [];
+      let above: At = [120, 40];
+      for (let j = 1; j <= 11; j++) {
+        s.add(`RD${j}`, "resistor", [120, tap(11 - j) - 60], { rot: 1, params: { ohms: 1e3 } }).wire(
+          above,
+          `RD${j}.1`,
+        );
+        above = `RD${j}.2`;
       }
+      s.ground("RD11.2");
+      for (let k = 10; k >= 1; k--) {
+        s.add(`U${k}`, "comparator", [420, tap(k) - 20], { model: "LM339" })
+          .wire(`RD${11 - k}.2`, [120, tap(k)], `U${k}.in +`)
+          .label(`U${k}.V+`, "vcc", 2)
+          .ground(`U${k}.V−`)
+          .label(`U${k}.out`, `o${k}`)
+          // Segment 1 is drawn at the top, so the highest threshold drives it.
+          .label(`BAR1.K${11 - k}`, `o${k}`, 0);
+        const [, y] = s.pin(`U${k}.in −`);
+        inputs.push([300, y]);
+        s.wire([300, y], `U${k}.in −`);
+      }
+      s.wire("RV1.wiper", [300, 120], ...inputs).label([300, 180], "vin", 0);
       const segments = Array.from({ length: 10 }, (_, k) => k + 1);
       const bar = segments.map((k) => `BAR1.A${k}`);
       resistorRows(
         s,
         segments.map((k) => `R${k}`),
         470,
-        720,
+        740,
         bar,
-        780,
+        800,
       );
       return s
-        .label([720, s.pin("R1.1")[1]], "vcc", 3)
+        .label([740, s.pin("R1.1")[1]], "vcc", 3)
         .probes("vin")
         .done();
     },
@@ -336,15 +336,7 @@ export const MIXED_SIGNAL: Example[] = [
       "Close one switch at a time: S2 is closed, so the meter reads 2 V.",
     ],
     build: () => {
-      const s = chain(
-        source(new Sketch("analog-switch-selector.mcusim"), [40, 300]),
-        "RD",
-        120,
-        100,
-        5,
-        1e3,
-        false,
-      )
+      const s = chain(source(new Sketch("analog-switch-selector.mcusim"), [40, 300]), "RD", 120, 100, 5, 1e3)
         .add("U1", "chip", [900, 260], { model: "CD4066" })
         .add("VM1", "voltmeter", [1060, 280], { rot: 1 })
         .bus(
@@ -395,16 +387,17 @@ export const MIXED_SIGNAL: Example[] = [
     build: () =>
       source(new Sketch("adc-dac.mcusim"), [40, 240])
         .add("RV1", "potentiometer", [120, 240], { rot: 1, params: { position: 0.37 } })
-        .add("CLK1", "clock", [160, 340], { params: { freq: 100e3 } })
-        .add("ADC1", "adc", [340, 240])
-        .add("DAC1", "dac", [520, 240])
-        .add("VM1", "voltmeter", [640, 280], { rot: 1 })
-        .add("VM2", "voltmeter", [760, 280], { rot: 1 })
+        .add("CLK1", "clock", [300, 420], { params: { freq: 100e3 } })
+        .add("ADC1", "adc", [460, 240])
+        .add("DAC1", "dac", [640, 240])
+        .add("VM1", "voltmeter", [760, 280], { rot: 1 })
+        .add("VM2", "voltmeter", [240, 280], { rot: 1 })
         .wire("V1.1", [40, 160], [120, 160], "RV1.end 1")
         .ground("RV1.end 2")
-        .wire("RV1.wiper", "ADC1.VIN")
-        .label([240, 240], "vin", 3)
-        .wire("CLK1.out", [260, 340], [260, 260], "ADC1.CLK")
+        .wire("RV1.wiper", [240, 240], "ADC1.VIN")
+        .wire([240, 240], "VM2.1")
+        .label([320, 240], "vin", 3)
+        .wire("CLK1.out", [360, 420], [360, 260], "ADC1.CLK")
         .wire("ADC1.D0", "DAC1.D0")
         .wire("ADC1.D1", "DAC1.D1")
         .wire("ADC1.D2", "DAC1.D2")
@@ -414,9 +407,8 @@ export const MIXED_SIGNAL: Example[] = [
         .wire("ADC1.D6", "DAC1.D6")
         .wire("ADC1.D7", "DAC1.D7")
         .wire("DAC1.OUT", "VM1.1")
-        .label([600, 240], "out", 3)
+        .label([720, 240], "out", 3)
         .ground("VM1.2")
-        .label("VM2.1", "vin")
         .ground("VM2.2")
         .probes("vin", "out")
         .done(),

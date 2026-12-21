@@ -71,6 +71,7 @@ export const fuse: PartDef = {
       { kind: "resistor", id: `${p.id}:Rh`, a: x, b: h, ohms: 1e3 },
     ];
   },
+  currentElement: "I",
   // Pin currents from the sensing source; a third value, 1 once blown, is for the symbol.
   pinCurrents: (p, dev) => {
     const sense = dev[`${p.id}:I`];

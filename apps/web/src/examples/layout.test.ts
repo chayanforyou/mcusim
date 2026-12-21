@@ -2,10 +2,12 @@
  * Example layouts keep every text readable: no part's id or value, no net label's
  * name and no text note (the example's title included) overlaps another text, a wire,
  * a net-label flag or another part's drawing (pin rings and leads included).
+ * Net-label flags stand off the wires, and probe markers off the flags.
  * Text extents are the `GLYPH` estimate of `outline.tsx`, not measured from a
  * rendered page; touching is allowed (`SLACK`).
  */
 import { describe, expect, it } from "vitest";
+import { eq, onSegmentInterior } from "@/editor/geometry";
 import type { Schematic } from "@/editor/model";
 import { textBox as noteBox } from "@/editor/notes";
 import { crosses, hits, inkOf, shapeHits, shrink, type Shape } from "@/parts/ink";
@@ -13,7 +15,8 @@ import type { Box } from "@/parts/outline";
 import { netFlag } from "@/parts/netFlag";
 import { designatorAt, designatorBoxes } from "@/parts/symbols";
 import { connectivity, pinPositions } from "@/editor/netlist";
-import { markerBox, probeKeys, probeMarkers } from "@/editor/probes";
+import { probeKeys } from "@/editor/probeRefs";
+import { markerBox, probeMarkers } from "@/editor/probes";
 import { CHANNELS, MAX_TRACES } from "@/components/scope/Scope";
 import { EXAMPLES } from "./index";
 import { TITLE } from "./title";
@@ -73,6 +76,31 @@ export function layoutClashes(s: Schematic): string[] {
   return [...out];
 }
 
+/** Net-label flags that sit on a wire (not at its free end), or that a wire, part or probe marker touches. */
+export function flagClashes(s: Schematic): string[] {
+  const markers = openingMarkers(s).map((m) => ({ name: `marker ${m.label}`, box: markerBox(m.at) }));
+  const ink = s.parts.map((q) => [q.id, inkOf(q)] as const);
+  return s.parts
+    .filter((p) => p.kind === "label")
+    .flatMap((p) => {
+      const name = `${p.id} "${p.text}"`;
+      // The flag without its tip, which meets the wire.
+      const pts = netFlag(p).outline.slice(1);
+      const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+      const box = shrink([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], SLACK);
+      const ends = s.wires.filter((w) => eq(p.at, w.a) || eq(p.at, w.b));
+      const through = s.wires.some((w) => onSegmentInterior(p.at, w.a, w.b));
+      return [
+        ...(through || ends.length > 1 ? [`${name} on a wire`] : []),
+        ...s.wires.filter((w) => crosses(w.a, w.b, box)).map((w) => `${name} / wire ${w.id}`),
+        ...ink
+          .filter(([id, shapes]) => id !== p.id && shapes.some((sh) => shapeHits(sh, box)))
+          .map(([id]) => `${name} / ${id}`),
+        ...markers.filter((m) => hits(m.box, box)).map((m) => `${name} / ${m.name}`),
+      ];
+    });
+}
+
 /** The scope and logic markers a document shows when it opens (`Workbench`). */
 export function openingMarkers(s: Schematic) {
   const conn = connectivity(s);
@@ -90,6 +118,9 @@ export function openingMarkers(s: Schematic) {
 describe.each(EXAMPLES.map((e) => [e.id, e] as const))("example %s", (_, e) => {
   it("keeps every text clear of other texts, wires and drawings", () => {
     expect(layoutClashes(e.build())).toEqual([]);
+  });
+  it("keeps net-label flags off wires, parts and probe markers", () => {
+    expect(flagClashes(e.build())).toEqual([]);
   });
 });
 

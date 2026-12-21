@@ -93,13 +93,12 @@ import {
   type PartKind,
 } from "./registry";
 import { PATTERN_PINS } from "./pattern";
-import { TERMINAL_PINS } from "./terminal";
 import { darlingtonType, OPTO_PINS, optoType, SSR_PINS, ulnPins, ulnType } from "./discrete";
 import { PIC_DEVICES } from "./picDevices";
 
 const leads = (gap: number) => `M-40 0H${-gap}M${gap} 0H40`;
 /** Resistor body: leads and a zigzag between x = ±24. */
-const ZIGZAG = `M-40 0H-24l2 -7${"l4 14l4 -14".repeat(5)}l4 14l2 -7H40`;
+const ZIGZAG = `M-40 0H-24l4 -7${"l8 14l8 -14".repeat(2)}l8 14l4 -7H40`;
 
 /** Filled arrow head with its tip at `tip`, pointing along the unit vector `d`. */
 function arrowHead(tip: Pt, d: Pt, len = 7, half = 4) {
@@ -109,7 +108,7 @@ function arrowHead(tip: Pt, d: Pt, len = 7, half = 4) {
 }
 
 /** Unit vector of the BJT emitter lead, from the base bar outwards. */
-const EMITTER: Pt = [28 / Math.hypot(28, 17), 17 / Math.hypot(28, 17)];
+const EMITTER: Pt = [28 / Math.hypot(28, 14), 14 / Math.hypot(28, 14)];
 
 const DIODE = (
   <>
@@ -151,6 +150,8 @@ export interface SymbolState {
   screen?: Screen;
   /** A meter's reading (V or A), null before there is data. */
   reading?: number | null;
+  /** The run is paused: moving drawings stand still. */
+  paused?: boolean;
 }
 
 /** LED light: full brightness at this forward current. */
@@ -484,7 +485,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
             style={glow > 0 ? { fill: ledColor(part), fillOpacity: litFill(glow) } : undefined}
             data-lit={glow > 0 || undefined}
           />
-          <path d="M12 -11V11M2 -15L10 -23M6 -23H10V-19M12 -12L20 -20M16 -20H20V-16" />
+          <path d="M12 -11V11M0 -14L5 -22M0 -22H5V-17M8 -14L13 -22M8 -22H13V-17" />
         </>
       );
     }
@@ -492,14 +493,13 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     case "pnp":
       return (
         <>
-          <path d="M-40 0H-8M-8 -7L20 -24V-40M-8 7L20 24V40" />
-          <path d="M-8 -14V14" strokeWidth={3} strokeLinecap="butt" />
+          <path d="M-40 0H-8M-8 -15V15M-8 -6L20 -20V-40M-8 6L20 20V40" />
           <path
             className="fill-current"
             d={
               kind === "npn"
-                ? arrowHead([14.4, 20.6], EMITTER)
-                : arrowHead([1.8, 12.95], [-EMITTER[0], -EMITTER[1]])
+                ? arrowHead([16, 18], EMITTER, 11, 5)
+                : arrowHead([-4, 8], [-EMITTER[0], -EMITTER[1]], 11, 5)
             }
           />
         </>
@@ -565,13 +565,13 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
         <>
           <Leads
             pins={[
+              [-60, -40],
               [-60, -20],
               [-60, 0],
               [-60, 20],
               [60, -20],
               [60, 20],
-              [-20, -80],
-              [20, -80],
+              [0, -80],
               [0, 80],
             ]}
             to={[0, 0]}
@@ -579,6 +579,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
           <rect x={-40} y={-60} width={80} height={120} rx={2} className="fill-panel" />
           {(
             [
+              ["RST", -40],
               ["DIS", -20],
               ["THR", 0],
               ["TRIG", 20],
@@ -598,10 +599,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
               {n}
             </PinName>
           ))}
-          <PinName x={-20} y={-60 + PIN.gap + PIN.name / 2}>
-            RST
-          </PinName>
-          <PinName x={20} y={-60 + PIN.gap + PIN.name / 2}>
+          <PinName x={0} y={-60 + PIN.gap + PIN.name / 2}>
             VCC
           </PinName>
           <PinName x={0} y={60 - PIN.gap - PIN.name / 2}>
@@ -711,18 +709,16 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
       const on = i !== undefined && Math.abs(i) > (ion + ioff) / 2;
       return (
         <>
-          <path d="M-40 -40V-16M-40 16V40M60 40V20M40 -40V-20M80 -40V-20" />
-          <rect x={-52} y={-16} width={24} height={32} rx={2} className="fill-panel" />
-          <path d="M-46 -16L-34 16" />
-          <path d="M-28 0H48" strokeDasharray="4 4" strokeWidth={1.5} />
-          <Dots
-            at={[
-              [60, 20],
-              [40, -20],
-              [80, -20],
-            ]}
-          />
-          <path d={on ? "M60 20L79 -18" : "M60 20L41 -18"} />
+          <path d="M-20 -40V-20H-10M20 -40V-20H10M-20 40V6H-11M20 40V6H11M0 40V25" />
+          <rect x={-10} y={-28} width={20} height={16} className="fill-panel" />
+          <path d="M0 -12V16" strokeDasharray="5 4" />
+          <path d={on ? "M0 25L10 6" : "M0 25L-10 6"} />
+          <Tag x={-24} y={34} anchor="end">
+            NC
+          </Tag>
+          <Tag x={24} y={34} anchor="start">
+            NO
+          </Tag>
         </>
       );
     }
@@ -847,24 +843,6 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
         <ChipBox pins={ESP32_PORTS} title="ESP32-WROOM-32" />
       ) : (
         <ChipBox pins={ESP32_WROOM_PACKAGE} title="ESP32-WROOM-32" dip />
-      );
-    case "terminal":
-      // A small console: pin names on the left, a screen with a prompt.
-      return (
-        <>
-          <Leads pins={TERMINAL_PINS.map((_, k): Pt => [-60, -30 + 20 * k])} to={[0, 0]} horizontal />
-          <rect x={-40} y={-44} width={100} height={88} rx={6} className="fill-panel" />
-          {TERMINAL_PINS.map((n, k) => (
-            <PinName key={n} x={-40 + PIN.gap} y={-30 + 20 * k} anchor="start">
-              {n}
-            </PinName>
-          ))}
-          <rect x={-8} y={-34} width={60} height={50} rx={3} strokeWidth={1.2} />
-          <text x={-3} y={-22} fontSize={8} stroke="none" className="fill-current font-mono select-none">
-            {">_"}
-          </text>
-          <path d="M-8 26H52M-8 34H52" strokeWidth={1} />
-        </>
       );
     case "freqCounter": {
       const r = state.reading;
@@ -1051,7 +1029,7 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     case "glcd":
       return <GlcdArt part={part} screen={state.screen} backlight={state.currents?.[18] ?? 0} />;
     case "dcMotor":
-      return <DcMotorArt speed={state.currents?.[2]} rot={part?.rot ?? 0} />;
+      return <DcMotorArt speed={state.currents?.[2]} paused={state.paused} rot={part?.rot ?? 0} />;
     case "servo":
       return <ServoArt part={part} angle={state.currents?.[3]} />;
     case "stepper":
@@ -1242,23 +1220,22 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
   vccs: [44, -4],
   spdt: [-24, -30],
   potentiometer: [-12, -28, "end"],
-  relay: [-30, -56],
+  relay: [28, -14],
   sevenSeg: [-40, -124],
   ledMatrix: [-80, -124],
   wattmeter: [48, -40],
   max7219: [60, -146],
   lm35: [24, -12],
-  hcsr04: [184, -120],
-  dht: [64, -60],
-  pir: [36, -50],
-  gasSensor: [36, -54],
+  hcsr04: [112, -80],
+  dht: [42, -56],
+  pir: [38, -50],
+  gasSensor: [38, -54],
   rgbLed: [24, -26],
   ledBar: [-20, -136],
   tl431: [18, -22],
   tristate: [-20, -42],
-  servo: [20, -54],
+  servo: [20, -36],
   stepper: [-24, -88],
-  terminal: [-40, -64],
   clock: [-20, -36],
   aswitch: [12, 28],
   freqCounter: [-40, -32],
@@ -1364,7 +1341,7 @@ export const LEADED = new Set<PartKind>([
     "esp12f",
     "esp32wroom",
   ] as const),
-  ...(["dspic30f2010", "dspic30f4013", "picmid", "tlp250", "uln", "opto", "terminal", "patternGen"] as const),
+  ...(["dspic30f2010", "dspic30f4013", "picmid", "tlp250", "uln", "opto", "patternGen"] as const),
   ...([
     "max7219",
     "tft",
@@ -1427,7 +1404,7 @@ const TWO_PIN_HALF: Partial<Record<PartKind, number>> = {
   bVoltage: 20,
   bCurrent: 20,
   solar: 40,
-  soilProbe: 20,
+  soilProbe: 40,
 };
 const twoPinHalf = (kind: PartKind) => TWO_PIN_HALF[kind] ?? 14;
 
@@ -1670,7 +1647,6 @@ function bodyBounds(kind: PartKind, part?: Part): [number, number, number, numbe
     return sensorBounds(kind, part);
   if (kind === "servo") return servoBounds(part);
   if (kind === "stepper") return STEPPER_BOUNDS;
-  if (kind === "terminal") return [-60, -44, 60, 44];
   if (kind === "patternGen") return chipBoxBounds(PATTERN_PINS);
   if (kind === "tlp250") return chipBoxBounds(TLP250_PINS);
   return null;

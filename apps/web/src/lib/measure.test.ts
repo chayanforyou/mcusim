@@ -32,6 +32,20 @@ describe("measure", () => {
     expect(m.freq).toBeCloseTo(1, 2);
   });
 
+  it("a steady level with solver noise on it has no frequency, small real ripple does", () => {
+    const wave = (level: number, size: number) =>
+      sampled((x) => level + size * Math.sin(2 * Math.PI * 50 * x), 0.1, 20000);
+    const freq = (level: number, size: number, floor?: number) => {
+      const { t, v } = wave(level, size);
+      return measure(t, v, floor)!.freq;
+    };
+    expect(freq(12, 1e-7)).toBeNull();
+    expect(freq(12, 1e-3)).toBeCloseTo(50, 2);
+    // Around zero only the caller's floor tells noise from a small signal.
+    expect(freq(0, 1e-10, 1e-9)).toBeNull();
+    expect(freq(0, 1e-8, 1e-9)).toBeCloseTo(50, 2);
+  });
+
   it("handles flat, single and missing data", () => {
     expect(measure([0, 1], [2, 2])).toEqual({ min: 2, max: 2, avg: 2, rms: 2, freq: null });
     expect(measure([0], [-3])).toEqual({ min: -3, max: -3, avg: -3, rms: 3, freq: null });

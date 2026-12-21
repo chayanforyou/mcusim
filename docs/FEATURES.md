@@ -12,10 +12,11 @@ matching parts, its subcircuits as Subcircuit parts. Parts come with model prese
 2N3904, 2N7000, LM358, TL072, NE555, 7805, ...) whose parameters can be changed per part; LEDs
 light up with their current. The editor places, moves, rotates and wires parts, names nets with
 labels, has undo/redo, autosaves to the browser (IndexedDB) and opens/saves JSON files. Run
-simulates in real time (pause, speed), colours wires by voltage and animates current. The probe
-tool (`P`) adds net voltages and part currents to the scope's four channels A–D, each with its
+simulates in real time (pause, speed), colours wires by voltage and animates current. The scope
+probe (`P`) adds net voltages and part currents to the scope's four channels A–D, each with its
 colour and a round lettered marker on the canvas (hold, zoom, cursors, measurements, pop-out
-window; per-channel volts/div, offset and AC/DC, and a trigger, saved with the circuit). Edits during a run restart it from t = 0, except operating a part: push
+window; per-channel volts/div, offset and AC/DC, and a trigger, saved with the circuit). Edits during a run restart it from t = 0
+(a paused run stays paused), except operating a part: push
 buttons (hold), switches and changeovers (click) and potentiometers (drag) act on the running
 simulation. Digital parts run event-driven next to the analog solver with bridged pins: gates,
 74HC/HCT and CD4000 chips (latches, flip-flops, counters, decoders, shift register, 7-segment
@@ -27,6 +28,9 @@ its D13 LED) runs Intel HEX firmware cycle by cycle at 16 MHz: AVR CPU, GPIO wit
 external and pin-change interrupts, timers 0/1/2 (PWM, CTC, input capture), ADC, USART, SPI,
 TWI (I²C), EEPROM, watchdog and sleep. Its pins are part of the circuit (LEDs, buttons, pots,
 other chips, a second MCU); the Serial tab shows each MCU's USART output and sends typed text.
+The serial probe (`U`) puts any wire or pin there too, a software UART's included: choose its baud rate
+(8N1) and, to type back, the net to send on. All probes are saved with the circuit and stay on their wire
+when parts are deleted or renamed.
 Load firmware from the part's properties (Load HEX…); from the Arduino IDE, Sketch → Export
 Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F2010 / 30F4013
 (CPU, Timer1, ADC, motor-control PWM, EEPROM, ports) and eleven PIC12F / PIC16F mid-range devices
@@ -34,9 +38,9 @@ Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F201
 PWM, ADC, EEPROM, USART, interrupt-on-change, watchdog and sleep), both checked cycle by cycle
 against the MPLAB X simulator (mdb). Power and display parts for them: an HD44780 character LCD
 (16×2, 20×4; 4- and 8-bit, custom characters, busy flag) that shows the running firmware's
-text, a TLP250 gate driver and an IRF3205 MOSFET model. `examples/ips-inverter.mcusim` is the
-IPS inverter board (dsPIC30F2010, LCD, four TLP250s, IRF3205 H-bridge): open it and load the
-firmware HEX into U1. STM32 boards: the Blue Pill (STM32F103C8, Cortex-M3, 72 MHz) and the
+text, a TLP250 gate driver and an IRF3205 MOSFET model. The "IPS
+inverter" example (File → Examples) is the full board (dsPIC30F2010, LCD, four TLP250s, IRF3205
+H-bridge): open it and load the firmware HEX into U1. STM32 boards: the Blue Pill (STM32F103C8, Cortex-M3, 72 MHz) and the
 Black Pill (STM32F401CC, Cortex-M4F, 84 MHz) run ELF, BIN or HEX programs (Load program… in the
 part's properties; from PlatformIO or the Arduino STM32 core, the `firmware.elf` or `.bin`):
 clock tree and PLL, SysTick, NVIC, GPIO and EXTI, timers with PWM and capture, USART, SPI, I²C
@@ -56,7 +60,7 @@ ESP32-WROOM-32 module, with the boards' programs and settings. See `PLAN.md` for
 Displays and modules: MAX7219 LED matrix / 7-segment modules, colour TFTs on SPI (ST7789
 2.8" including 3-wire 9-bit SPI, ILI9341 2.4"/2.8"/3.2", ST7735 1.8"), 128×64 graphic LCDs
 (KS0108, ST7920 serial), DS1307 / DS3231 real-time clocks (they start at the computer's time),
-DC motors (130, TT gear motor, RS-385), SG90 / MG996R servos, the 28BYJ-48 stepper and HUB75
+DC motors (130, TT gear motor, RS-385; the rotor turns with the speed, either way), SG90 / MG996R servos, the 28BYJ-48 stepper and HUB75
 RGB LED panels. Each is drawn at its real size and shows what the firmware sends it. Sensors
 (LM35, NTC, LDR, HC-SR04, DHT11/DHT22) and solar panels have a slider for what they sense:
 drag the part while the circuit runs.
@@ -71,12 +75,12 @@ place it with its model. Drivers: Darlington transistors, ULN2003A/ULN2803A and 
 
 Instruments (palette, "Instruments"): a function generator whose panel changes the waveform,
 frequency and levels while the circuit runs; a voltmeter and ammeter (DC average or AC true RMS)
-and a frequency counter that show their reading on the part; a virtual terminal (any
-UART pins), a pattern generator and a wattmeter, wired like real ones. Signals are watched with
-the dock's Scope and Logic tabs (above); files saved with the former oscilloscope and logic
-analyser parts open with their channels and settings there. Each instrument has a tab in the
-bottom dock; on a desktop it can pop out into a floating window, also by itself on Run. See
-`docs/INSTRUMENTS_PLAN.md`.
+and a frequency counter that show their reading on the part; a pattern generator and a
+wattmeter, wired like real ones. Signals are watched with the dock's Scope, Logic and Serial
+tabs (above); files saved with the former oscilloscope and logic analyser parts open with their
+channels and settings there, and files with the former virtual terminal open without it. Each
+instrument has a tab in the bottom dock; on a desktop it can pop out into a floating window,
+also by itself on Run. See `docs/INSTRUMENTS_PLAN.md`.
 
 Click a wire to select all of it up to its next connections, then drag its handles: a middle one
 moves that piece, a corner moves both pieces at it, an end can be taken to another pin. Wires follow
@@ -85,10 +89,11 @@ a part that moves and stay connected.
 The scope and logic analyzer lay themselves out by the size of their window: in a small floating one
 the plot takes the room and the Measurements button shows the numbers.
 
-Editor: `V` select, `W` wire, `L` net label, `P` probe, `R` rotate (also while placing a part),
-`Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
+Editor: `V` select, `W` wire, `L` net label, `P` scope probe, `Shift+P` logic probe, `U` serial probe, `R` rotate
+(also while placing a part), `Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
 `Ctrl+Shift+Z` undo/redo, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D` copy, cut, paste, duplicate,
 `Ctrl+A` select all, `Shift+click` add to selection; `?` lists every shortcut (⌘ works for Ctrl).
+A picked part stays in hand: every click places one, until `Esc` or another pick.
 Drag on empty canvas to box-select; pan with `Space`+drag, right- or middle-drag, or one finger on
 touch; wheel or pinch to zoom. Two tool panels float over the canvas, Wiring
 and Drawing, at its top right: drag the title bar to move one, pull its left or right side to lay its tools out in one

@@ -3,7 +3,7 @@
  * Pure decisions; the DOM facts are read by the caller.
  */
 
-/** Marks a read-only text output (serial monitor, terminal, warnings) whose text can be selected. */
+/** Marks a read-only text output (serial monitor, warnings) whose text can be selected. */
 export const TEXT_OUTPUT_ATTR = "data-text-output";
 
 /** Where the page's text selection and focus are when a shortcut is pressed. */
