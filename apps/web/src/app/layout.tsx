@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { BRAND, logoSvg } from "@/lib/brand";
+import { rotateHintScript } from "@/lib/rotateHint";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -31,6 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <style dangerouslySetInnerHTML={{ __html: brandStyle }} />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script dangerouslySetInnerHTML={{ __html: rotateHintScript }} />
       </head>
       <body className="h-full overflow-hidden">{children}</body>
     </html>

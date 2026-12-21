@@ -19,6 +19,7 @@ import { formatSI } from "@/lib/units";
 import { useZoomGestures } from "./useZoomGestures";
 import { useViewHost } from "./viewHost";
 import { useSize } from "./useSize";
+import { useTheme } from "../useTheme";
 import { DockEmpty } from "../DockEmpty";
 import { IconButton } from "../ui";
 import { decimate, DIVS_X, DIVS_Y, extent, findTrigger, niceRange, niceStep, signal } from "./view";
@@ -169,7 +170,9 @@ export function Scope(p: Props) {
     };
   }, [p.buffer]);
 
-  // Redraw at once when the view changes, not only on the next chunk.
+  // Redraw at once when the view or the theme (the canvas has its colours) changes, not only on
+  // the next chunk.
+  const { dark } = useTheme();
   useEffect(() => {
     const w = canvas.current!.ownerDocument.defaultView!;
     const id = w.requestAnimationFrame(() => {
@@ -177,7 +180,7 @@ export function Scope(p: Props) {
       render(canvas.current!, w, s.buffer, s.traces, view(s));
     });
     return () => w.cancelAnimationFrame(id);
-  }, [div, win, cursors, p.traces, p.trigger]);
+  }, [div, win, cursors, p.traces, p.trigger, dark]);
 
   const zoom = (dir: 1 | -1, at = 0.5) => {
     const next = dir > 0 ? niceStep(div * 1.01) : prevStep(div);
@@ -514,7 +517,7 @@ function render(
 
   // Grid.
   ctx.lineWidth = 1;
-  ctx.strokeStyle = color("--grid");
+  ctx.strokeStyle = color("--plot-grid");
   ctx.beginPath();
   for (let i = 0; i <= DIVS_X; i++) {
     const x = Math.round(plot.x + (plot.w * i) / DIVS_X) + 0.5;

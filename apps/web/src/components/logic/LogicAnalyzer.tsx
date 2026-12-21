@@ -10,6 +10,7 @@ import { IconButton } from "../ui";
 import { useZoomGestures } from "../scope/useZoomGestures";
 import { useViewHost, ViewHost } from "../scope/viewHost";
 import { useSize } from "../scope/useSize";
+import { useTheme } from "../useTheme";
 import { GROUND_NET } from "@/editor/netlist";
 import type { Annotation } from "@/lib/decoders";
 import {
@@ -127,7 +128,8 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
     };
   }, [p.buffer]);
 
-  // Redraw at once when the view changes.
+  // Redraw at once when the view or the theme (the canvas has its colours) changes.
+  const { dark } = useTheme();
   useEffect(() => {
     const view = canvas.current!.ownerDocument.defaultView!;
     const id = view.requestAnimationFrame(() => {
@@ -137,7 +139,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
       );
     });
     return () => view.cancelAnimationFrame(id);
-  }, [perDiv, heldEnd, th, row, p.channels, p.decode]);
+  }, [perDiv, heldEnd, th, row, p.channels, p.decode, dark]);
 
   const zoom = (dir: 1 | -1, at = 0.5) => {
     const next = dir > 0 ? niceStep(perDiv * 1.01) : niceStep(perDiv / 2.6);
@@ -378,7 +380,7 @@ function render(
   const x = (t: number) => LEFT + ((t - t0) / (t1 - t0)) * width;
 
   // Time grid.
-  ctx.strokeStyle = color("--grid");
+  ctx.strokeStyle = color("--plot-grid");
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let k = 0; k <= DIVS_X; k++) {

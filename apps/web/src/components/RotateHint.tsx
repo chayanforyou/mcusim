@@ -1,32 +1,19 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-
-const KEY = "mcusim-portrait-ok";
+import { dismissRotateHint } from "@/lib/rotateHint";
 
 /**
  * On a phone held upright: a card asking to turn the phone sideways, with
- * a phone outline that turns to landscape. It hides itself in landscape
- * (CSS) and stays away for the session once dismissed.
+ * a phone outline that turns to landscape. CSS alone shows and hides it, so it
+ * is in the first paint; it stays away for the session once dismissed.
  */
 export function RotateHint() {
-  const stored = useSyncExternalStore(
-    () => () => {},
-    () => sessionStorage.getItem(KEY) === "1",
-    () => true,
-  );
-  const [dismissed, setDismissed] = useState(false);
-  if (stored || dismissed) return null;
-  const dismiss = () => {
-    sessionStorage.setItem(KEY, "1");
-    setDismissed(true);
-  };
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="rotate-title"
-      className="fixed inset-0 z-50 hidden flex-col items-center justify-center gap-5 bg-surface/95 px-8 text-center backdrop-blur-sm phone-portrait:flex"
+      className="fixed inset-0 z-50 hidden flex-col items-center justify-center gap-5 bg-surface/95 px-8 text-center backdrop-blur-sm phone-portrait:flex [.portrait-ok_&]:hidden!"
     >
       <svg viewBox="0 0 120 120" className="size-36 text-fg" aria-hidden>
         <g fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
@@ -52,7 +39,7 @@ export function RotateHint() {
       </div>
       <button
         type="button"
-        onClick={dismiss}
+        onClick={dismissRotateHint}
         className="rounded-md border border-line bg-raised px-4 py-2 text-sm text-fg hover:bg-panel"
       >
         Continue in portrait

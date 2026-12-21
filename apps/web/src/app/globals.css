@@ -48,7 +48,8 @@
   --go-fg: #ffffff;
   --signal: #0b7178; /* teal: live values */
   --danger: #b3261e;
-  --grid: #cfd4db;
+  --grid: #cfd4db; /* canvas dots */
+  --plot-grid: #e6e9ee; /* grid lines of the scope and the logic analyzer */
   --wire: #353a8c; /* deep indigo, apart from the part outlines */
   --part: #1f2430; /* part outlines and net flags */
   --faint: #8b929d; /* display window frames inside part bodies */
@@ -95,6 +96,7 @@
   --signal: #43c6c0;
   --danger: #ff7a70;
   --grid: #222a33;
+  --plot-grid: #222a33;
   --wire: #9ba3ff;
   --part: #d4d8de;
   --faint: #7d848d;

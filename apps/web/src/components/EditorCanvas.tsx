@@ -2,7 +2,16 @@
 
 import type { ShownScreen as Screen } from "@/engine/runner";
 import { Maximize, Palette, Waves, ZoomIn, ZoomOut } from "lucide-react";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { wireFlows } from "@/editor/flow";
 import { distToSegment, eq, GRID, key, onSegmentInterior, route, snapPt, type Pt } from "@/editor/geometry";
 import {
@@ -250,15 +259,18 @@ export function EditorCanvas(p: Props) {
   );
   useImperativeHandle(p.zoomRef, () => zoom, [zoom]);
 
-  // Fit whenever a different document is opened (`p.opened` changes); edits keep the user's view.
+  // Fit whenever a different document is opened (`p.opened` changes), before it is painted at the
+  // old zoom; edits keep the user's view.
   const fitted = useRef<number | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (fitted.current === p.opened) return;
     fitted.current = p.opened;
     fit();
-    // Runs after a closing dialog has handed focus back to its opener (unmount effects run first).
-    if (canvasTakesFocus(document.activeElement)) svg.current?.focus({ preventScroll: true });
   }, [fit, p.opened]);
+  // Runs after a closing dialog has handed focus back to its opener (unmount effects run first).
+  useEffect(() => {
+    if (canvasTakesFocus(document.activeElement)) svg.current?.focus({ preventScroll: true });
+  }, [p.opened]);
 
   useEffect(() => {
     const el = svg.current;

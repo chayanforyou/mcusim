@@ -10,6 +10,15 @@ Draw a circuit, press Run, and watch it work, like a free electronics lab on you
   <img src="docs/cover-light.png" alt="A 555 LED flasher running in mcusim, with the capacitor and output voltages on the scope">
 </picture>
 
+## Why mcusim
+
+Arduino boards are easy to simulate. Many other microcontrollers, such as **dsPIC**, **STC**,
+**Puya** and **WCH**, have little or no support in circuit simulators, so the only way to try
+your program is on real hardware. The main goal of mcusim is to change that: load your
+program, draw the circuit around the chip, and watch both work together.
+
+dsPIC (30F2010 and 30F4013) already runs. STC, Puya and WCH are planned and do not run yet.
+
 ## Try it in a minute
 
 1. Open [mcusim](https://chayanforyou.github.io/mcusim/). It works in the browser; there is

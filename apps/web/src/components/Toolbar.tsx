@@ -2,11 +2,12 @@
 
 import {
   BookOpen,
+  ChevronDown,
   ClipboardPaste,
   Copy,
+  FileIcon,
   FileInput,
   FilePlus,
-  FileText,
   FolderOpen,
   Gauge,
   ImageDown,
@@ -147,8 +148,8 @@ export function Toolbar(p: Props) {
     // With room for the editing buttons they sit at the left and the simulation's at the right.
     // Below that, three columns from lg up centre the run controls in the window; narrower, the
     // groups flow in a row with the run controls between.
-    <header className="relative z-30 flex h-12 items-center gap-1 border-b border-line bg-chrome px-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] roomy:flex">
-      <div className="flex min-w-0 items-center gap-1">
+    <header className="relative z-30 flex h-12 items-center gap-1 border-b max-sm:gap-0.5 border-line bg-chrome px-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] roomy:flex">
+      <div className="flex min-w-0 items-center gap-1 max-sm:gap-0.5">
         {/* Only where the palette is a drawer; on wide screens it is always shown. */}
         <IconButton
           label="Parts"
@@ -159,24 +160,26 @@ export function Toolbar(p: Props) {
         >
           <PanelLeft size={18} />
         </IconButton>
-        <Logo className="mr-2 hidden shrink-0 min-[1200px]:flex" />
-        {/* The icon opens the file menu; the name beside it is edited in place. */}
-        <div className="flex min-w-0 items-center rounded-full hover:bg-raised">
-          <Menu
-            label="File"
-            entries={fileMenu}
-            trigger={(t) => (
-              <button
-                {...t}
-                type="button"
-                aria-label="File menu"
-                title="File menu"
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <FileText size={16} />
-              </button>
-            )}
-          />
+        <Logo className="mr-4 hidden shrink-0 min-[1200px]:flex" />
+        <Menu
+          label="File"
+          entries={fileMenu}
+          className="shrink-0"
+          trigger={(t) => (
+            <button
+              {...t}
+              type="button"
+              aria-label="File menu"
+              title="File menu"
+              className="flex h-8 items-center gap-1 rounded-md bg-raised px-2.5 max-sm:px-1.5 text-muted hover:bg-line hover:text-fg focus-visible:outline-2 focus-visible:outline-accent aria-expanded:bg-accent/12 aria-expanded:text-accent-ink"
+            >
+              <FileIcon size={17} aria-hidden />
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          )}
+        />
+        {/* A run's time takes the name's place on phones held upright. */}
+        <div className={p.running ? "contents max-sm:hidden" : "contents"}>
           <FileName key={p.fileName} name={p.fileName} onRename={p.onRename} />
         </div>
         <input
@@ -193,6 +196,7 @@ export function Toolbar(p: Props) {
         <IconButton
           label="Undo (Ctrl+Z)"
           {...keyTip("undo", "Undo", mac)}
+          className="max-sm:size-8"
           onClick={p.onUndo}
           disabled={!p.canUndo}
         >
@@ -201,6 +205,7 @@ export function Toolbar(p: Props) {
         <IconButton
           label="Redo (Ctrl+Shift+Z)"
           {...keyTip("redo", "Redo", mac)}
+          className="max-sm:size-8"
           onClick={p.onRedo}
           disabled={!p.canRedo}
         >
@@ -209,13 +214,13 @@ export function Toolbar(p: Props) {
         <EditButtons {...p} />
       </div>
 
-      <div className="mx-auto flex items-center gap-1 pl-1 lg:mx-0 lg:pl-0 roomy:ml-auto">
+      <div className="mx-auto flex items-center gap-1 pl-1 max-sm:gap-0.5 lg:mx-0 lg:pl-0 roomy:ml-auto">
         <RunControls {...p} />
         <SpeedMenu run={p.run} running={p.running} onSpeed={p.onSpeed} />
         <span className="mx-1 hidden h-5 w-px bg-line roomy:block" />
       </div>
 
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex items-center justify-end gap-1 max-sm:gap-0.5">
         <div className="hidden sm:block">
           <IconButton label="Share link" onClick={p.onShare}>
             <Share2 size={17} />
@@ -288,7 +293,7 @@ function RunControls(p: Props) {
         disabled={p.engine.state !== "ready" && !p.running}
         className={`${runButton} grid text-go ${p.running ? "bg-raised" : "hover:bg-raised"}`}
       >
-        {live ? <Pause size={18} fill="currentColor" /> : <Play size={18} />}
+        {live ? <Pause size={18} /> : <Play size={18} />}
       </button>
       <button
         type="button"
@@ -310,7 +315,7 @@ function RunControls(p: Props) {
         aria-disabled={!p.running || undefined}
         className={`${runButton} grid ${p.running ? "text-danger hover:bg-raised" : "cursor-default text-muted opacity-50"}`}
       >
-        <Square size={15} fill={p.running ? "currentColor" : "none"} />
+        <Square size={15} />
       </button>
     </div>
   );
@@ -373,9 +378,9 @@ function SpeedMenu({
           aria-label="Simulation speed"
           title={title}
           // One width in every state, so starting a run moves nothing beside it.
-          className={`flex h-8 items-center justify-center gap-1.5 rounded-full bg-raised/60 px-3 font-mono text-xs whitespace-nowrap tabular-nums hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-46 ${slow ? "text-danger" : "text-fg"}`}
+          className={`flex h-8 items-center justify-center gap-1.5 rounded-full bg-raised/60 px-3 max-sm:px-1.5 font-mono text-xs whitespace-nowrap tabular-nums hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent sm:w-46 ${slow ? "text-danger" : "text-fg"}`}
         >
-          <Icon size={15} className={slow ? "" : "text-muted"} aria-hidden />
+          <Icon size={15} className={slow ? "" : "text-muted max-sm:hidden"} aria-hidden />
           {running ? (
             <>
               <span data-testid="sim-time" className="w-[7ch] text-right">
@@ -406,11 +411,14 @@ function FileName({ name, onRename }: { name: string; onRename(n: string): void 
   return (
     <input
       aria-label="File name"
+      title="Rename"
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      className="w-24 min-w-16 shrink truncate rounded-full bg-transparent px-2 py-1 font-mono text-sm text-muted outline-none hover:bg-raised focus:bg-raised focus:text-fg sm:w-40 roomy:max-xl:w-24"
+      // As wide as the name (a fixed-width font), within limits.
+      style={{ width: `calc(${text.length + 1}ch + 1rem)` }}
+      className="max-w-24 min-w-16 shrink truncate rounded-md bg-transparent px-2 py-1 font-mono text-sm text-muted outline-none hover:bg-raised focus:bg-raised focus:text-fg sm:max-w-32 roomy:max-xl:max-w-24"
     />
   );
 }

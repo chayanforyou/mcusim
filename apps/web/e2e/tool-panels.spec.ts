@@ -14,30 +14,30 @@ async function drag(page: Page, x: number, y: number, dx: number, dy = 0) {
 test("tool panels take one, two or many rows by their sides, and remember it", async ({ page }) => {
   await page.goto("/");
   await openDivider(page);
-  // Four tools above the rest, left of the Drawing panel's single column.
-  const two = await box(page, "wiring");
-  expect(two.x + two.width).toBeLessThan((await box(page, "drawing")).x);
-
+  // One row, left of the Drawing panel's single column.
+  const row = await box(page, "wiring");
   const drawing = await box(page, "drawing");
+  expect(row.width).toBeGreaterThan(row.height * 3);
+  expect(row.x + row.width).toBeLessThan(drawing.x);
   expect(drawing.height).toBeGreaterThan(drawing.width * 3);
 
-  // The left edge out: one row of six; the right side stays.
-  await drag(page, two.x, two.y + 40, -76);
-  const row = await box(page, "wiring");
-  expect(row.width).toBeCloseTo(two.width + 76, 0);
-  expect(row.x + row.width).toBeCloseTo(two.x + two.width, 0);
-  expect(row.height).toBeCloseTo(two.height - 38, 0);
+  // The left edge in: two rows, four tools above two; the right side stays.
+  await drag(page, row.x, row.y + 40, 76);
+  const two = await box(page, "wiring");
+  expect(two.width).toBeCloseTo(row.width - 76, 0);
+  expect(two.x + two.width).toBeCloseTo(row.x + row.width, 0);
+  expect(two.height).toBeCloseTo(row.height + 38, 0);
 
   // The right edge in as far as it goes: one column; the left side stays.
-  await drag(page, row.x + row.width, row.y + 40, -400);
+  await drag(page, two.x + two.width, two.y + 40, -400);
   const column = await box(page, "wiring");
-  expect(column.x).toBeCloseTo(row.x, 0);
+  expect(column.x).toBeCloseTo(two.x, 0);
   expect(column.height).toBeCloseTo(row.height + 5 * 38, 0);
 
   await page.reload();
   await expect.poll(async () => box(page, "wiring")).toEqual(column);
   await page.getByTestId("tools-wiring").getByText("Wiring").dblclick();
-  await expect.poll(async () => box(page, "wiring")).toEqual(two);
+  await expect.poll(async () => box(page, "wiring")).toEqual(row);
 });
 
 test("the panels move and fold apart from each other", async ({ page }) => {

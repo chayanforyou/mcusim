@@ -10,13 +10,13 @@ describe("floating tool panels", () => {
 
   /** The app's two panels: Drawing in the corner, Wiring to its left. */
   const DRAWING = { cols: 1, right: 0 };
-  const WIRING = { cols: 4, right: panelWidth(1) + EDGE };
+  const WIRING = { cols: 6, right: panelWidth(1) + EDGE };
 
   it("starts side by side in the top right corner", () => {
     const drawing = placePanel({}, 4, DRAWING, [1000, 600]);
     expect(drawing).toEqual({ cols: 1, x: 1000 - EDGE - panelWidth(1), y: EDGE });
     const wiring = placePanel({}, 6, WIRING, [1000, 600]);
-    expect(wiring).toEqual({ cols: 4, x: drawing.x - EDGE - panelWidth(4), y: EDGE });
+    expect(wiring).toEqual({ cols: 6, x: drawing.x - EDGE - panelWidth(6), y: EDGE });
   });
 
   it("never starts with one panel over the other", () => {

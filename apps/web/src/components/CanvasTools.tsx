@@ -28,9 +28,8 @@ const NOTES: { kind: NoteKind; label: string; key: ShortcutId; icon: React.React
   { kind: "line", label: "Line note", key: "lineNote", icon: <Slash size={16} /> },
 ];
 
-/** Columns the panels start with: Drawing down the right edge, Wiring beside it in two rows. */
+/** Columns the Drawing panel starts with, down the right edge; Wiring starts beside it in one row. */
 const DRAWING_COLS = 1;
-const WIRING_COLS = 4;
 
 /** The two tool panels over the canvas: wiring the circuit, and drawing notes on the sheet. */
 export function CanvasTools(p: {
@@ -101,7 +100,7 @@ export function CanvasTools(p: {
       <ToolPanel
         id="wiring"
         title="Wiring"
-        home={{ cols: WIRING_COLS, right: panelWidth(DRAWING_COLS) + EDGE }}
+        home={{ cols: wiring.length, right: panelWidth(DRAWING_COLS) + EDGE }}
         tools={wiring}
       />
       <ToolPanel id="drawing" title="Drawing" home={{ cols: DRAWING_COLS, right: 0 }} tools={drawing} />

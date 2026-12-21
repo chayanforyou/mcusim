@@ -8,6 +8,10 @@ test("places a part by tapping on a phone and opens the file menu", async ({ pag
   await expect(hint).toBeVisible();
   await page.getByRole("button", { name: "Continue in portrait" }).tap();
   await expect(hint).toBeHidden();
+  // It stays away after a reload in the same session.
+  await page.reload();
+  await expect(page.getByTestId("canvas")).toBeVisible();
+  await expect(hint).toBeHidden();
   await openDivider(page);
 
   await page.getByRole("button", { name: "Parts" }).tap();

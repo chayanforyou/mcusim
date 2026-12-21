@@ -41,6 +41,7 @@ import { ShareDialog } from "./ShareDialog";
 import { SpiceLibraryDialog } from "./SpiceLibraryDialog";
 import { Toolbar } from "./Toolbar";
 import { usePanes } from "./usePanes";
+import { LogoMark } from "./Logo";
 import { EmptyState } from "./ui";
 import { useDocument } from "./useDocument";
 import { useEngine } from "./useEngine";
@@ -638,8 +639,19 @@ export function Workbench() {
             onSpaceTap={runPause}
             zoomRef={zoom}
           />
+          {/* Until the autosave is read, nobody knows yet whether the canvas is empty. */}
+          {!loaded && (
+            <div
+              role="status"
+              aria-label="Opening the circuit"
+              className="pointer-events-none absolute inset-0 grid place-items-center"
+            >
+              <LogoMark className="size-12 opacity-60 motion-safe:animate-pulse" />
+            </div>
+          )}
           {/* Only while selecting: any other tool needs the whole canvas for its clicks. */}
-          {doc.parts.length + doc.wires.length + (doc.notes?.length ?? 0) === 0 &&
+          {loaded &&
+            doc.parts.length + doc.wires.length + (doc.notes?.length ?? 0) === 0 &&
             !placing &&
             tool === "select" && (
               <EmptyState
