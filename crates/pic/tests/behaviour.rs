@@ -21,7 +21,7 @@ fn pin(m: &Pic, name: &str) -> usize {
 fn edges(ev: &[PinEvent], k: usize) -> Vec<(u64, Drive)> {
     ev.iter()
         .filter(|e| e.pin == k)
-        .map(|e| (e.t, e.drive))
+        .map(|e| (e.time, e.drive))
         .collect()
 }
 

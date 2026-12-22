@@ -23,9 +23,9 @@
 //! whole units (the newer DHT11 also gives tenths of a degree).
 
 use super::{ChipDef, Io, IoDrive, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const PARAMS: [Param; 1] = [p(&["VCC"], 5.0)];
+const PARAMS: [Param; 1] = [param(&["VCC"], 5.0)];
 
 /// Lowest supply (V) the sensors run at (DHT11: 3 V).
 const MIN_SUPPLY: f64 = 3.0;
@@ -36,8 +36,8 @@ fn timing(vcc: f64, [vil, vih]: [f64; 2]) -> Timing {
         vcc,
         vil: vil * vcc,
         vih: vih * vcc,
-        tpd: 0.0,
-        tr: 50e-9,
+        delay: 0.0,
+        transition: 50e-9,
         rout: 100.0,
         rin: 1e9,
         rpull: 10e3,
@@ -80,7 +80,7 @@ struct Ranger {
 
 impl Logic for Ranger {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         if !std::mem::replace(&mut self.started, true) {
             io.forecast = Some((t, vec![(t, 0, IoDrive::Low)]));
         }
@@ -159,7 +159,7 @@ fn frame(dht22: bool, temp: f64, hum: f64) -> [u8; 5] {
 
 impl Logic for Dht {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         if t < self.busy_until {
             return; // our own answer on the line
         }

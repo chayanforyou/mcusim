@@ -57,7 +57,7 @@ const IMPORTED_KIND: Partial<Record<ModelFamily, string>> = {
   pjf: "pjf",
 };
 
-const led = (name: string, color: string, is: number, n: number, rs: number): ModelPreset => ({
+const ledPreset = (name: string, color: string, is: number, n: number, rs: number): ModelPreset => ({
   name,
   note: `${color} LED`,
   color,
@@ -117,11 +117,11 @@ export const PRESETS: Record<ModelFamily, ModelPreset[]> = {
     },
   ],
   led: [
-    led("Red", "#ff3b30", 1.05e-16, 2, 10),
-    led("Yellow", "#ffcc00", 1.52e-17, 2, 10),
-    led("Green", "#34c759", 2.2e-18, 2, 10),
-    led("Blue", "#0a84ff", 1.21e-21, 2.5, 12),
-    led("White", "#f5f5f0", 1.21e-21, 2.5, 12),
+    ledPreset("Red", "#ff3b30", 1.05e-16, 2, 10),
+    ledPreset("Yellow", "#ffcc00", 1.52e-17, 2, 10),
+    ledPreset("Green", "#34c759", 2.2e-18, 2, 10),
+    ledPreset("Blue", "#0a84ff", 1.21e-21, 2.5, 12),
+    ledPreset("White", "#f5f5f0", 1.21e-21, 2.5, 12),
   ],
   npn: [
     {

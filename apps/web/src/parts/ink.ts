@@ -78,8 +78,8 @@ export const shrink = ([x0, y0, x1, y1]: Box, d: number): Box => [x0 + d, y0 + d
 
 /** 2-D affine matrix [a, b, c, d, e, f]: (x, y) → (a·x + c·y + e, b·x + d·y + f). */
 type M = [number, number, number, number, number, number];
-const ID: M = [1, 0, 0, 1, 0, 0];
-const mul = (m: M, n: M): M => [
+const IDENTITY: M = [1, 0, 0, 1, 0, 0];
+const multiply = (m: M, n: M): M => [
   m[0] * n[0] + m[2] * n[1],
   m[1] * n[0] + m[3] * n[1],
   m[0] * n[2] + m[2] * n[3],
@@ -95,23 +95,34 @@ const turn = (deg: number): M => {
 const move = (x: number, y: number): M => [1, 0, 0, 1, x, y];
 
 function parseTransform(t: string | undefined): M {
-  let m = ID;
+  let m = IDENTITY;
   for (const [, op, args] of (t ?? "").matchAll(/(\w+)\(([^)]*)\)/g)) {
     const n = args
       .split(/[\s,]+/)
       .filter(Boolean)
       .map(Number);
-    if (op === "translate") m = mul(m, move(n[0], n[1] ?? 0));
+    if (op === "translate") m = multiply(m, move(n[0], n[1] ?? 0));
     else if (op === "rotate")
-      m = mul(m, mul(move(n[1] ?? 0, n[2] ?? 0), mul(turn(n[0]), move(-(n[1] ?? 0), -(n[2] ?? 0)))));
-    else if (op === "scale") m = mul(m, [n[0], 0, 0, n[1] ?? n[0], 0, 0]);
-    else if (op === "matrix") m = mul(m, n as M);
+      m = multiply(
+        m,
+        multiply(move(n[1] ?? 0, n[2] ?? 0), multiply(turn(n[0]), move(-(n[1] ?? 0), -(n[2] ?? 0)))),
+      );
+    else if (op === "scale") m = multiply(m, [n[0], 0, 0, n[1] ?? n[0], 0, 0]);
+    else if (op === "matrix") m = multiply(m, n as M);
   }
   return m;
 }
 
 /** Points of a circular or elliptic arc (SVG endpoint parametrisation), sampled. */
-function arc(p0: Pt, rx: number, ry: number, phi: number, large: boolean, sweep: boolean, p1: Pt): Pt[] {
+function arcPoints(
+  p0: Pt,
+  rx: number,
+  ry: number,
+  phi: number,
+  large: boolean,
+  sweep: boolean,
+  p1: Pt,
+): Pt[] {
   if (!rx || !ry) return [p1];
   const [c, s] = [Math.cos((phi * Math.PI) / 180), Math.sin((phi * Math.PI) / 180)];
   const [dx, dy] = [(p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2];
@@ -214,7 +225,7 @@ export function pathPoints(d: string): { pts: Pt[]; closed: boolean }[] {
       }
       case "A": {
         const [rx, ry, phi, large, sweep] = [num(), num(), num(), num(), num()];
-        to(arc(cur, rx, ry, phi, !!large, !!sweep, pt()));
+        to(arcPoints(cur, rx, ry, phi, !!large, !!sweep, pt()));
         ctrl = null;
         break;
       }
@@ -268,7 +279,7 @@ export function inkOfMarkup(svg: string): Shape[] {
     anchor: string;
     hidden: boolean;
   }
-  const stack: Frame[] = [{ tag: "", m: ID, size: 16, anchor: "start", hidden: false }];
+  const stack: Frame[] = [{ tag: "", m: IDENTITY, size: 16, anchor: "start", hidden: false }];
   const shapes: Shape[] = [];
   let text: { at: Pt; dy: number; size: number; anchor: string; m: M; body: string } | null = null;
   for (const [, close, tag, rawAttrs, selfClose, between] of svg.matchAll(
@@ -295,7 +306,7 @@ export function inkOfMarkup(svg: string): Shape[] {
     const top = stack[stack.length - 1];
     const f: Frame = {
       tag,
-      m: mul(top.m, parseTransform(a.transform)),
+      m: multiply(top.m, parseTransform(a.transform)),
       size: a["font-size"] ? Number(a["font-size"]) : top.size,
       anchor: a["text-anchor"] ?? top.anchor,
       hidden:

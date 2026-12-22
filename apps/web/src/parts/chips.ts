@@ -4,7 +4,13 @@
  * order. `chips.test.ts` checks every entry against the engine.
  */
 import type { Pt } from "@/editor/geometry";
-import { ESP32_PINS, ESP8266_PINS, stm32PinNames } from "./boards";
+import {
+  ESP32_PINS,
+  ESP8266_PINS,
+  PY32F002A_PIN_NAMES,
+  PY32F002AL15S_PIN_NAMES,
+  stm32PinNames,
+} from "./boards";
 import { GLYPH, PIN } from "./outline";
 
 export type ChipPinKind = "in" | "out" | "analogIn" | "analogOut" | "switch" | "io";
@@ -339,10 +345,192 @@ const portAndFunction = (fns: string[]) => fns.slice(0, 2).join(" ");
 export const DSPIC30F2010_PACKAGE = packagePins(DSPIC30F2010_DIP, DSPIC30F2010_PINS, portAndFunction);
 export const DSPIC30F4013_PACKAGE = packagePins(DSPIC30F4013_DIP, DSPIC30F4013_PINS, portAndFunction);
 
+/**
+ * STC8G1K08A SOP-8 / DIP-8 pinout, checked pin by pin against the STC8G
+ * manual's pin diagram and pin table. Each pin's main function first; the
+ * further ones are a peripheral's alternative pins ("SCL_2").
+ */
+export const STC8G1K08A_DIP = [
+  "P5.4/ADC4/RST/INT2/T0/T1CLKO/MOSI/CCP2/RXD_3/SCL_2/MCLKO",
+  "VCC",
+  "P5.5/ADC5/INT3/T1/T0CLKO/SS/ECI/TXD_3/SDA_2/CCP2_3",
+  "GND",
+  "P3.0/RXD/ADC0/INT4",
+  "P3.1/TXD/ADC1/CCP0_2/ECI_3",
+  "P3.2/SCL/ADC2/INT0/SCLK/CCP0/RXD_2",
+  "P3.3/SDA/ADC3/INT1/MISO/CCP1/TXD_2",
+];
+
+/**
+ * STM8S003F3P6 TSSOP-20, pin 1 first, checked pin by pin against the pin
+ * diagram and table 6 of ST's datasheet DS7147 Rev 10. The most used function
+ * first; "_2" marks those an option byte moves to the pin.
+ */
+export const STM8S003_TSSOP20 = [
+  "PD4/TIM2_CH1/BEEP/UART1_CK",
+  "PD5/UART1_TX/AIN5",
+  "PD6/UART1_RX/AIN6",
+  "NRST",
+  "PA1/OSCIN",
+  "PA2/OSCOUT",
+  "VSS",
+  "VCAP",
+  "VDD",
+  "PA3/TIM2_CH3/SPI_NSS_2",
+  "PB5/I2C_SDA/TIM1_BKIN_2",
+  "PB4/I2C_SCL/ADC_ETR_2",
+  "PC3/TIM1_CH3/TLI_2/TIM1_CH1N_2",
+  "PC4/TIM1_CH4/CLK_CCO/AIN2/TIM1_CH2N_2",
+  "PC5/SPI_SCK/TIM2_CH1_2",
+  "PC6/SPI_MOSI/TIM1_CH1_2",
+  "PC7/SPI_MISO/TIM1_CH2_2",
+  "PD1/SWIM",
+  "PD2/AIN3/TIM2_CH3_2",
+  "PD3/AIN4/TIM2_CH2/ADC_ETR",
+];
+
 /** Engine pins as box pins, in the engine's order. */
 const ioPins = (names: string[]): ChipPin[] => names.map((name) => ({ name, kind: "io" }));
 /** Box text of a package pin: its last function (the pad name printed on a module, "IO16"). */
 const lastFunction = (fns: string[]) => fns[fns.length - 1];
+
+/** STC8G1K08A port pins (engine order). */
+export const STC8G1K08A_PINS = ioPins(["P3.0", "P3.1", "P3.2", "P3.3", "P5.4", "P5.5"]);
+export const STC8G1K08A_PACKAGE = packagePins(STC8G1K08A_DIP, STC8G1K08A_PINS, portAndFunction);
+
+/** STM8S003F3P6 port pins (engine order). */
+export const STM8S003_PINS = ioPins(
+  "PD4 PD5 PD6 PA1 PA2 PA3 PB5 PB4 PC3 PC4 PC5 PC6 PC7 PD1 PD2 PD3".split(" "),
+);
+export const STM8S003_PACKAGE = packagePins(STM8S003_TSSOP20, STM8S003_PINS, portAndFunction);
+
+/**
+ * PY32F002A TSSOP-20 (PY32F002AF15P), pin 1 first: the pin names from the
+ * datasheet's pin diagram (Rev 0.1), then the ADC channel (Arduino-PY32
+ * PeripheralPins.c; assumed to match the datasheet) and the alternate
+ * functions of the datasheet's AF table. Pin 5 is PB6 and PF4-BOOT0, pin 10
+ * PF2 or NRST (an option byte): the engine models PB6 and PF2.
+ */
+export const PY32F002A_TSSOP20 = [
+  "VSS",
+  "PA13/SWDIO/USART1_RX/SPI1_MISO/TIM1_CH2/MCO",
+  "PA14/SWCLK/USART1_TX/MCO",
+  "PB3/SPI1_SCK/TIM1_CH2/USART1_RTS",
+  "PB6/PF4/BOOT0/USART1_TX/TIM1_CH3/I2C_SCL/LPTIM_ETR",
+  "PA6/ADC_IN6/SPI1_MISO/TIM1_BKIN/COMP1_OUT/USART1_CK",
+  "PA5/ADC_IN5/SPI1_SCK/LPTIM1_ETR/MCO",
+  "PF0/OSCIN/USART1_RX/I2C_SDA",
+  "PF1/OSCOUT/USART1_TX/SPI1_NSS/I2C_SCL",
+  "PF2/NRST/MCO",
+  "PA0/ADC_IN0/USART1_CTS/COMP1_OUT/SPI1_MISO/TIM1_CH3/TIM1_CH1N",
+  "PA1/ADC_IN1/SPI1_SCK/USART1_RTS/SPI1_MOSI/TIM1_CH4/TIM1_CH2N/MCO",
+  "PA2/ADC_IN2/SPI1_MOSI/USART1_TX/COMP2_OUT/SPI1_SCK/I2C_SDA",
+  "PA3/ADC_IN3/USART1_RX/SPI1_MOSI/I2C_SCL/TIM1_CH1",
+  "PA4/ADC_IN4/SPI1_NSS/USART1_CK",
+  "PA7/ADC_IN7/SPI1_MOSI/TIM1_CH1N/COMP2_OUT/USART1_TX/SPI1_MISO/I2C_SDA",
+  "PB0/ADC_IN8/SPI1_NSS/TIM1_CH2N/COMP1_OUT",
+  "PB2/USART1_RX",
+  "PB1/ADC_IN9/TIM1_CH3N",
+  "VCC",
+];
+/** PY32F002A port pins (engine order). */
+export const PY32F002A_PINS = ioPins(PY32F002A_PIN_NAMES);
+/** Box text: the datasheet's pin name ("PA13-SWD", "PB6/PF4-BOOT0"). */
+const PY32_LABEL: Record<string, string> = {
+  PA13: "PA13-SWD",
+  PA14: "PA14-SWC",
+  PB6: "PB6/PF4-BOOT0",
+  PF0: "PF0-OSCIN",
+  PF1: "PF1-OSCOUT",
+  PF2: "PF2-NRST",
+};
+export const PY32F002A_PACKAGE = packagePins(
+  PY32F002A_TSSOP20,
+  PY32F002A_PINS,
+  ([name]) => PY32_LABEL[name] ?? name,
+);
+
+/**
+ * PY32F002AL15S SOP-8 (PY32F002AL15S6TU), pin 1 first, checked against the
+ * datasheet's pin diagram and table 3-2 (Rev 0.1 and Rev 0.2). Pins 2, 4
+ * and 6 bond two pads each (PA4/PA10, PA14/PB3, PA2/PF2-NRST): the engine
+ * models the first pad only, so a program must use PA4, PA14 and PA2.
+ */
+export const PY32F002AL15S_SOP8 = [
+  "VCC",
+  "PA4/PA10/ADC_IN4/SPI1_NSS/USART1_CK/USART1_RX/TIM1_CH3/I2C_SDA/I2C_SCL",
+  "PA3/ADC_IN3/USART1_RX/SPI1_MOSI/I2C_SCL/TIM1_CH1",
+  "PA14/SWCLK/PB3/USART1_TX/SPI1_SCK/TIM1_CH2/USART1_RTS/MCO",
+  "PA13/SWDIO/USART1_RX/SPI1_MISO/TIM1_CH2/MCO",
+  "PA2/PF2/NRST/ADC_IN2/SPI1_MOSI/USART1_TX/COMP2_OUT/SPI1_SCK/I2C_SDA/MCO",
+  "PA1/ADC_IN1/SPI1_SCK/USART1_RTS/SPI1_MOSI/TIM1_CH4/TIM1_CH2N/MCO",
+  "GND",
+];
+/** PY32F002AL15S port pins (engine order). */
+export const PY32F002AL15S_PINS = ioPins(PY32F002AL15S_PIN_NAMES);
+/** Box text: the datasheet's pin name ("PA14-SWC/PB3"). */
+const PY32_SOP8_LABEL: Record<string, string> = {
+  PA4: "PA4/PA10",
+  PA14: "PA14-SWC/PB3",
+  PA13: "PA13-SWD",
+  PA2: "PA2/PF2-NRST",
+};
+export const PY32F002AL15S_PACKAGE = packagePins(
+  PY32F002AL15S_SOP8,
+  PY32F002AL15S_PINS,
+  ([name]) => PY32_SOP8_LABEL[name] ?? name,
+);
+
+/** What each port pin of the CH32V003 does (datasheet V1.8, table 2-1; "_1" to "_3" by remapping). */
+const CH32V003_FUNCTIONS: Record<string, string> = {
+  PA1: "ADC_IN1/TIM1_CH2/OPA_N0/OSCI",
+  PA2: "ADC_IN0/TIM1_CH2N/OPA_P0/OSCO",
+  PC0: "TIM2_CH3/SPI1_NSS_1/USART1_TX_3/TIM1_CH3_1",
+  PC1: "I2C1_SDA/SPI1_NSS/TIM2_CH4_1/TIM2_CH1_2/USART1_RX_3",
+  PC2: "I2C1_SCL/USART1_RTS/TIM1_BKIN/TIM2_CH2_1",
+  PC3: "TIM1_CH3/TIM1_CH1N_1/USART1_CTS_1",
+  PC4: "ADC_IN2/TIM1_CH4/MCO/TIM1_CH2N_1/TIM1_CH1_3",
+  PC5: "SPI1_SCK/TIM1_ETR/TIM2_CH1_1/I2C1_SCL_2/USART1_CK_3/TIM1_CH3_3",
+  PC6: "SPI1_MOSI/TIM1_CH1_1/USART1_CTS_2/I2C1_SDA_2/TIM1_CH3N_3",
+  PC7: "SPI1_MISO/TIM1_CH2_1/USART1_RTS_2/TIM2_CH2_3",
+  PD0: "TIM1_CH1N/OPA_N1/I2C1_SDA_1/USART1_TX_1",
+  PD1: "SWIO/TIM1_CH3N/I2C1_SCL_1/USART1_RX_1",
+  PD2: "ADC_IN3/TIM1_CH1/TIM2_CH3_1/TIM1_CH2N_3",
+  PD3: "ADC_IN4/TIM2_CH2/USART1_CTS/TIM1_CH4_1",
+  PD4: "ADC_IN7/USART1_CK/TIM2_CH1/OPA_OUT/TIM1_CH4_3",
+  PD5: "ADC_IN5/USART1_TX/TIM2_CH4_3/USART1_RX_2",
+  PD6: "ADC_IN6/USART1_RX/TIM2_CH3_3/USART1_TX_2",
+};
+/** A CH32V003 package, pin 1 first: "PD6+PA1" is a pin with two port pins. */
+const ch32v003 = (pins: string) =>
+  pins.split(" ").map((pin) => {
+    const pads = pin.split("+");
+    // PD7 is the reset input as the chip leaves the factory (option byte RST_MODE).
+    if (pin === "NRST") return "NRST/PD7";
+    return [...pads, ...pads.flatMap((p) => CH32V003_FUNCTIONS[p] ?? [])].join("/");
+  });
+/**
+ * CH32V003 pinouts, checked pin by pin against the datasheet's pin diagrams
+ * and table 2-1 (V1.8): F4P6 TSSOP-20, A4M6 SOP-16, J4M6 SOP-8.
+ */
+export const CH32V003 = {
+  ch32v003f4p6: ch32v003("PD4 PD5 PD6 NRST PA1 PA2 VSS PD0 VDD PC0 PC1 PC2 PC3 PC4 PC5 PC6 PC7 PD1 PD2 PD3"),
+  ch32v003a4m6: ch32v003("PC1 PC2 PC3 PC4 PC6 PC7 PD1 PD4 PD5 PD6 NRST PA1 PA2 VSS VDD PC0"),
+  ch32v003j4m6: ch32v003("PD6+PA1 VSS PA2 VDD PC1 PC2 PC4 PD4+PD5+PD1"),
+};
+export type Ch32Kind = keyof typeof CH32V003;
+/** Port pins (engine order) and package of a CH32V003 as box pins. */
+export const ch32Pins = (kind: Ch32Kind) => CH32_BOXES[kind];
+const ch32Box = (kind: Ch32Kind) => {
+  const ports = ioPins(stm32PinNames(kind));
+  const label = (fns: string[], port?: ChipPin) => (fns[0] === "NRST" ? "PD7-NRST" : (port?.name ?? fns[0]));
+  return { ports, pkg: packagePins(CH32V003[kind], ports, label) };
+};
+const CH32_BOXES: Record<Ch32Kind, { ports: ChipPin[]; pkg: ChipPin[] }> = {
+  ch32v003f4p6: ch32Box("ch32v003f4p6"),
+  ch32v003a4m6: ch32Box("ch32v003a4m6"),
+  ch32v003j4m6: ch32Box("ch32v003j4m6"),
+};
 
 /** STM32F103C8 port pins (engine order, `stm32PinNames`). */
 export const STM32F103C8_PINS = ioPins(stm32PinNames("STM32F103C8"));
@@ -479,7 +667,7 @@ export function dipPins(n: number, x = BOX_X): Pt[] {
 }
 
 /** Text a chip box shows for a pin. */
-export const boxText = (p: ChipPin) => p.label ?? p.name.slice(0, 5);
+export const boxText = (pin: ChipPin) => pin.label ?? pin.name.slice(0, 5);
 
 /**
  * Pin x of a DIP package drawn as a box with leads `PIN.lead` long: `BOX_X`,
@@ -490,7 +678,7 @@ export const boxText = (p: ChipPin) => p.label ?? p.name.slice(0, 5);
 export function dipX(pins: ChipPin[]): number {
   const n = pins.length;
   const widest = Math.max(
-    ...pins.slice(0, n / 2).map((p, k) => boxText(p).length + boxText(pins[n - 1 - k]).length),
+    ...pins.slice(0, n / 2).map((pin, k) => boxText(pin).length + boxText(pins[n - 1 - k]).length),
   );
   const need = widest * GLYPH.advance * PIN.name + 3 * PIN.gap;
   let x = BOX_X;
@@ -506,13 +694,13 @@ export function boxPins(list: ChipPin[]): Pt[] {
   const seen = new Set<string>();
   const left: number[] = [];
   const right: number[] = [];
-  list.forEach((p, i) => {
+  list.forEach((pin, i) => {
     const isLeft =
-      p.side === "left" ||
-      (p.side === undefined && p.kind === "in") ||
-      p.kind === "analogIn" ||
-      (p.kind === "switch" && !seen.has(p.name.replace(/[AB]$/, "")));
-    if (p.kind === "switch") seen.add(p.name.replace(/[AB]$/, ""));
+      pin.side === "left" ||
+      (pin.side === undefined && pin.kind === "in") ||
+      pin.kind === "analogIn" ||
+      (pin.kind === "switch" && !seen.has(pin.name.replace(/[AB]$/, "")));
+    if (pin.kind === "switch") seen.add(pin.name.replace(/[AB]$/, ""));
     (isLeft ? left : right).push(i);
   });
   const out: Pt[] = new Array(list.length);

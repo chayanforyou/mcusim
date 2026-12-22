@@ -3,30 +3,30 @@
 /// Assembly buffer of `(row, col, value)` entries for an `n x n` matrix.
 #[derive(Debug, Clone, Default)]
 pub struct Triplets {
-    n: usize,
+    size: usize,
     entries: Vec<(usize, usize, f64)>,
 }
 
 impl Triplets {
     /// An empty `n x n` buffer.
-    pub fn new(n: usize) -> Self {
+    pub fn new(size: usize) -> Self {
         Self {
-            n,
+            size,
             entries: Vec::new(),
         }
     }
 
     /// Dimension.
     pub fn size(&self) -> usize {
-        self.n
+        self.size
     }
 
     /// Add `v` at `(r, c)`. Entries at the same position are summed.
     pub fn add(&mut self, r: usize, c: usize, v: f64) {
         debug_assert!(
-            r < self.n && c < self.n,
+            r < self.size && c < self.size,
             "entry ({r}, {c}) outside {0}x{0}",
-            self.n
+            self.size
         );
         self.entries.push((r, c, v));
     }
@@ -65,21 +65,25 @@ pub struct CscBuilder {
 
 impl CscBuilder {
     /// Compress `t`; the matrix stays available until the next call.
-    pub fn build(&mut self, t: &Triplets) -> &CscMatrix {
-        let e = &t.entries;
-        let same = self.matrix.n == t.n
-            && self.keys.len() == e.len()
-            && self.keys.iter().zip(e).all(|(&k, &(r, c, _))| k == (r, c));
+    pub fn build(&mut self, triplets: &Triplets) -> &CscMatrix {
+        let entries = &triplets.entries;
+        let same = self.matrix.size == triplets.size
+            && self.keys.len() == entries.len()
+            && self
+                .keys
+                .iter()
+                .zip(entries)
+                .all(|(&k, &(r, c, _))| k == (r, c));
         if !same {
-            self.analyse(t);
+            self.analyse(triplets);
         }
         let values = &mut self.matrix.values;
         let mut last = usize::MAX;
         for &(i, slot) in &self.order {
             if slot == last {
-                values[slot] += e[i].2;
+                values[slot] += entries[i].2;
             } else {
-                values[slot] = e[i].2;
+                values[slot] = entries[i].2;
                 last = slot;
             }
         }
@@ -87,44 +91,45 @@ impl CscBuilder {
     }
 
     /// Sort the positions of `t` and lay out the matrix pattern.
-    fn analyse(&mut self, t: &Triplets) {
+    fn analyse(&mut self, triplets: &Triplets) {
         // Sort the triplets themselves, tagged with their index in place of
         // the value: the same element type and keys give the same order of
         // duplicates as sorting the values would.
-        let mut e: Vec<(usize, usize, f64)> = (t.entries.iter().enumerate())
+        let mut tagged: Vec<(usize, usize, f64)> = (triplets.entries.iter().enumerate())
             .map(|(i, &(r, c, _))| (r, c, f64::from_bits(i as u64)))
             .collect();
-        e.sort_unstable_by_key(|&(r, c, _)| (c, r));
+        tagged.sort_unstable_by_key(|&(r, c, _)| (c, r));
         self.keys.clear();
-        self.keys.extend(t.entries.iter().map(|&(r, c, _)| (r, c)));
+        self.keys
+            .extend(triplets.entries.iter().map(|&(r, c, _)| (r, c)));
         self.order.clear();
-        let m = &mut self.matrix;
-        m.n = t.n;
-        m.col_ptr.clear();
-        m.col_ptr.resize(t.n + 1, 0);
-        m.row_idx.clear();
+        let matrix = &mut self.matrix;
+        matrix.size = triplets.size;
+        matrix.col_ptr.clear();
+        matrix.col_ptr.resize(triplets.size + 1, 0);
+        matrix.row_idx.clear();
         let mut last = None;
-        for (r, c, tag) in e {
+        for (r, c, tag) in tagged {
             if last != Some((r, c)) {
-                m.row_idx.push(r);
-                m.col_ptr[c + 1] += 1;
+                matrix.row_idx.push(r);
+                matrix.col_ptr[c + 1] += 1;
                 last = Some((r, c));
             }
             self.order
-                .push((tag.to_bits() as usize, m.row_idx.len() - 1));
+                .push((tag.to_bits() as usize, matrix.row_idx.len() - 1));
         }
-        for c in 0..t.n {
-            m.col_ptr[c + 1] += m.col_ptr[c];
+        for c in 0..triplets.size {
+            matrix.col_ptr[c + 1] += matrix.col_ptr[c];
         }
-        m.values.clear();
-        m.values.resize(m.row_idx.len(), 0.0);
+        matrix.values.clear();
+        matrix.values.resize(matrix.row_idx.len(), 0.0);
     }
 }
 
 /// Square compressed-sparse-column matrix with sorted row indices.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CscMatrix {
-    n: usize,
+    size: usize,
     col_ptr: Vec<usize>,
     row_idx: Vec<usize>,
     values: Vec<f64>,
@@ -133,7 +138,7 @@ pub struct CscMatrix {
 impl CscMatrix {
     /// Dimension.
     pub fn size(&self) -> usize {
-        self.n
+        self.size
     }
 
     /// Stored entries of column `c` as `(row, value)`.
@@ -156,12 +161,12 @@ impl CscMatrix {
 
     /// True if both matrices store entries at exactly the same positions.
     pub fn same_pattern(&self, other: &Self) -> bool {
-        self.n == other.n && self.col_ptr == other.col_ptr && self.row_idx == other.row_idx
+        self.size == other.size && self.col_ptr == other.col_ptr && self.row_idx == other.row_idx
     }
 
     /// `y = A x`.
     pub fn mul_vec(&self, x: &[f64]) -> Vec<f64> {
-        let mut y = vec![0.0; self.n];
+        let mut y = vec![0.0; self.size];
         for (c, &xc) in x.iter().enumerate() {
             for (r, v) in self.col(c) {
                 y[r] += v * xc;

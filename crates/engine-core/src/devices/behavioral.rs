@@ -95,7 +95,7 @@ impl Device for Behavioral {
         Ok(())
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let mut buffers = self.buffers.borrow_mut();
         let Buffers {
             values,
@@ -104,8 +104,8 @@ impl Device for Behavioral {
         } = &mut *buffers;
         values.clear();
         values.extend(self.inputs.iter().map(|i| match *i {
-            Input::Voltage(p, n) => ctx.v(p) - ctx.v(n),
-            Input::Branch(b) => ctx.x[s.branch(b)],
+            Input::Voltage(p, n) => ctx.voltage_at(p) - ctx.voltage_at(n),
+            Input::Branch(b) => ctx.iterate[stamper.branch(b)],
         }));
         grad.clear();
         grad.resize(values.len(), 0.0);
@@ -125,35 +125,35 @@ impl Device for Behavioral {
                 .for_each(|g| *g = 0.0);
         }
         // Linearised: f ≈ f0 + Σ g·(x − x0). `sign` puts it on the row's side.
-        let linear = |s: &mut Stamper<'_>, row: Option<usize>, sign: f64| {
+        let linear = |stamper: &mut Stamper<'_>, row: Option<usize>, sign: f64| {
             let mut rhs = sign * f;
             for ((input, &g), &x0) in self.inputs.iter().zip(&*grad).zip(&*values) {
                 match *input {
                     Input::Voltage(p, n) => {
-                        s.add(row, p.0, -sign * g);
-                        s.add(row, n.0, sign * g);
+                        stamper.add(row, p.0, -sign * g);
+                        stamper.add(row, n.0, sign * g);
                     }
                     Input::Branch(b) => {
-                        let k = s.branch(b);
-                        s.add(row, Some(k), -sign * g);
+                        let k = stamper.branch(b);
+                        stamper.add(row, Some(k), -sign * g);
                     }
                 }
                 rhs -= sign * g * x0;
             }
-            s.add_rhs(row, rhs);
+            stamper.add_rhs(row, rhs);
         };
         match self.output {
             Output::Voltage => {
                 // V(pos) - V(neg) - f = 0
-                let k = Some(s.branch_kcl(self.pos, self.neg, at.branch));
-                s.add(k, self.pos.0, 1.0);
-                s.add(k, self.neg.0, -1.0);
-                linear(s, k, 1.0);
+                let k = Some(stamper.branch_kcl(self.pos, self.neg, at.branch));
+                stamper.add(k, self.pos.0, 1.0);
+                stamper.add(k, self.neg.0, -1.0);
+                linear(stamper, k, 1.0);
             }
             Output::Current => {
                 // KCL rows: + f leaves pos, enters neg.
-                linear(s, self.pos.0, -1.0);
-                linear(s, self.neg.0, 1.0);
+                linear(stamper, self.pos.0, -1.0);
+                linear(stamper, self.neg.0, 1.0);
             }
         }
     }

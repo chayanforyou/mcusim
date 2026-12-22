@@ -4,7 +4,7 @@ import { type Clamped } from "@/engine/clamp";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SimSettings } from "@/editor/model";
 import { documentSpeed, liveInputs, liveSettings, withoutInputs, type LiveInput } from "@/engine/live";
-import type { LiveParams, Netlist } from "@/engine/protocol";
+import type { LiveParams, Netlist, Watched } from "@/engine/protocol";
 import type { Screen, ShownScreen } from "@/engine/runner";
 import { mergeScreens } from "@/lib/screens";
 import { TraceBuffer } from "@/engine/trace";
@@ -36,7 +36,7 @@ export function useLiveRun(
   live: LiveControls,
   netlist: Netlist | null,
   active: boolean,
-  probes: string[],
+  watched: Watched,
   sim?: SimSettings,
   opened = 0,
 ) {
@@ -75,9 +75,9 @@ export function useLiveRun(
   const speed = speedOverride ?? preset ?? settings?.speed ?? 1e-2;
 
   // Latest values for the start effect, without restarting on their change.
-  const latest = useRef({ speed, probes, netlist, paused });
+  const latest = useRef({ speed, watched, netlist, paused });
   useEffect(() => {
-    latest.current = { speed, probes, netlist, paused };
+    latest.current = { speed, watched, netlist, paused };
   });
 
   const [run, setRun] = useState<{ key: string | null; active: boolean }>({ key, active });
@@ -125,9 +125,9 @@ export function useLiveRun(
       pending = last ? { time: e.time, ratio: e.ratio, voltages, currents: e.currents } : pending;
       timer ??= setTimeout(flush, UI_MS);
     });
-    const { speed: s, probes: p, netlist: n, paused: wait } = latest.current;
+    const { speed: s, watched: w, netlist: n, paused: wait } = latest.current;
     live
-      .start(n ?? (JSON.parse(key) as Netlist), settings.params, s, p)
+      .start(n ?? (JSON.parse(key) as Netlist), settings.params, s, w)
       .catch((e: Error) => setError(e.message));
     if (wait) {
       // The worker takes messages in order: these follow the start, before its first tick.
@@ -148,13 +148,14 @@ export function useLiveRun(
   // Flipped switches and turned wipers go to the running circuit.
   useEffect(() => {
     if (!active) return;
-    for (const i of JSON.parse(inputsKey) as LiveInput[]) void live.setInput(i.element, i.index, i.value);
+    for (const input of JSON.parse(inputsKey) as LiveInput[])
+      void live.setInput(input.element, input.index, input.value);
   }, [active, inputsKey, live]);
 
-  const probeKey = probes.join("\n");
+  const watchedKey = JSON.stringify(watched);
   useEffect(() => {
-    if (active) void live.setProbes(probeKey ? probeKey.split("\n") : []);
-  }, [active, probeKey, live]);
+    if (active) void live.setWatched(JSON.parse(watchedKey) as Watched);
+  }, [active, watchedKey, live]);
 
   const togglePause = () => {
     void live.control(paused ? "resume" : "pause");

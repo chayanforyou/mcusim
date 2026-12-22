@@ -104,23 +104,14 @@ export interface Schematic {
   probes?: (string | null)[];
   /** Nets on the logic analyzer's channels: pins or net-label names, as `probes`. */
   logic?: string[];
-  /** Where the Serial tab's two pins are connected, as `probes`. */
-  serial?: SerialProbes;
   /** The dock scope's channel scales and trigger (absent: automatic, free running). */
   scopeSettings?: ScopeSettings;
   /** The dock logic analyzer's thresholds and protocol decoder (absent: from the supply, none). */
   logicSettings?: LogicSettings;
 }
 
-/** The Serial tab's pins (8 data bits, no parity, 1 stop bit): it reads the net on `rx` and sends on `tx`. */
-export interface SerialProbes {
-  baud: number;
-  rx?: string;
-  tx?: string;
-}
-
 /** Probe lists to replace. */
-export type ProbeSet = Partial<Pick<Schematic, "probes" | "logic" | "serial">>;
+export type ProbeSet = Partial<Pick<Schematic, "probes" | "logic">>;
 
 /** User overrides of the live run's automatic settings (seconds). */
 export interface SimSettings {
@@ -173,7 +164,8 @@ export interface Selection {
 }
 
 export const NOTHING: Selection = { parts: [], wires: [] };
-export const isEmpty = (s: Selection) => s.parts.length === 0 && s.wires.length === 0 && !s.notes?.length;
+export const isEmpty = (selection: Selection) =>
+  selection.parts.length === 0 && selection.wires.length === 0 && !selection.notes?.length;
 export const onlyNote = (id: string): Selection => ({ parts: [], wires: [], notes: [id] });
 export const onlyPart = (id: string): Selection => ({ parts: [id], wires: [] });
 

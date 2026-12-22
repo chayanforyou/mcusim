@@ -13,8 +13,8 @@ type Spec = [string, PartKind, PartOptions?];
  * A vertical branch at `x` hanging from the top rail (y 120): `upper` stands at y 200, `lower`
  * at y 320, both pin 1 up; the foot of `lower` is grounded.
  */
-function column(s: Sketch, x: number, [uid, ukind, uo]: Spec, [lid, lkind, lo]: Spec): Sketch {
-  return s
+function column(sketch: Sketch, x: number, [uid, ukind, uo]: Spec, [lid, lkind, lo]: Spec): Sketch {
+  return sketch
     .add(uid, ukind, [x, 200], { rot: 1, ...uo })
     .add(lid, lkind, [x, 320], { rot: 1, ...lo })
     .wire(`${uid}.2`, `${lid}.1`)
@@ -22,9 +22,9 @@ function column(s: Sketch, x: number, [uid, ukind, uo]: Spec, [lid, lkind, lo]: 
 }
 
 /** The top rail (y 120) from `from` over the branches at `xs`, down into their `tops`. */
-function rail(s: Sketch, from: At, xs: number[], tops: string[]): Sketch {
-  xs.forEach((x, k) => s.wire(k ? [xs[k - 1], 120] : from, [x, 120], tops[k]));
-  return s;
+function rail(sketch: Sketch, from: At, xs: number[], tops: string[]): Sketch {
+  xs.forEach((x, k) => sketch.wire(k ? [xs[k - 1], 120] : from, [x, 120], tops[k]));
+  return sketch;
 }
 
 /**
@@ -163,18 +163,19 @@ export const BASICS: Example[] = [
       "The bigger the resistor, the more its voltmeter reads.",
     ],
     build: () => {
-      const s = loop("series-resistors.mcusim", "dcVoltage", 9)
+      const sketch = loop("series-resistors.mcusim", "dcVoltage", 9)
         .add("AM1", "ammeter", [220, 120])
         .wire("V1.1", [100, 120], "AM1.1");
       [1e3, 2.2e3, 4.7e3].forEach((ohms, k) => {
         const x = 340 + 120 * k;
-        s.add(`R${k + 1}`, "resistor", [x, 120], { params: { ohms } })
+        sketch
+          .add(`R${k + 1}`, "resistor", [x, 120], { params: { ohms } })
           .add(`VM${k + 1}`, "voltmeter", [x, 40])
           .wire(k ? `R${k}.2` : "AM1.2", `R${k + 1}.1`)
           .wire(`VM${k + 1}.1`, `R${k + 1}.1`)
           .wire(`VM${k + 1}.2`, `R${k + 1}.2`);
       });
-      return s
+      return sketch
         .wire("R3.2", [620, 240])
         .ground([620, 240])
         .label([400, 120], "a", 1)
@@ -197,7 +198,7 @@ export const BASICS: Example[] = [
       "Change one resistor: only its own branch current changes.",
     ],
     build: () => {
-      const s = loop("parallel-resistors.mcusim", "dcVoltage", 6, "V1", 240).add(
+      const sketch = loop("parallel-resistors.mcusim", "dcVoltage", 6, "V1", 240).add(
         "AM4",
         "ammeter",
         [220, 120],
@@ -205,13 +206,13 @@ export const BASICS: Example[] = [
       const xs = [340, 460, 580];
       xs.forEach((x, k) =>
         column(
-          s,
+          sketch,
           x,
           [`AM${k + 1}`, "ammeter"],
           [`R${k + 1}`, "resistor", { params: { ohms: [1e3, 2.2e3, 4.7e3][k] } }],
         ),
       );
-      return rail(s.wire("V1.1", [100, 120], "AM4.1"), "AM4.2", xs, ["AM1.1", "AM2.1", "AM3.1"])
+      return rail(sketch.wire("V1.1", [100, 120], "AM4.1"), "AM4.2", xs, ["AM1.1", "AM2.1", "AM3.1"])
         .label([300, 120], "v", 3)
         .probes("v")
         .done();
@@ -231,7 +232,7 @@ export const BASICS: Example[] = [
       "AM2 and AM3 always add up to AM1, whatever the resistors.",
     ],
     build: () => {
-      const s = loop("kirchhoff-current-law.mcusim", "dcVoltage", 12, "V1", 240)
+      const sketch = loop("kirchhoff-current-law.mcusim", "dcVoltage", 12, "V1", 240)
         .add("AM1", "ammeter", [220, 120])
         .add("R1", "resistor", [340, 120], { params: { ohms: 1e3 } })
         .wire("V1.1", [100, 120], "AM1.1")
@@ -239,13 +240,13 @@ export const BASICS: Example[] = [
       const xs = [460, 580];
       xs.forEach((x, k) =>
         column(
-          s,
+          sketch,
           x,
           [`AM${k + 2}`, "ammeter"],
           [`R${k + 2}`, "resistor", { params: { ohms: [2.2e3, 3.3e3][k] } }],
         ),
       );
-      return rail(s, "R1.2", xs, ["AM2.1", "AM3.1"]).label([420, 120], "x", 3).probes("x").done();
+      return rail(sketch, "R1.2", xs, ["AM2.1", "AM3.1"]).label([420, 120], "x", 3).probes("x").done();
     },
   },
   {
@@ -377,18 +378,18 @@ export const BASICS: Example[] = [
       "Blue drops the most voltage, so it gets the least current.",
     ],
     build: () => {
-      const s = loop("leds-in-parallel.mcusim", "dcVoltage", 5, "V1", 240);
+      const sketch = loop("leds-in-parallel.mcusim", "dcVoltage", 5, "V1", 240);
       const xs = [240, 360, 480];
       const nets = ["red", "green", "blue"];
       ["Red", "Green", "Blue"].forEach((model, k) =>
         column(
-          s,
+          sketch,
           xs[k],
           [`R${k + 1}`, "resistor", { params: { ohms: 220 } }],
           [`D${k + 1}`, "led", { model }],
         ).label([xs[k], 260], nets[k]),
       );
-      return rail(s.wire("V1.1", [100, 120]), [100, 120], xs, ["R1.1", "R2.1", "R3.1"])
+      return rail(sketch.wire("V1.1", [100, 120]), [100, 120], xs, ["R1.1", "R2.1", "R3.1"])
         .probes(...nets)
         .done();
     },
@@ -461,12 +462,17 @@ export const BASICS: Example[] = [
       "the fuse blows, the LED goes out and stays out when SW1 opens again.",
     ],
     build: () => {
-      const s = loop("fuse-protection.mcusim", "dcVoltage", 12, "V1", 240).add("F1", "fuse", [220, 120], {
-        params: { amps: 0.2 },
-      });
-      column(s, 340, ["R1", "resistor", { params: { ohms: 1e3 } }], ["D1", "led", { model: "Red" }]);
-      column(s, 460, ["SW1", "switch"], ["R2", "resistor", { params: { ohms: 22 } }]);
-      return rail(s.wire("V1.1", [100, 120], "F1.1"), "F1.2", [340, 460], ["R1.1", "SW1.1"])
+      const sketch = loop("fuse-protection.mcusim", "dcVoltage", 12, "V1", 240).add(
+        "F1",
+        "fuse",
+        [220, 120],
+        {
+          params: { amps: 0.2 },
+        },
+      );
+      column(sketch, 340, ["R1", "resistor", { params: { ohms: 1e3 } }], ["D1", "led", { model: "Red" }]);
+      column(sketch, 460, ["SW1", "switch"], ["R2", "resistor", { params: { ohms: 22 } }]);
+      return rail(sketch.wire("V1.1", [100, 120], "F1.1"), "F1.2", [340, 460], ["R1.1", "SW1.1"])
         .label([300, 120], "load", 3)
         .probes("load")
         .done();

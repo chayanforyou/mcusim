@@ -18,7 +18,6 @@ import { EDGE, panelWidth } from "@/lib/floating";
 import { keyTip, type ShortcutId } from "@/lib/shortcuts";
 import type { Tool } from "./EditorCanvas";
 import { NetLabelIcon } from "./NetLabelIcon";
-import { SerialProbeIcon } from "./SerialProbeIcon";
 import { SquareWaveIcon } from "./SquareWaveIcon";
 import { ToolPanel, type ToolButton } from "./ToolPanel";
 import { useMac } from "./useKeys";
@@ -32,6 +31,9 @@ const NOTES: { kind: NoteKind; label: string; key: ShortcutId; icon: React.React
   { kind: "line", label: "Line note", key: "lineNote", icon: <Slash size={16} /> },
 ];
 
+/** Tooltip of what a running circuit does not allow. */
+export const LOCKED_TIP = "Stop the simulation to edit the circuit";
+
 /** Columns the Drawing panel starts with, down the right edge; Wiring starts beside it in one row. */
 const DRAWING_COLS = 1;
 
@@ -40,6 +42,8 @@ export function CanvasTools(p: {
   /** The tool in hand; null while a part or a net label is being placed. */
   tool: Tool | null;
   labelPlacing: boolean;
+  /** The circuit runs: every tool but Select is off. */
+  locked: boolean;
   hasSelection: boolean;
   /** A selection or a part being placed can be turned and flipped. */
   canRotate: boolean;
@@ -81,12 +85,6 @@ export function CanvasTools(p: {
       tip: keys("logicProbe", "Logic probe"),
       icon: <SquareWaveIcon size={16} />,
       ...pick("logicProbe"),
-    },
-    {
-      label: "Serial probe (U)",
-      tip: keys("serialProbe", "Serial probe"),
-      icon: <SerialProbeIcon size={16} />,
-      ...pick("serialProbe"),
     },
     {
       label: "Rotate (R)",
@@ -143,15 +141,26 @@ export function CanvasTools(p: {
     icon,
     ...pick(kind),
   }));
+  const usable = (tools: ToolButton[]) =>
+    p.locked
+      ? tools.map((t) =>
+          t === wiring[0] ? t : { ...t, tip: { ...t.tip, title: LOCKED_TIP }, disabled: true },
+        )
+      : tools;
   return (
     <>
       <ToolPanel
         id="wiring"
         title="Wiring"
         home={{ cols: wiring.length, right: panelWidth(DRAWING_COLS) + EDGE }}
-        tools={wiring}
+        tools={usable(wiring)}
       />
-      <ToolPanel id="drawing" title="Drawing" home={{ cols: DRAWING_COLS, right: 0 }} tools={drawing} />
+      <ToolPanel
+        id="drawing"
+        title="Drawing"
+        home={{ cols: DRAWING_COLS, right: 0 }}
+        tools={usable(drawing)}
+      />
     </>
   );
 }

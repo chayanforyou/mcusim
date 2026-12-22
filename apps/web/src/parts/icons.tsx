@@ -77,6 +77,13 @@ const GLYPHS: Partial<Record<PartKind, ReactNode>> = {
       <path d="M6.5 12.5l3-3 3 2 4-4M4.5 17.5v3M9.5 17.5v3M14.5 17.5v3M19.5 17.5v3" />
     </>
   ),
+  oled: (
+    <>
+      <rect x={1.5} y={1.5} width={21} height={16} rx={1} />
+      <rect x={4} y={4.5} width={16} height={9} fill="currentColor" stroke="none" opacity={0.25} />
+      <path d="M7.5 17.5v5M10.5 17.5v5M13.5 17.5v5M16.5 17.5v5" />
+    </>
+  ),
   tft: (
     <>
       <rect x={5.5} y={1.5} width={13} height={18} rx={1} />
@@ -95,6 +102,13 @@ const GLYPHS: Partial<Record<PartKind, ReactNode>> = {
   ),
   funcGen: meter(<path d="M8 12c1.5-4 3-4 4 0s2.5 4 4 0" />, "M13 1v5.5M13 17.5V23"),
   freqCounter: meter(readout, "M1.5 12h3"),
+  virtualTerminal: (
+    <>
+      <path d="M1.5 8.5h3M1.5 15.5h3" />
+      <rect x={4.5} y={4.5} width={17} height={15} rx={1.5} />
+      <path d="M8.5 9.5l3 2.5-3 2.5M13.5 15h4" />
+    </>
+  ),
   voltmeter: meter(readout),
   ammeter: meter(readout),
   wattmeter: meter(readout, "M1.5 12h3M21.5 12H23M13 1v5.5M13 17.5V23"),
@@ -146,11 +160,18 @@ for (const k of [
   "dac",
   "atmega328p",
   "stm32f103c8",
+  "py32f002a",
+  "py32f002al15s",
+  "ch32v003f4p6",
+  "ch32v003a4m6",
+  "ch32v003j4m6",
   "esp12f",
   "esp32wroom",
   "dspic30f2010",
   "dspic30f4013",
   "picmid",
+  "stc8g1k08a",
+  "stm8s003f3p6",
   "tlp250",
   "uln",
   "opto",
@@ -169,6 +190,8 @@ for (const k of [
   "arduinoProMini",
   "bluePill",
   "blackPill",
+  "nucleoF446",
+  "ch32v003evt",
   "nodemcu",
   "d1mini",
   "esp32devkit",

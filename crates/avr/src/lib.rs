@@ -22,4 +22,6 @@ mod timer;
 mod twi;
 mod usart;
 
-pub use mcu::{pin, Atmega328p, Drive, PinEvent, Stop, EEPROM_SIZE, FLASH_SIZE, PINS, RAMEND};
+pub use mcu::{
+    pin, Atmega328p, Burst, Drive, PinEvent, Stop, EEPROM_SIZE, FLASH_SIZE, PINS, RAMEND,
+};

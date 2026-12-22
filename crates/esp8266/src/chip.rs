@@ -82,7 +82,7 @@ impl Drive {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PinEvent {
     /// Time of the change (s).
-    pub t: f64,
+    pub time: f64,
     /// Pin index (GPIO number).
     pub pin: usize,
     /// New drive.
@@ -162,7 +162,7 @@ pub(crate) struct System {
     rtc_gpio_en: u32,
     rtc_gpio_conf: u32,
     /// Level outside each pin (`None`: not connected).
-    ext: Vec<Option<bool>>,
+    outside_levels: Vec<Option<bool>>,
     drives: Vec<Drive>,
     levels: u32,
     events: Vec<PinEvent>,
@@ -224,7 +224,7 @@ impl System {
             rtc_gpio_out: 0,
             rtc_gpio_en: 0,
             rtc_gpio_conf: 0,
-            ext: vec![None; PINS],
+            outside_levels: vec![None; PINS],
             // A0 is an input only: it never drives.
             drives: vec![Drive::Float; PINS + 1],
             levels: 0,
@@ -335,7 +335,7 @@ impl System {
     }
 
     /// A NUL-terminated string (at most 4 KB).
-    pub fn cstr(&mut self, addr: u32) -> Result<Vec<u8>, String> {
+    pub fn c_string(&mut self, addr: u32) -> Result<Vec<u8>, String> {
         let mut s = Vec::new();
         for k in 0..4096 {
             match self.byte(addr + k)? {
@@ -433,13 +433,13 @@ impl System {
     // --- Pins --------------------------------------------------------
 
     /// IO_MUX function of GPIO `k` (0–7).
-    fn func(&self, k: usize) -> u32 {
+    fn pin_function(&self, k: usize) -> u32 {
         let v = self.iomux[k];
         (v >> 4 & 3) | (v >> 6 & 4)
     }
 
     fn is_gpio(&self, k: usize) -> bool {
-        let f = self.func(k);
+        let f = self.pin_function(k);
         match k {
             0 | 2 | 4 | 5 => f == 0,
             16 => true,
@@ -479,7 +479,7 @@ impl System {
                 level(high)
             };
         }
-        match (k, self.func(k)) {
+        match (k, self.pin_function(k)) {
             (1, 0) | (2, 4) => level(self.uarts[0].tx_level),
             (2, 2) => level(self.uarts[1].tx_level),
             (13, 2) => level(self.spi.mosi),
@@ -493,14 +493,14 @@ impl System {
     /// raise GPIO interrupts and UART receive edges.
     fn refresh(&mut self, now: u64) {
         self.dirty = false;
-        let t = self.time_of(now);
+        let time = self.time_of(now);
         let mut levels = 0;
         for k in 0..PINS {
             let d = self.drive_of(k);
             if d != self.drives[k] {
                 self.drives[k] = d;
                 self.events.push(PinEvent {
-                    t,
+                    time,
                     pin: k,
                     drive: d,
                 });
@@ -509,14 +509,14 @@ impl System {
             let lvl = if driven {
                 d.level()
             } else {
-                self.ext[k].unwrap_or(d.level())
+                self.outside_levels[k].unwrap_or(d.level())
             };
             levels |= u32::from(lvl) << k;
         }
         let changed = levels ^ self.levels;
         self.levels = levels;
         let d = self.cpu_div();
-        if changed >> 3 & 1 != 0 && self.func(3) == 0 {
+        if changed >> 3 & 1 != 0 && self.pin_function(3) == 0 {
             self.uarts[0].rx_edge(levels >> 3 & 1 != 0, now, d);
         }
         for k in 0..16 {
@@ -797,7 +797,7 @@ impl System {
     }
 }
 
-fn mask(size: u32) -> u32 {
+fn size_mask(size: u32) -> u32 {
     if size >= 4 {
         u32::MAX
     } else {
@@ -832,7 +832,7 @@ impl Bus for System {
             // Peripherals and DPORT / WDEV (unknown registers read back).
             0x6000_0000..=0x6000_ffff | 0x3ff0_0000..=0x3ffe_7fff => {
                 let w = self.read_periph(addr & !3);
-                Some(w >> (8 * (addr & 3)) & mask(size))
+                Some(w >> (8 * (addr & 3)) & size_mask(size))
             }
             _ => None,
         }
@@ -953,8 +953,8 @@ impl Esp8266 {
 
     /// The level outside pin `k` (`None`: not connected).
     pub fn set_input(&mut self, k: usize, level: Option<bool>) {
-        if k < PINS && self.sys.ext[k] != level {
-            self.sys.ext[k] = level;
+        if k < PINS && self.sys.outside_levels[k] != level {
+            self.sys.outside_levels[k] = level;
             self.sys.now = self.cpu.cycles;
             self.sys.refresh(self.cpu.cycles);
             self.sys.update_next();

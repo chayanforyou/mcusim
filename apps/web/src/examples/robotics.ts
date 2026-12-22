@@ -7,9 +7,9 @@ import type { Example } from "./types";
 import { Sketch } from "./build";
 
 /** A supply at `at` (a bench source, or a battery) with − grounded; the caller wires its + pin. */
-function supply(s: Sketch, at: Pt, volts: number, id = "V1") {
+function supply(sketch: Sketch, at: Pt, volts: number, id = "V1") {
   const kind = id.startsWith("BAT") ? "battery" : "dcVoltage";
-  return s.add(id, kind, at, { params: { volts } }).ground(`${id}.2`);
+  return sketch.add(id, kind, at, { params: { volts } }).ground(`${id}.2`);
 }
 
 /**
@@ -17,8 +17,16 @@ function supply(s: Sketch, at: Pt, volts: number, id = "V1") {
  * collector at `[x, y]`, with its flyback diode close beside it (cathode to the supply). The motor's
  * name is on its left. The caller runs the rail through [x, top] and [x + 80, top].
  */
-function motorAbove(s: Sketch, [x, y]: Pt, top: number, model: string, m = "M1", d = "D1", diode = "1N5819") {
-  return s
+function motorAbove(
+  sketch: Sketch,
+  [x, y]: Pt,
+  top: number,
+  model: string,
+  m = "M1",
+  d = "D1",
+  diode = "1N5819",
+) {
+  return sketch
     .add(m, "dcMotor", [x, y - 80], { rot: 1, model, nameSide: "left" })
     .add(d, "diode", [x + 80, y - 80], { rot: 3, model: diode })
     .wire([x, top], `${m}.1`)
@@ -28,8 +36,8 @@ function motorAbove(s: Sketch, [x, y]: Pt, top: number, model: string, m = "M1",
 }
 
 /** An LED and its resistor from the rail at y = `top` down to point `[x, y]` (a comparator's output). */
-function ledFrom(s: Sketch, [x, y]: Pt, top: number, ohms: number) {
-  return s
+function ledFrom(sketch: Sketch, [x, y]: Pt, top: number, ohms: number) {
+  return sketch
     .add("R5", "resistor", [x, y - 180], { rot: 1, params: { ohms } })
     .add("D1", "led", [x, y - 80], { rot: 1, model: "Red" })
     .wire([x, top], "R5.1")
@@ -42,10 +50,11 @@ function ledFrom(s: Sketch, [x, y]: Pt, top: number, ohms: number) {
  * looking at the floor over 10 kΩ, compared with `ref`; while it sees white the comparator lets
  * its pull-up turn the MOSFET and the motor on. Returns the rail's points, left to right.
  */
-function followerSide(s: Sketch, k: number, y: number): Pt[] {
+function followerSide(sketch: Sketch, k: number, y: number): Pt[] {
   const [ldr, r, u, rp, q] = [`LDR${k}`, `R${k}`, `U${k}`, `R${k + 2}`, `Q${k}`];
   const top = y - 140;
-  s.add(ldr, "ldr", [200, y], { rot: 1, params: { lux: 200 } })
+  sketch
+    .add(ldr, "ldr", [200, y], { rot: 1, params: { lux: 200 } })
     .add(r, "resistor", [200, y + 120], { rot: 1, params: { ohms: 10e3 } })
     .add(u, "comparator", [340, y + 60], { model: "LM393" })
     .add(rp, "resistor", [420, y - 20], { rot: 1, params: { ohms: 10e3 } })
@@ -62,7 +71,7 @@ function followerSide(s: Sketch, k: number, y: number): Pt[] {
     .wire(`${u}.out`, `${q}.gate`)
     .wire(`${rp}.2`, [420, y + 60])
     .ground(`${q}.source`);
-  motorAbove(s, [660, y + 20], top, "tt", `M${k}`, `D${k}`);
+  motorAbove(sketch, [660, y + 20], top, "tt", `M${k}`, `D${k}`);
   return [200, 340, 420, 660, 740].map((x): Pt => [x, top]);
 }
 
@@ -71,9 +80,18 @@ function followerSide(s: Sketch, k: number, y: number): Pt[] {
  * 4.7 kΩ sets the base of a TIP120 emitter follower that drives motor `m` (on the other side),
  * whose + side is named `net`. Returns the rail's points, left to right.
  */
-function seekerSide(s: Sketch, eye: string, q: string, m: string, d: string, [x, y]: Pt, net: string): Pt[] {
+function seekerSide(
+  sketch: Sketch,
+  eye: string,
+  q: string,
+  m: string,
+  d: string,
+  [x, y]: Pt,
+  net: string,
+): Pt[] {
   const [r, top] = [`R${eye.slice(-1)}`, y - 80];
-  s.add(eye, "ldr", [x, y], { rot: 1, params: { lux: 100 } })
+  sketch
+    .add(eye, "ldr", [x, y], { rot: 1, params: { lux: 100 } })
     .add(r, "resistor", [x, y + 120], { rot: 1, params: { ohms: 4.7e3 } })
     .add(q, "darlington", [x + 220, y + 60], { model: "TIP120" })
     .add(m, "dcMotor", [x + 240, y + 160], { rot: 1, model: "tt", nameSide: "left" })
@@ -373,7 +391,7 @@ export const ROBOTICS: Example[] = [
         .wire("U1.OUT3", "ST1.4")
         .wire("U1.OUT4", "ST1.5")
         .logic("PG1.D0", "PG1.D1", "PG1.D2", "PG1.D3")
-        .settings({ window: 0.02 })
+        .settings({ speed: 1, window: 0.1 })
         .done(),
   },
   {
@@ -443,14 +461,14 @@ export const ROBOTICS: Example[] = [
       "Darken one LDR, as if it were over the line: that side's motor stops.",
     ],
     build: () => {
-      const s = supply(new Sketch("line-follower-brain.mcusim"), [40, 300], 6)
+      const sketch = supply(new Sketch("line-follower-brain.mcusim"), [40, 300], 6)
         .add("RV1", "potentiometer", [120, 480], { rot: 1, params: { ohms: 10e3, position: 0.6 } })
         .ground("RV1.end 2")
         .label("RV1.wiper", "ref", 1);
-      const left = followerSide(s, 1, 200);
-      const right = followerSide(s, 2, 540);
+      const left = followerSide(sketch, 1, 200);
+      const right = followerSide(sketch, 2, 540);
       // One rail over each side, joined down the left; RV1 hangs from the lower one.
-      return s
+      return sketch
         .wire("V1.1", [40, 60], [120, 60], ...left)
         .wire([120, 60], [120, 400], ...right)
         .wire([120, 400], "RV1.end 1")
@@ -475,10 +493,10 @@ export const ROBOTICS: Example[] = [
       "Make one LDR brighter: the opposite wheel speeds up and the robot turns toward the light.",
     ],
     build: () => {
-      const s = supply(new Sketch("light-seeker-brain.mcusim"), [40, 260], 6);
-      const left = seekerSide(s, "LDR1", "Q2", "M2", "D2", [200, 160], "right");
-      const right = seekerSide(s, "LDR2", "Q1", "M1", "D1", [720, 160], "left");
-      return s
+      const sketch = supply(new Sketch("light-seeker-brain.mcusim"), [40, 260], 6);
+      const left = seekerSide(sketch, "LDR1", "Q2", "M2", "D2", [200, 160], "right");
+      const right = seekerSide(sketch, "LDR2", "Q1", "M1", "D1", [720, 160], "left");
+      return sketch
         .wire("V1.1", [40, 80], ...left, ...right)
         .note([500, 100], "left eye, right motor", { size: 14 })
         .note([1020, 100], "right eye, left motor", { size: 14 })

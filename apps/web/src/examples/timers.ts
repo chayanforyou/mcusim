@@ -15,7 +15,7 @@ import { powered, rails } from "./kit";
  * caller wires CTRL. `cap` names the timing capacitor's net.
  */
 function astable(
-  s: Sketch,
+  sketch: Sketch,
   n: number,
   [x, y]: Pt,
   ra: number,
@@ -25,7 +25,8 @@ function astable(
 ): Sketch {
   const [u, rA, rB, cT] = [`U${n}`, `RA${n}`, `RB${n}`, `C${n}`];
   const top = o.rail ?? y - 160;
-  s.add(u, "timer555", [x, y], { model: "NE555" })
+  sketch
+    .add(u, "timer555", [x, y], { model: "NE555" })
     .add(rA, "resistor", [x - 140, y - 120], { rot: 1, params: { ohms: ra } })
     .add(rB, "resistor", [x - 140, y + 20], { rot: 1, params: { ohms: rb } })
     .add(cT, "capacitor", [x - 80, y + 140], { rot: 1, params: { farads: c } })
@@ -40,10 +41,11 @@ function astable(
     .wire([x - 80, y + 60], `${cT}.1`)
     .ground(`${cT}.2`);
   if (o.ctrlCap ?? true)
-    s.add(`CC${n}`, "capacitor", [x + 100, y + 60], { rot: 1, params: { farads: 10e-9 } })
+    sketch
+      .add(`CC${n}`, "capacitor", [x + 100, y + 60], { rot: 1, params: { farads: 10e-9 } })
       .wire(`${u}.ctrl`, `CC${n}.1`)
       .ground(`CC${n}.2`);
-  return o.cap ? s.label([x - 80, y + 80], o.cap, 2) : s;
+  return o.cap ? sketch.label([x - 80, y + 80], o.cap, 2) : sketch;
 }
 
 /** Where the supply rail at `top` meets astable `U<n>` at `at`, left to right: RA<n>, RESET, VCC. */
@@ -114,7 +116,7 @@ export const TIMERS: Example[] = [
       "C1 ramps up and down between the two thresholds.",
     ],
     build: () => {
-      const s = new Sketch("opamp-relaxation-oscillator.mcusim")
+      const sketch = new Sketch("opamp-relaxation-oscillator.mcusim")
         // A 1 mV input offset, as a real TL072 has, tips it off the balance point at power-on.
         .add("U1", "opamp", [440, 260], { model: "TL072", params: { VOS: 1e-3 } })
         .add("C1", "capacitor", [320, 300], { rot: 1, params: { farads: 100e-9 } })
@@ -131,9 +133,9 @@ export const TIMERS: Example[] = [
         .wire("R1.2", [520, 380], [520, 260])
         .label([320, 240], "cap", 2);
       // Rail wires to V+ and V- would cross RT and R1, so the op-amp takes its supplies by label.
-      powered(s, "U1");
-      s.wire("U1.3", [520, 260]).label([520, 260], "out", 0).probes("out", "cap");
-      return rails(s, [180, 140]).done();
+      powered(sketch, "U1");
+      sketch.wire("U1.3", [520, 260]).label([520, 260], "out", 0).probes("out", "cap");
+      return rails(sketch, [180, 140]).done();
     },
   },
   {
@@ -197,13 +199,13 @@ export const TIMERS: Example[] = [
       "FC1 reads the pitch: change RB1 to retune it.",
     ],
     build: () => {
-      const s = new Sketch("tone-555-buzzer.mcusim")
+      const sketch = new Sketch("tone-555-buzzer.mcusim")
         .add("V1", "dcVoltage", [160, 280], { params: { volts: 9 } })
         .add("C2", "capacitor", [540, 240], { params: { farads: 10e-6 } })
         .add("BZ1", "buzzer", [620, 300], { rot: 1, model: "passive" })
         .add("FC1", "freqCounter", [560, 140], { params: { gate: 0.1 } })
         .ground("V1.2");
-      return astable(s, 1, [400, 260], 1e3, 6.8e3, 100e-9)
+      return astable(sketch, 1, [400, 260], 1e3, 6.8e3, 100e-9)
         .wire("V1.1", [160, 100], ...rail([400, 260]))
         .wire("U1.out", "C2.1")
         .wire("C2.2", [620, 240], "BZ1.1")
@@ -229,7 +231,7 @@ export const TIMERS: Example[] = [
       "U2's tone rises and falls with it: watch FC1.",
     ],
     build: () => {
-      const s = new Sketch("siren-555.mcusim")
+      const sketch = new Sketch("siren-555.mcusim")
         .add("V1", "dcVoltage", [160, 280], { params: { volts: 9 } })
         .add("R3", "resistor", [560, 240], { params: { ohms: 10e3 } })
         .add("C3", "capacitor", [1040, 320], { rot: 1, params: { farads: 47e-6 } })
@@ -237,8 +239,8 @@ export const TIMERS: Example[] = [
         .add("BZ1", "buzzer", [1160, 300], { rot: 1, model: "passive" })
         .add("FC1", "freqCounter", [1080, 140], { params: { gate: 0.02 } })
         .ground("V1.2");
-      astable(s, 1, [400, 260], 10e3, 47e3, 10e-6);
-      return astable(s, 2, [940, 260], 1e3, 4.7e3, 100e-9, { ctrlCap: false })
+      astable(sketch, 1, [400, 260], 10e3, 47e3, 10e-6);
+      return astable(sketch, 2, [940, 260], 1e3, 4.7e3, 100e-9, { ctrlCap: false })
         .wire("V1.1", [160, 100], ...rail([400, 260]), ...rail([940, 260]))
         .wire("U1.out", "R3.1")
         .wire("R3.2", [620, 240], [620, 480], [1100, 480], [1100, 280], "C3.1")

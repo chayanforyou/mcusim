@@ -9,13 +9,13 @@
 //! new lines; `#` starts a comment.
 
 use super::{ChipDef, Io, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
 const PARAMS: [Param; 4] = [
-    p(&["RATE"], 1e3),
-    p(&["LOOP"], 1.0),
-    p(&["VCC"], 5.0),
-    p(&["ROUT"], 50.0),
+    param(&["RATE"], 1e3),
+    param(&["LOOP"], 1.0),
+    param(&["VCC"], 5.0),
+    param(&["ROUT"], 50.0),
 ];
 
 /// Most words in a pattern.
@@ -75,8 +75,8 @@ pub fn build(given: &ModelParams, text: Option<&str>) -> Result<ChipDef, String>
             vcc,
             vil: 0.3 * vcc,
             vih: 0.7 * vcc,
-            tpd: 0.0,
-            tr: 6e-9,
+            delay: 0.0,
+            transition: 6e-9,
             rout,
             rin: 1e9,
             rpull: 35e3,
@@ -99,7 +99,7 @@ impl Logic for Pattern {
         let half = self.step / 2.0;
         let slack = 1e-9 * self.step;
         #[allow(clippy::cast_precision_loss)]
-        while (self.half as f64) * half <= io.t + slack {
+        while (self.half as f64) * half <= io.time + slack {
             self.half += 1;
         }
         // Now in half-step `half − 1`: step k, first half when even.

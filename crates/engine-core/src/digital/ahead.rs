@@ -5,7 +5,7 @@
 //! and a speculation stops at every ADC sample so the sample is taken from
 //! the analog voltages at that instant.
 
-use super::{Console, Io, IoChange, IoDrive, Logic};
+use super::{Burst, Console, Io, IoChange, IoDrive, Logic};
 
 /// Smallest and largest speculation window (s).
 const MIN_AHEAD: f64 = 2e-6;
@@ -19,6 +19,11 @@ pub trait Machine: Clone + std::fmt::Debug {
     /// Shortest reset Low that resets the chip (s).
     const MIN_RESET_PULSE: f64 = 0.0;
 
+    /// See [`Logic::strong_pull_up`].
+    fn strong_pull_up(&self) -> Option<f64> {
+        None
+    }
+
     /// Simulated time (s).
     fn time(&self) -> f64;
     /// Run to `t` (s), an ADC sample stop or a halt. The last instruction may end past `t`, but
@@ -28,6 +33,12 @@ pub trait Machine: Clone + std::fmt::Debug {
     fn drives(&self) -> Vec<IoDrive>;
     /// Pin changes since the last call.
     fn take_events(&mut self) -> Vec<IoChange>;
+    /// See [`Logic::set_links`]: for transfers started from now on.
+    fn set_links(&mut self, _links: &[(usize, usize)]) {}
+    /// Bursts started since the last call.
+    fn take_bursts(&mut self) -> Vec<Burst> {
+        Vec::new()
+    }
     /// The level outside pin `k` (`None`: not connected).
     fn set_input(&mut self, k: usize, level: Option<bool>);
     /// Voltage on pin `k`, for the ADC.
@@ -93,15 +104,15 @@ pub struct Ahead<M: Machine> {
     /// State at the last commit, consistent with every input seen so far.
     base: M,
     /// Time of the last commit (`base`'s last instruction may end later).
-    at: f64,
+    committed_at: f64,
     /// Run ahead of `base`; `None` before the first evaluation.
-    spec: Option<M>,
-    /// Time `spec` is good to: committed then.
-    until: f64,
+    speculated: Option<M>,
+    /// Time `speculated` is good to: committed then.
+    valid_until: f64,
     /// Drives at `base` and the changes forecast since (time, pin, drive).
     base_drives: Vec<IoDrive>,
     forecast: Vec<IoChange>,
-    /// What the pins were told to drive before `at` (Float at power-on and in reset).
+    /// What the pins were told to drive before `committed_at` (Float at power-on and in reset).
     told: Vec<IoDrive>,
     known: Vec<bool>,
     connected: Vec<bool>,
@@ -117,6 +128,9 @@ pub struct Ahead<M: Machine> {
     pristine: M,
     /// Console bytes to start at the next evaluation.
     inbox: Vec<u8>,
+    /// The pins bursts may go out on, and whether `base` is yet to hear it.
+    links: Vec<(usize, usize)>,
+    links_changed: bool,
 }
 
 impl<M: Machine> Ahead<M> {
@@ -127,10 +141,10 @@ impl<M: Machine> Ahead<M> {
             base_drives: d.drives(),
             told: vec![IoDrive::Float; n],
             pristine: d.clone(),
-            at: d.time(),
-            until: d.time(),
+            committed_at: d.time(),
+            valid_until: d.time(),
             base: d,
-            spec: None,
+            speculated: None,
             forecast: Vec::new(),
             known: vec![false; n],
             connected: vec![true; n],
@@ -140,14 +154,18 @@ impl<M: Machine> Ahead<M> {
             halted: empty,
             empty,
             inbox: Vec::new(),
+            links: Vec::new(),
+            links_changed: false,
         }
     }
 
     fn drive_at(&self, k: usize, t: f64) -> IoDrive {
-        self.forecast
+        // In time order, and thousands long during a transfer.
+        let past = self.forecast.partition_point(|e| e.0 <= t);
+        self.forecast[..past]
             .iter()
             .rev()
-            .find(|e| e.1 == k && e.0 <= t)
+            .find(|e| e.1 == k)
             .map_or(self.base_drives[k], |e| e.2)
     }
 
@@ -158,73 +176,87 @@ impl<M: Machine> Ahead<M> {
         match self.drive_at(k, t) {
             IoDrive::High => level,
             IoDrive::Low => !level,
-            IoDrive::PullUp | IoDrive::PullDown | IoDrive::Float | IoDrive::Analog(_) => false,
+            IoDrive::PullUp
+            | IoDrive::StrongPullUp
+            | IoDrive::PullDown
+            | IoDrive::Float
+            | IoDrive::Analog(_) => false,
         }
     }
 
     /// Run a copy of `base` ahead and fill `io` with the forecast from
-    /// `at` on, first what the pins drive then and were not told.
+    /// `committed_at` on, first what the pins drive then and were not told.
     fn speculate(&mut self, io: &mut Io<'_>) {
-        let from = self.at;
-        let mut spec = self.base.clone();
+        let from = self.committed_at;
+        let mut copy = self.base.clone();
         self.forecast = (0..self.told.len())
             .filter(|&k| self.told[k] != self.base_drives[k])
             .map(|k| (from, k, self.base_drives[k]))
             .collect();
         if self.halted {
             io.forecast = Some((from, self.forecast.clone()));
-            self.spec = Some(spec);
+            self.speculated = Some(copy);
             return;
         }
-        spec.run_until(from + self.window);
+        copy.run_until(from + self.window);
         // A sample due now takes the voltages just committed (a wake at
         // the present time would never come).
-        while spec.time() <= from && spec.take_sample_stop() {
-            spec.run_until(from + self.window);
+        while copy.time() <= from && copy.take_sample_stop() {
+            copy.run_until(from + self.window);
         }
-        self.halted = spec.halted();
-        self.until = spec.time().min(from + self.window);
-        self.forecast.extend(spec.take_events());
+        self.halted = copy.halted();
+        self.valid_until = copy.time().min(from + self.window);
+        // An instruction that began before `from` may change a pin a little
+        // before it: the pins get to know now.
+        let events = copy.take_events().into_iter();
+        (self.forecast).extend(events.map(|(at, k, drive)| (at.max(from), k, drive)));
+        io.bursts = Some((from, copy.take_bursts()));
+        debug_assert!(self.forecast.windows(2).all(|w| w[0].0 <= w[1].0));
         io.forecast = Some((from, self.forecast.clone()));
         if !self.halted {
-            io.wake = Some(self.until);
+            io.wake = Some(self.valid_until);
         }
-        self.spec = Some(spec);
+        self.speculated = Some(copy);
     }
 
-    /// Make `d`, run to `at`, the committed state with the inputs in `io`.
-    fn commit(&mut self, mut d: M, at: f64, io: &Io<'_>) {
+    /// Make `machine`, run to `at`, the committed state with the inputs in `io`.
+    fn commit(&mut self, mut machine: M, at: f64, io: &Io<'_>) {
         // The new forecast replaces the old one from here on.
         for &(_, k, drive) in self.forecast.iter().filter(|e| e.0 < at) {
             self.told[k] = drive;
         }
-        self.at = at;
+        self.committed_at = at;
         for k in 0..self.known.len() {
             if self.connected[k] {
                 self.known[k] = io.inputs[k];
-                d.set_input(k, Some(io.inputs[k]));
+                machine.set_input(k, Some(io.inputs[k]));
             }
-            d.set_analog(k, io.analog[k]);
+            machine.set_analog(k, io.analog[k]);
         }
         // A sample the run stopped at is taken with these voltages.
-        d.take_sample_stop();
-        d.take_events();
-        d.forget_serial(self.emitted);
-        self.base_drives = d.drives();
-        self.base = d;
+        machine.take_sample_stop();
+        machine.take_events();
+        machine.take_bursts();
+        if std::mem::take(&mut self.links_changed) {
+            machine.set_links(&self.links);
+        }
+        machine.forget_serial(self.emitted);
+        self.base_drives = machine.drives();
+        self.base = machine;
     }
 }
 
 impl<M: Machine + Send + 'static> Logic for Ahead<M> {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
-        let Some(spec) = self.spec.take() else {
-            let d = self.base.clone();
-            self.commit(d, self.at, io);
+        let t = io.time;
+        if self.speculated.is_none() {
+            let rerun = self.base.clone();
+            self.commit(rerun, self.committed_at, io);
             self.speculate(io);
             return;
-        };
+        }
         let surprise = !self.inbox.is_empty()
+            || self.links_changed
             || (0..self.known.len()).any(|k| {
                 self.connected[k]
                     && io.inputs[k] != self.known[k]
@@ -232,31 +264,31 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
             });
         if !surprise {
             self.known.copy_from_slice(io.inputs);
-            if t < self.until || self.halted {
-                self.spec = Some(spec);
+            if t < self.valid_until || self.halted {
                 return;
             }
-            self.commit(spec, self.until, io);
+            let ahead = self.speculated.take().expect("checked above");
+            self.commit(ahead, self.valid_until, io);
             self.window = (self.window * 2.0).min(MAX_AHEAD);
             self.speculate(io);
             return;
         }
         // Re-run from the snapshot to the change.
-        let mut d = self.base.clone();
+        let mut rerun = self.base.clone();
         loop {
-            d.run_until(t);
+            rerun.run_until(t);
             // ADC samples on the way keep the voltages of the snapshot.
-            if !d.take_sample_stop() || d.halted() {
+            if !rerun.take_sample_stop() || rerun.halted() {
                 break;
             }
         }
-        self.halted = d.halted();
+        self.halted = rerun.halted();
         // Console bytes start on the RX line from now.
         let inbox = std::mem::take(&mut self.inbox);
-        d.send_serial(&inbox);
+        rerun.send_serial(&inbox);
         self.window = (2.0 * (t - self.last_surprise)).clamp(MIN_AHEAD, MAX_AHEAD);
         self.last_surprise = t;
-        self.commit(d, t, io);
+        self.commit(rerun, t, io);
         self.speculate(io);
     }
 
@@ -276,28 +308,38 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
         M::MIN_RESET_PULSE
     }
 
+    fn strong_pull_up(&self) -> Option<f64> {
+        self.base.strong_pull_up()
+    }
+
     /// Back to the power-on state (core, RAM and peripherals), keeping what
     /// the program wrote to flash up to chip time `t`; runs from chip time 0.
     fn reset(&mut self, t: f64) -> f64 {
         // The committed state, run on to the reset with the inputs it knows.
-        let mut b = self.base.clone();
-        while b.time() < t && !b.halted() {
-            b.run_until(t);
-            if !b.take_sample_stop() && b.time() < t {
+        let mut before = self.base.clone();
+        while before.time() < t && !before.halted() {
+            before.run_until(t);
+            if !before.take_sample_stop() && before.time() < t {
                 break;
             }
         }
-        let mut d = self.pristine.clone();
-        d.keep_flash_of(&b);
-        self.base_drives = d.drives();
+        let mut fresh = self.pristine.clone();
+        fresh.keep_flash_of(&before);
+        fresh.set_links(&self.links);
+        self.base_drives = fresh.drives();
         self.told.fill(IoDrive::Float);
         self.forecast.clear();
         self.halted = self.empty;
-        self.spec = None;
-        self.emitted = d.time();
-        self.at = d.time();
-        self.base = d;
+        self.speculated = None;
+        self.emitted = fresh.time();
+        self.committed_at = fresh.time();
+        self.base = fresh;
         self.base.time()
+    }
+
+    fn set_links(&mut self, links: &[(usize, usize)]) {
+        self.links = links.to_vec();
+        self.links_changed = true;
     }
 
     fn console(&mut self) -> Option<&mut dyn Console> {
@@ -308,7 +350,7 @@ impl<M: Machine + Send + 'static> Logic for Ahead<M> {
 impl<M: Machine> Console for Ahead<M> {
     fn take_output(&mut self, t: f64) -> Vec<u8> {
         // Bytes up to `t` are final even if the speculation is re-run later.
-        let m = self.spec.as_ref().unwrap_or(&self.base);
+        let m = self.speculated.as_ref().unwrap_or(&self.base);
         let out = m
             .serial_log()
             .iter()
@@ -427,7 +469,7 @@ mod tests {
         let mut a = Ahead::new(s, false);
         let (levels, analog) = ([false], [1.5]);
         let mut io = Io {
-            t: 0.0,
+            time: 0.0,
             inputs: &levels,
             prev: &levels,
             analog: &analog,
@@ -436,11 +478,12 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         a.eval(&mut io);
         // Not a wake at the present time, which would never come.
         assert_eq!(io.wake, Some(MAX_AHEAD));
-        assert_eq!(a.spec.as_ref().unwrap().sampled, Some(1.5));
+        assert_eq!(a.speculated.as_ref().unwrap().sampled, Some(1.5));
     }
 
     #[test]

@@ -5,7 +5,7 @@ import type { Part } from "./model";
 /** The part and the pin index (from 0) that `ref` names; null when it is no pin of `parts`. */
 export function pinOf(parts: readonly Part[], ref: string): { part: Part; pin: number } | null {
   const dot = ref.indexOf(".");
-  const part = dot > 0 ? parts.find((p) => p.id === ref.slice(0, dot)) : undefined;
+  const part = dot > 0 ? parts.find((part) => part.id === ref.slice(0, dot)) : undefined;
   if (!part) return null;
   const name = ref.slice(dot + 1);
   const pin = /^\d+$/.test(name) ? Number(name) - 1 : (pinNamesOf(part)?.indexOf(name) ?? -1);

@@ -9,8 +9,8 @@ import { decodeReply } from "@/engine/protocol";
 import { chipPins } from "@/engine/wasm/engine";
 import { firmwareSize } from "@/lib/firmware";
 import type { ChipPin } from "./chips";
-import { BLACK_PILL, BLUE_PILL, stm32PinNames } from "./boards";
-import { circuit, netlistOf, R, tran } from "./fixtures";
+import { BLACK_PILL, BLUE_PILL, CH32V003_EVT, NUCLEO_F446, stm32PinNames } from "./boards";
+import { circuit, netlistOf, partCurrentsAt, R, tran } from "./fixtures";
 import { defaultParams, PARTS, type Firmware } from "./registry";
 
 const elf = (name: string) =>
@@ -18,7 +18,7 @@ const elf = (name: string) =>
 
 describe("STM32 boards", () => {
   it("engine pin order", () => {
-    for (const chip of ["STM32F103C8", "STM32F401CC"]) {
+    for (const chip of ["STM32F103C8", "STM32F401CC", "STM32F446RE"]) {
       const r = decodeReply<ChipPin[]>(chipPins(chip, "{}"));
       if (!("ok" in r)) throw new Error(r.error);
       expect(r.ok.map((q) => q.name)).toEqual(stm32PinNames(chip));
@@ -92,4 +92,49 @@ describe("STM32 boards", () => {
       expect(Math.max(...led)).toBeGreaterThan(3.2);
     });
   }
+
+  it("runs an ELF program on the Nucleo-F446RE: PWM on A0, USART1 on D8, the SPI clock on LD2", () => {
+    const nets = NUCLEO_F446.pins.map((q, k) => (q.signal === "GND" ? "0" : `n${k}`));
+    const net = (name: string) => nets[NUCLEO_F446.pins.findIndex((q) => q.name === name)];
+    const s = circuit([{ kind: "nucleoF446", nets, text: elf("chip-f446") }, R(10e3, net("A0"), "0")]);
+    const { id } = s.parts[0];
+    const spice = netlistOf(s);
+    const res = tran(spice, 5e-3, 1e-6);
+    const rises = (name: string) => {
+      const v = res.nodeVoltages[net(name)];
+      return res.time.filter((_, k) => k > 0 && v[k - 1] < 1.65 && v[k] >= 1.65);
+    };
+    const pwm = rises("A0");
+    expect((pwm[pwm.length - 1] - pwm[pwm.length - 2]) * 1e3).toBeCloseTo(1, 4);
+    expect(rises("D8").length).toBeGreaterThan(20);
+    expect(rises("D13").length).toBe(8);
+    // Both 3.3 V pins and the 5 V pin carry the board's supplies.
+    for (const [name, volts] of [
+      ["IOREF", 3.3],
+      ["3V3", 3.3],
+      ["5V", 5],
+    ] as const)
+      expect(res.nodeVoltages[net(name)].at(-1)).toBeCloseTo(volts, 6);
+    // LD2 hangs from D13 to ground; the open USER button leaves PC13 High.
+    expect(spice.elements).toContainEqual(expect.objectContaining({ id: `${id}:L`, a: net("D13"), b: "0" }));
+    expect(spice.elements).toContainEqual(expect.objectContaining({ id: `${id}:RPC13`, b: `${id}:PC13` }));
+  });
+
+  it("runs a program on the CH32V003 EVT board; an LED pin held Low lights its LED", () => {
+    const at = (name: string) => CH32V003_EVT.pins.findIndex((q) => q.name === name);
+    const nets = CH32V003_EVT.pins.map((q, k) => (q.signal === "GND" || q.name === "LED1" ? "0" : `n${k}`));
+    const s = circuit([{ kind: "ch32v003evt", nets, text: elf("chip-ch32") }]);
+    const res = tran(netlistOf(s), 6e-3, 1e-6);
+    // The test program's 1 kHz PWM on PC4, on the board's 3.3 V.
+    const pwm = res.nodeVoltages[nets[at("PC4")]];
+    const up = res.time.filter((_, k) => k > 0 && pwm[k - 1] < 1.65 && pwm[k] >= 1.65);
+    expect((up[up.length - 1] - up[up.length - 2]) * 1e3).toBeCloseTo(1, 4);
+    expect(res.nodeVoltages[nets[at("VCC")]].at(-1)).toBeCloseTo(3.3, 6);
+    // After the pins' currents: LED1, with 1.5 mA through its 1 kΩ, and LED2, whose pin is open.
+    const i = partCurrentsAt(s, 1e-6, 1e-7)[s.parts[0].id];
+    const [led1, led2] = i.slice(nets.length);
+    expect(led1).toBeCloseTo((3.3 - 1.8) / 1e3, 5);
+    expect(Math.abs(led2)).toBeLessThan(1e-6);
+    expect(i[at("LED1")]).toBeCloseTo(-led1, 9);
+  });
 });

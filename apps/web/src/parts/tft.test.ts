@@ -78,6 +78,36 @@ describe("TFT modules", () => {
     expect(rgb(f, 125, 3)).toEqual([255, 255, 0]);
   }, 120_000);
 
+  it("the bare 14-pin panel needs both supplies, and its backlight LEDs their own", () => {
+    const at = { GND: 1, CS: 2, SCK: 4, SDA: 5, RESET: 6, IOVCC: 8, VCI: 9, "LED+": 10 };
+    const panel = (changes: Partial<Record<keyof typeof at, string>> = {}) => {
+      const nets = ["", "0", "cs", "", "sck", "sda", "rst", "", "3v3", "3v3", "bl", "0", "0", "0"];
+      for (const [pin, net] of Object.entries(changes)) nets[at[pin as keyof typeof at]] = net;
+      const s = circuit([
+        { kind: "battery", id: "V1", nets: ["3v3", "0"], params: { volts: 3.3 } },
+        { kind: "tft", id: "TFT1", model: "st7789-fpc", nets, params: {} },
+        { kind: "resistor", id: "R1", nets: ["3v3", "bl"], params: { ohms: 10 } },
+      ]);
+      const elements = netlistOf(s).elements;
+      return {
+        chip: elements.find((e) => e.kind === "logic"),
+        lamps: elements.filter((e) => e.kind === "diode").length,
+      };
+    };
+    const { chip, lamps } = panel();
+    // 3-wire whatever the setting, DC unused.
+    expect(chip).toMatchObject({
+      chip: "st7789",
+      pins: ["cs", "sck", "sda", "", "rst"],
+      model: { IFACE: 1 },
+    });
+    expect(chip).toMatchObject({ power: { vdd: "3v3" } });
+    expect(lamps).toBe(3);
+    for (const open of ["IOVCC", "VCI", "GND"] as const)
+      expect(panel({ [open]: "" }).chip).toMatchObject({ power: { vdd: "0", vss: "0" } });
+    expect(panel({ "LED+": "" }).lamps).toBe(0);
+  });
+
   it("every type builds", () => {
     expect(TFT_TYPES.map((t) => t.chip)).toContain("st7789");
   });

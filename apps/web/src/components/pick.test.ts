@@ -16,23 +16,18 @@ const parts = [part("R1", "resistor"), part("SW1", "pushButton")];
 
 describe("hover key", () => {
   it("names the part, wire or note a click would select", () => {
-    expect(hoverKey({ parts: ["R1"], wires: [] }, parts, false)).toBe("p:R1");
-    expect(hoverKey({ parts: [], wires: ["w3"] }, parts, false)).toBe("w:w3");
-    expect(hoverKey({ parts: [], wires: [], notes: ["n2"] }, parts, false)).toBe("n:n2");
-    expect(hoverKey(NOTHING, parts, false)).toBeNull();
-  });
-
-  it("while running, a part the simulation operates is not hovered; others still are", () => {
-    expect(hoverKey({ parts: ["SW1"], wires: [] }, parts, true)).toBeNull();
-    expect(hoverKey({ parts: ["SW1"], wires: [] }, parts, false)).toBe("p:SW1");
-    expect(hoverKey({ parts: ["R1"], wires: [] }, parts, true)).toBe("p:R1");
+    expect(hoverKey({ parts: ["R1"], wires: [] })).toBe("p:R1");
+    expect(hoverKey({ parts: [], wires: ["w3"] })).toBe("w:w3");
+    expect(hoverKey({ parts: [], wires: [], notes: ["n2"] })).toBe("n:n2");
+    expect(hoverKey(NOTHING)).toBeNull();
   });
 });
 
 describe("hover shows", () => {
-  const idle = { tool: "select", placing: false, gesture: "none", spaceHeld: false };
+  const idle = { running: false, tool: "select", placing: false, gesture: "none", spaceHeld: false };
   it("only with the select tool and nothing under way", () => {
     expect(hoverShows(idle)).toBe(true);
+    expect(hoverShows({ ...idle, running: true })).toBe(false);
     expect(hoverShows({ ...idle, tool: "wire" })).toBe(false);
     expect(hoverShows({ ...idle, tool: "probe" })).toBe(false);
     expect(hoverShows({ ...idle, placing: true })).toBe(false);
@@ -79,8 +74,11 @@ describe("pick (click and hover)", () => {
     expect(at(300, 134, [], 0.4).wires).toEqual(["w3"]);
   });
 
-  it("while running, an operated part wins anywhere in its hit area", () => {
+  it("while running, only a part the simulation operates, anywhere in its hit area", () => {
     expect(at(300, 120, [pad("SW1")], 1, true).parts).toEqual(["SW1"]);
+    expect(at(300, 120, [{ id: "R1", body: true }], 1, true)).toEqual(NOTHING);
+    expect(at(300, 120, [], 1, true)).toEqual(NOTHING);
+    expect(at(0, 0, [], 1, true)).toEqual(NOTHING);
     expect(at(300, 120, [pad("SW1")], 1, false).wires).toEqual(["w3"]);
   });
 

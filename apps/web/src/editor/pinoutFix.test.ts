@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EXAMPLES } from "@/examples";
 import { pinNamesOf } from "@/parts/registry";
-import { add, key, rotate, type Pt } from "./geometry";
+import { addPoints, pointKey, rotate, type Pt } from "./geometry";
 import type { Part, Schematic } from "./model";
 import { isLegacyKind } from "./legacyInstruments";
 import { connectivity, pinPositions } from "./netlist";
@@ -117,11 +117,11 @@ describe("files saved at pin-layout revision 2", () => {
     const now = connectivity(example("ips-inverter"));
     expect(renamedIps(connectivity(s).netlist, now)).toEqual(sorted(now.netlist));
     const raw = v2File("ips-inverter");
-    const moved = s.parts.filter((p, i) => key(p.at) !== key(raw.parts[i].at));
+    const moved = s.parts.filter((p, i) => pointKey(p.at) !== pointKey(raw.parts[i].at));
     // Every label on a pin moves out with the widened package (8); only RF2's and RF3's change rows (3).
     const u = raw.parts.find((p) => p.kind === "dspic30f2010")!;
-    const onPins = new Set(oldPinPlaces(u)!.flatMap((q) => (q ? [key(q)] : [])));
-    const flags = raw.parts.filter((p) => p.kind === "label" && onPins.has(key(p.at)));
+    const onPins = new Set(oldPinPlaces(u)!.flatMap((q) => (q ? [pointKey(q)] : [])));
+    const flags = raw.parts.filter((p) => p.kind === "label" && onPins.has(pointKey(p.at)));
     expect(moved.map((p) => p.text).sort()).toEqual(flags.map((p) => p.text).sort());
     const rowChanged = moved.filter((p) => p.at[1] !== raw.parts.find((q) => q.id === p.id)!.at[1]);
     expect(rowChanged.map((p) => p.text).sort()).toEqual(["lcd_d4", "lcd_d5"]);
@@ -132,8 +132,8 @@ describe("files saved at pin-layout revision 2", () => {
     const raw = v2File("pic16f887-wiring");
     const s = parseSchematic(raw);
     const u = s.parts.find((p) => p.id === "U1")!;
-    const old = new Set(oldPinPlaces(u)!.flatMap((q) => (q ? [key(q)] : [])));
-    for (const w of s.wires) expect(old.has(key(w.a)) || old.has(key(w.b)), w.id).toBe(false);
+    const old = new Set(oldPinPlaces(u)!.flatMap((q) => (q ? [pointKey(q)] : [])));
+    for (const w of s.wires) expect(old.has(pointKey(w.a)) || old.has(pointKey(w.b)), w.id).toBe(false);
     const added = s.parts.filter((p) => !raw.parts.some((q) => q.id === p.id)).map((p) => p.text);
     // "led" needs no new label: its stub was one step long and the far end is now RB1's place
     // (revision 8 widened the package), so the stub goes and the user's label follows RD0.
@@ -207,12 +207,12 @@ describe("files saved at pin-layout revision 3", () => {
     const old = new Set(
       ["U1", "U2"].flatMap((id) => {
         const u = s.parts.find((p) => p.id === id)!;
-        const now = pinPositions(u).map(key);
-        return oldPinPlaces(u, 3)!.flatMap((q, k) => (q && key(q) !== now[k] ? [key(q)] : []));
+        const now = pinPositions(u).map(pointKey);
+        return oldPinPlaces(u, 3)!.flatMap((q, k) => (q && pointKey(q) !== now[k] ? [pointKey(q)] : []));
       }),
     );
     expect(old.size).toBe(2 * 44);
-    for (const w of s.wires) expect(old.has(key(w.a)) || old.has(key(w.b)), w.id).toBe(false);
+    for (const w of s.wires) expect(old.has(pointKey(w.a)) || old.has(pointKey(w.b)), w.id).toBe(false);
     // The user's "led" label, plus one on the cut-back C13 wire and one on the C13 pin.
     expect(s.parts.filter((p) => p.kind === "label" && p.text === "led")).toHaveLength(3);
   });
@@ -367,8 +367,9 @@ describe("files saved at pin-layout revision 5", () => {
         [340, 340],
         [600, 220],
       ] as Pt[]
-    ).map(key);
-    for (const w of s.wires) expect(gone.includes(key(w.a)) || gone.includes(key(w.b)), w.id).toBe(false);
+    ).map(pointKey);
+    for (const w of s.wires)
+      expect(gone.includes(pointKey(w.a)) || gone.includes(pointKey(w.b)), w.id).toBe(false);
     expect(s.wires.find((w) => w.id === "W3")).toEqual({ id: "W3", a: [260, 400], b: [300, 400] });
     expect(s.notes?.map((n) => (n.kind === "text" ? n.text : "")).sort()).toEqual([
       "ESP1 pin EN no longer exists: check the wire here",
@@ -396,7 +397,7 @@ describe("files saved at pin-layout revision 9", () => {
     const part: Part = { id: "X1", kind, at: [400, 400], rot, params: {} };
     const old = oldPinPlaces(part, 9) as Pt[];
     // A wire from each old pin to a named net.
-    const ends = old.map((at, k) => add(at, rotate(outward[k], rot)));
+    const ends = old.map((at, k) => addPoints(at, rotate(outward[k], rot)));
     const raw: Schematic = {
       version: 1,
       geometry: 9,

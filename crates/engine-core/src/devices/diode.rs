@@ -2,10 +2,10 @@
 //! series resistance, depletion and diffusion charge. Zeners and LEDs are this
 //! model with suitable parameters.
 
-use crate::device::{Ctx, Device, Node, Slots, Stamper};
+use crate::device::{Ctx, Device, Memory, Node, Slots, Stamper};
 
 use super::junction::{depletion, limit, pn, vcrit, VT_300K};
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 
 /// Diode parameters (SPICE names in brackets).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,23 +35,23 @@ pub struct DiodeParams {
 }
 
 const TABLE: [Param; 16] = [
-    p(&["IS"], 1e-14),
-    p(&["N"], 1.0),
-    p(&["RS"], 0.0),
-    p(&["CJO", "CJ0", "CJ"], 0.0),
-    p(&["VJ", "PB"], 1.0),
-    p(&["M", "MJ"], 0.5),
-    p(&["FC"], 0.5),
-    p(&["TT"], 0.0),
-    p(&["BV"], f64::NAN),
-    p(&["IBV"], 1e-3),
-    p(&["NBV"], f64::NAN), // defaults to N, as in ngspice
+    param(&["IS"], 1e-14),
+    param(&["N"], 1.0),
+    param(&["RS"], 0.0),
+    param(&["CJO", "CJ0", "CJ"], 0.0),
+    param(&["VJ", "PB"], 1.0),
+    param(&["M", "MJ"], 0.5),
+    param(&["FC"], 0.5),
+    param(&["TT"], 0.0),
+    param(&["BV"], f64::NAN),
+    param(&["IBV"], 1e-3),
+    param(&["NBV"], f64::NAN), // defaults to N, as in ngspice
     // Accepted and ignored: temperature behaviour (we simulate at TNOM = 27 °C) and noise.
-    p(&["EG"], 1.11),
-    p(&["XTI"], 3.0),
-    p(&["TNOM"], 27.0),
-    p(&["KF"], 0.0),
-    p(&["AF"], 1.0),
+    param(&["EG"], 1.11),
+    param(&["XTI"], 3.0),
+    param(&["TNOM"], 27.0),
+    param(&["KF"], 0.0),
+    param(&["AF"], 1.0),
 ];
 
 impl DiodeParams {
@@ -102,35 +102,36 @@ pub struct Diode {
     id: String,
     anode: Node,
     cathode: Node,
-    p: DiodeParams,
+    params: DiodeParams,
     /// Breakdown knee, adjusted so the current at `-BV` is `IBV` (as SPICE does).
     bv_eff: Option<f64>,
 }
 
 impl Diode {
     /// A diode with the given parameters.
-    pub fn new(id: String, anode: Node, cathode: Node, p: DiodeParams) -> Self {
-        let bv_eff =
-            p.bv.map(|bv| breakdown_knee(bv, p.ibv, p.is, p.nbv * VT_300K));
+    pub fn new(id: String, anode: Node, cathode: Node, params: DiodeParams) -> Self {
+        let bv_eff = params
+            .bv
+            .map(|bv| breakdown_knee(bv, params.ibv, params.is, params.nbv * VT_300K));
         Self {
             id,
             anode,
             cathode,
-            p,
+            params,
             bv_eff,
         }
     }
 
     fn vte(&self) -> f64 {
-        self.p.n * VT_300K
+        self.params.n * VT_300K
     }
 
     /// Junction current and conductance at `v` (without gmin).
     pub fn eval(&self, v: f64) -> (f64, f64) {
-        let (is, vte) = (self.p.is, self.vte());
+        let (is, vte) = (self.params.is, self.vte());
         match self.bv_eff {
             Some(bv) if v < -bv && v < -3.0 * vte => {
-                let vtb = self.p.nbv * VT_300K;
+                let vtb = self.params.nbv * VT_300K;
                 let e = (-(bv + v) / vtb).exp();
                 (-is * e, is * e / vtb)
             }
@@ -170,7 +171,7 @@ impl Device for Diode {
     }
 
     fn internal_count(&self) -> usize {
-        usize::from(self.p.rs > 0.0)
+        usize::from(self.params.rs > 0.0)
     }
 
     fn state_count(&self) -> usize {
@@ -181,38 +182,57 @@ impl Device for Diode {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn has_junctions(&self) -> bool {
+        true
+    }
+
+    fn memory(&self) -> Memory {
+        Memory::Settles
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
         // With RS the junction sits between an internal node and the cathode.
-        let a = if self.p.rs > 0.0 {
-            let j = s.internal(at, 0);
-            s.conductance(self.anode, j, 1.0 / self.p.rs);
+        let a = if self.params.rs > 0.0 {
+            let j = stamper.internal(slots, 0);
+            stamper.conductance(self.anode, j, 1.0 / self.params.rs);
             j
         } else {
             self.anode
         };
-        let v_iter = ctx.v(a) - ctx.v(self.cathode);
-        let v_old = ctx.states.now[at.state];
+        let v_iter = ctx.voltage_at(a) - ctx.voltage_at(self.cathode);
+        let v_old = ctx.states.now[slots.state];
         let vte = self.vte();
         let (v, limited) = match self.bv_eff {
             // In breakdown, limit the mirrored voltage around the knee.
-            Some(bv) if v_iter < (-bv + 10.0 * self.p.nbv * VT_300K).min(0.0) => {
-                let vtb = self.p.nbv * VT_300K;
-                let (u, l) = limit(-(v_iter + bv), -(v_old + bv), vtb, vcrit(self.p.is, vtb));
+            Some(bv) if v_iter < (-bv + 10.0 * self.params.nbv * VT_300K).min(0.0) => {
+                let vtb = self.params.nbv * VT_300K;
+                let (u, l) = limit(
+                    -(v_iter + bv),
+                    -(v_old + bv),
+                    vtb,
+                    vcrit(self.params.is, vtb),
+                );
                 (-(u + bv), l)
             }
-            _ => limit(v_iter, v_old, vte, vcrit(self.p.is, vte)),
+            _ => limit(v_iter, v_old, vte, vcrit(self.params.is, vte)),
         };
         ctx.limited |= limited;
-        ctx.states.now[at.state] = v;
+        ctx.states.now[slots.state] = v;
 
         let (id, gd) = self.eval(v);
         // Charge: depletion plus diffusion (TT times the junction current).
-        let (qd, cd) = depletion(v, self.p.cjo, self.p.vj, self.p.m, self.p.fc);
-        let (a0, ic) = ctx.ddt(at.state + 1, qd + self.p.tt * id);
-        let g = gd + ctx.gmin + a0 * (cd + self.p.tt * gd);
+        let (qd, cd) = depletion(
+            v,
+            self.params.cjo,
+            self.params.vj,
+            self.params.m,
+            self.params.fc,
+        );
+        let (a0, ic) = ctx.derivative(slots.state + 1, qd + self.params.tt * id);
+        let g = gd + ctx.gmin + a0 * (cd + self.params.tt * gd);
         let i = id + ctx.gmin * v + ic;
-        s.conductance(a, self.cathode, g);
-        s.current(a, self.cathode, i - g * v);
+        stamper.conductance(a, self.cathode, g);
+        stamper.current(a, self.cathode, i - g * v);
     }
 }
 

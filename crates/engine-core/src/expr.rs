@@ -228,15 +228,15 @@ impl Expr {
 
     fn parse_with(src: &str, params: Option<Lookup<'_>>) -> Result<Self, String> {
         let mut p = Parser {
-            s: src.as_bytes(),
+            bytes: src.as_bytes(),
             src,
-            i: 0,
+            position: 0,
             probes: Vec::new(),
             params,
         };
         let root = p.ternary()?;
         p.skip_ws();
-        if p.i < p.s.len() {
+        if p.position < p.bytes.len() {
             return Err(p.error("unexpected text"));
         }
         Ok(Self {
@@ -387,9 +387,9 @@ pub fn rename_probes(
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<f64>;
 
 struct Parser<'a> {
-    s: &'a [u8],
+    bytes: &'a [u8],
     src: &'a str,
-    i: usize,
+    position: usize,
     probes: Vec<Probe>,
     /// Named constants (`.param`), if any.
     params: Option<Lookup<'a>>,
@@ -397,20 +397,24 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn error(&self, what: &str) -> String {
-        format!("{what} at position {} in \"{}\"", self.i + 1, self.src)
+        format!(
+            "{what} at position {} in \"{}\"",
+            self.position + 1,
+            self.src
+        )
     }
 
     fn skip_ws(&mut self) {
-        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
-            self.i += 1;
+        while self.position < self.bytes.len() && self.bytes[self.position].is_ascii_whitespace() {
+            self.position += 1;
         }
     }
 
     /// Consume `tok` (after whitespace) if it comes next.
     fn eat(&mut self, tok: &str) -> bool {
         self.skip_ws();
-        if self.s[self.i..].starts_with(tok.as_bytes()) {
-            self.i += tok.len();
+        if self.bytes[self.position..].starts_with(tok.as_bytes()) {
+            self.position += tok.len();
             true
         } else {
             false
@@ -460,7 +464,7 @@ impl Parser<'_> {
             self.skip_ws();
             for &(tok, op) in *ops {
                 // `*` must not swallow the `**` power operator.
-                if tok == "*" && self.s[self.i..].starts_with(b"**") {
+                if tok == "*" && self.bytes[self.position..].starts_with(b"**") {
                     break 'outer;
                 }
                 if self.eat(tok) {
@@ -499,34 +503,36 @@ impl Parser<'_> {
 
     fn primary(&mut self) -> Result<Node, String> {
         self.skip_ws();
-        let Some(&c) = self.s.get(self.i) else {
+        let Some(&c) = self.bytes.get(self.position) else {
             return Err(self.error("expression ends early"));
         };
         if c == b'(' {
-            self.i += 1;
+            self.position += 1;
             let e = self.ternary()?;
             self.expect(")")?;
             return Ok(e);
         }
         if c.is_ascii_digit() || c == b'.' {
-            let end = number_end(self.s, self.i).ok_or_else(|| self.error("bad number"))?;
+            let end =
+                number_end(self.bytes, self.position).ok_or_else(|| self.error("bad number"))?;
             let mut stop = end;
-            while stop < self.s.len() && self.s[stop].is_ascii_alphabetic() {
+            while stop < self.bytes.len() && self.bytes[stop].is_ascii_alphabetic() {
                 stop += 1;
             }
-            let v =
-                spice_number(&self.src[self.i..stop]).ok_or_else(|| self.error("bad number"))?;
-            self.i = stop;
+            let v = spice_number(&self.src[self.position..stop])
+                .ok_or_else(|| self.error("bad number"))?;
+            self.position = stop;
             return Ok(Node::Num(v));
         }
         if c.is_ascii_alphabetic() || c == b'_' {
-            let start = self.i;
-            while self.i < self.s.len()
-                && (self.s[self.i].is_ascii_alphanumeric() || self.s[self.i] == b'_')
+            let start = self.position;
+            while self.position < self.bytes.len()
+                && (self.bytes[self.position].is_ascii_alphanumeric()
+                    || self.bytes[self.position] == b'_')
             {
-                self.i += 1;
+                self.position += 1;
             }
-            let name = self.src[start..self.i].to_ascii_lowercase();
+            let name = self.src[start..self.position].to_ascii_lowercase();
             return self.named(&name, start);
         }
         Err(self.error("unexpected character"))
@@ -554,7 +560,7 @@ impl Parser<'_> {
             }
             (_, true) => {
                 let (f, arity) = Func::lookup(name).ok_or_else(|| {
-                    self.i = start;
+                    self.position = start;
                     self.error(&format!("unknown function '{name}'"))
                 })?;
                 let mut args = vec![self.ternary()?];
@@ -571,7 +577,7 @@ impl Parser<'_> {
                 if let Some(v) = self.params.and_then(|lookup| lookup(name)) {
                     return Ok(Node::Num(v));
                 }
-                self.i = start;
+                self.position = start;
                 Err(self.error(&format!("unknown name '{name}'")))
             }
         }
@@ -580,11 +586,12 @@ impl Parser<'_> {
     /// A node name or element id inside `V(...)` / `I(...)`.
     fn raw_arg(&mut self) -> Result<String, String> {
         self.skip_ws();
-        let start = self.i;
-        while self.i < self.s.len() && !matches!(self.s[self.i], b',' | b')') {
-            self.i += 1;
+        let start = self.position;
+        while self.position < self.bytes.len() && !matches!(self.bytes[self.position], b',' | b')')
+        {
+            self.position += 1;
         }
-        let arg = self.src[start..self.i].trim();
+        let arg = self.src[start..self.position].trim();
         if arg.is_empty() {
             return Err(self.error("expected a name"));
         }

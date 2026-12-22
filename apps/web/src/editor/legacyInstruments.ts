@@ -12,7 +12,7 @@
  * reference) and the parts' floating windows have no place in the dock and are dropped.
  */
 import { pinNamesOf } from "@/parts/registry";
-import { add, distToSegment, eq, key, rotate, type Pt, type Rot } from "./geometry";
+import { addPoints, distToSegment, samePoint, pointKey, rotate, type Pt, type Rot } from "./geometry";
 import {
   DECODERS,
   SCOPE_CHANNELS,
@@ -66,7 +66,7 @@ export const legacyInstrument = (
   params: unknown,
 ): LegacyInstrument => ({
   kind,
-  pins: LEGACY[kind].pins.map((o) => add(at, rotate(o, rot))),
+  pins: LEGACY[kind].pins.map((o) => addPoints(at, rotate(o, rot))),
   params: Object.fromEntries(
     Object.entries(params && typeof params === "object" ? params : {}).filter(
       (e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]),
@@ -77,28 +77,32 @@ export const legacyInstrument = (
 /** The parts' decoders by their old setting (0: none). */
 const OLD_DECODERS: (DecoderName | null)[] = [null, "UART", "SPI", "I2C"];
 
-const isMark = (p: Part) => p.kind === "label" || p.kind === "ground";
+const isMark = (part: Part) => part.kind === "label" || part.kind === "ground";
 
 /**
  * `s` (already without the instruments) with the channels of `old` as stored probes, and
  * without the wires, labels and grounds that only led to an instrument pin.
  */
-export function dropInstruments(s: Schematic, old: LegacyInstrument[]): Schematic {
-  if (old.length === 0) return s;
-  const before = connectivity(s);
+export function dropInstruments(schematic: Schematic, old: LegacyInstrument[]): Schematic {
+  if (old.length === 0) return schematic;
+  const before = connectivity(schematic);
   // The net at a point: on a pin, a wire end or inside a wire.
   const netAt = (pt: Pt) =>
-    before.netAt.get(key(pt)) ??
-    before.netAt.get(key(s.wires.find((w) => distToSegment(pt, w.a, w.b) < 1e-9)?.a ?? [NaN, NaN]));
+    before.netAt.get(pointKey(pt)) ??
+    before.netAt.get(
+      pointKey(schematic.wires.find((wire) => distToSegment(pt, wire.a, wire.b) < 1e-9)?.a ?? [NaN, NaN]),
+    );
   // Per channel, the names that could stand for its net once the instrument is gone: its
   // labels' text, then the pins of the parts on it.
   const refsOf = (net: string): string[] => [
-    ...s.parts.filter((p) => p.kind === "label" && before.nets[p.id]?.[0] === net).map((p) => p.text ?? ""),
-    ...s.parts
-      .filter((p) => !isMark(p))
-      .flatMap((p) =>
-        (before.nets[p.id] ?? []).flatMap((n, k) =>
-          n === net ? [`${p.id}.${pinNamesOf(p)?.[k] ?? k + 1}`] : [],
+    ...schematic.parts
+      .filter((part) => part.kind === "label" && before.nets[part.id]?.[0] === net)
+      .map((part) => part.text ?? ""),
+    ...schematic.parts
+      .filter((part) => !isMark(part))
+      .flatMap((part) =>
+        (before.nets[part.id] ?? []).flatMap((n, k) =>
+          n === net ? [`${part.id}.${pinNamesOf(part)?.[k] ?? k + 1}`] : [],
         ),
       ),
   ];
@@ -115,34 +119,34 @@ export function dropInstruments(s: Schematic, old: LegacyInstrument[]): Schemati
 
   // Prune from each instrument pin: a dead end (no other wire there, no part but labels and
   // grounds) loses its labels, grounds and wire, and the wire's far end is looked at next.
-  let wires: Wire[] = s.wires;
-  let parts: Part[] = s.parts;
+  let wires: Wire[] = schematic.wires;
+  let parts: Part[] = schematic.parts;
   const todo = old.flatMap((i) => i.pins);
   while (todo.length) {
     const pt = todo.pop()!;
-    const touching = wires.filter((w) => distToSegment(pt, w.a, w.b) < 1e-9);
-    const there = parts.filter((p) => pinPositions(p).some((q) => eq(q, pt)));
-    if (touching.length > 1 || there.some((p) => !isMark(p))) continue;
+    const touching = wires.filter((wire) => distToSegment(pt, wire.a, wire.b) < 1e-9);
+    const there = parts.filter((part) => pinPositions(part).some((q) => samePoint(q, pt)));
+    if (touching.length > 1 || there.some((part) => !isMark(part))) continue;
     const w = touching[0];
-    if (w && !eq(w.a, pt) && !eq(w.b, pt)) continue;
-    parts = parts.filter((p) => !there.includes(p));
+    if (w && !samePoint(w.a, pt) && !samePoint(w.b, pt)) continue;
+    parts = parts.filter((part) => !there.includes(part));
     if (!w) continue;
-    const far = eq(w.a, pt) ? w.b : w.a;
+    const far = samePoint(w.a, pt) ? w.b : w.a;
     // Something joining the wire part way (a wire's end, a part's pin) keeps the wire from
     // there on; only the stretch out to the instrument goes.
-    const inside = (q: Pt) => !eq(q, w.a) && !eq(q, w.b) && distToSegment(q, w.a, w.b) < 1e-9;
+    const inside = (q: Pt) => !samePoint(q, w.a) && !samePoint(q, w.b) && distToSegment(q, w.a, w.b) < 1e-9;
     const joints = [
       ...wires.filter((x) => x !== w).flatMap((x) => [x.a, x.b]),
-      ...parts.filter((p) => !isMark(p)).flatMap(pinPositions),
+      ...parts.filter((part) => !isMark(part)).flatMap(pinPositions),
     ].filter(inside);
     const dist = (q: Pt) => Math.hypot(q[0] - pt[0], q[1] - pt[1]);
     const cut = joints.sort((a, b) => dist(a) - dist(b))[0];
-    const onCut = (q: Pt) => distToSegment(q, pt, cut ?? far) < 1e-9 && !eq(q, cut ?? far);
-    parts = parts.filter((p) => !(isMark(p) && pinPositions(p).some(onCut)));
+    const onCut = (q: Pt) => distToSegment(q, pt, cut ?? far) < 1e-9 && !samePoint(q, cut ?? far);
+    parts = parts.filter((part) => !(isMark(part) && pinPositions(part).some(onCut)));
     wires = wires.flatMap((x) => (x !== w ? [x] : cut ? [{ ...w, a: cut, b: far }] : []));
     if (!cut) todo.push(far);
   }
-  const out: Schematic = { ...s, parts, wires };
+  const out: Schematic = { ...schematic, parts, wires };
 
   // Keep the first name of each channel that still names its net.
   const after = connectivity(out);
@@ -150,14 +154,14 @@ export function dropInstruments(s: Schematic, old: LegacyInstrument[]): Schemati
   const resolve = (refs: string[]): string | undefined =>
     refs.find((r) => {
       const dot = r.indexOf(".");
-      return dot < 0 ? names.has(r) : parts.some((p) => p.id === r.slice(0, dot));
+      return dot < 0 ? names.has(r) : parts.some((part) => part.id === r.slice(0, dot));
     });
   // Where each channel lands: its index in the stored list (the dock channel), or -1.
   const landed = { probes: new Map<Channel, number>(), logic: new Map<Channel, number>() };
   for (const into of ["probes", "logic"] as const) {
     const named = wanted[into].map((c) => [c, resolve(c.refs)] as const);
     const refs = [
-      ...new Set([...named.flatMap(([, r]) => r ?? []), ...(s[into] ?? []).flatMap((r) => r ?? [])]),
+      ...new Set([...named.flatMap(([, r]) => r ?? []), ...(schematic[into] ?? []).flatMap((r) => r ?? [])]),
     ];
     for (const [c, r] of named) landed[into].set(c, r ? refs.indexOf(r) : -1);
     if (refs.length) out[into] = refs;

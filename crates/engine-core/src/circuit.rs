@@ -151,7 +151,7 @@ impl Circuit {
     /// Returns true if any input changed.
     pub fn after_step(&self, x: &[f64], states: &mut States) -> bool {
         let sol = Solution {
-            x,
+            unknowns: x,
             nodes: self.node_count(),
         };
         let mut changed = false;
@@ -481,7 +481,7 @@ fn build(
             );
             Box::new(Mutual {
                 inductors: [l1.clone(), l2.clone()],
-                m: k * (h1 * h2).sqrt(),
+                mutual: k * (h1 * h2).sqrt(),
                 branches: None,
                 fluxes: None,
                 id,
@@ -689,7 +689,7 @@ fn build(
                 } else {
                     nodes.get(g)
                 },
-                p,
+                params: p,
             })
         }
         ElementSpec::Relay {
@@ -706,7 +706,7 @@ fn build(
                 id,
                 coil: [coil1, coil2].map(|n| nodes.get(n)),
                 contact: [com, nc, no].map(|n| nodes.get(n)),
-                p,
+                params: p,
             })
         }
         ElementSpec::Driver {

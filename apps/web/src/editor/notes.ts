@@ -3,7 +3,7 @@
  * They never reach the netlist or the engine. Pure helpers: creation, hit
  * testing, move / resize maths and file validation.
  */
-import { add, distToSegment, snapPt, type Pt } from "./geometry";
+import { addPoints, distToSegment, snapPt, type Pt } from "./geometry";
 import { nextId } from "./ids";
 import type { Note, NoteColor, NoteKind } from "./model";
 
@@ -25,13 +25,13 @@ export const DEFAULT_TEXT_SIZE = TEXT_SIZES.Medium;
 const MIN_SIZE = 6;
 const MAX_SIZE = 96;
 
-export const noteColor = (n: Note) => NOTE_COLORS[n.color ?? "ink"].css;
+export const noteColor = (note: Note) => NOTE_COLORS[note.color ?? "ink"].css;
 
 /** Next free note id: n1, n2, ... */
 export const nextNoteId = (notes: readonly Note[] = []) =>
   nextId(
     "n",
-    notes.map((n) => n.id),
+    notes.map((note) => note.id),
   );
 
 /** A new note of `kind` from `a` to `b` (both grid-snapped); a text note sits at `a`. */
@@ -48,12 +48,12 @@ export function createNote(
 }
 
 /** True if a drawn shape has no extent (a tap rather than a drag); it is not added. */
-export const isDegenerate = (n: Note) =>
-  n.kind === "text"
-    ? n.text.trim() === ""
-    : n.kind === "line"
-      ? n.a[0] === n.b[0] && n.a[1] === n.b[1]
-      : n.a[0] === n.b[0] || n.a[1] === n.b[1];
+export const isDegenerate = (note: Note) =>
+  note.kind === "text"
+    ? note.text.trim() === ""
+    : note.kind === "line"
+      ? note.a[0] === note.b[0] && note.a[1] === note.b[1]
+      : note.a[0] === note.b[0] || note.a[1] === note.b[1];
 
 const lines = (text: string) => text.split("\n");
 /** Approximate text box: 0.6 em per character (an estimate, the real width depends on the font). */
@@ -64,8 +64,8 @@ export function textBox(n: Extract<Note, { kind: "text" }>): [Pt, Pt] {
 }
 
 /** Axis-aligned bounds of a note as [top-left, bottom-right]. */
-export function noteBounds(n: Note): [Pt, Pt] {
-  const [a, b] = n.kind === "text" ? textBox(n) : [n.a, n.b];
+export function noteBounds(note: Note): [Pt, Pt] {
+  const [a, b] = note.kind === "text" ? textBox(note) : [note.a, note.b];
   return [
     [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
     [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
@@ -73,13 +73,13 @@ export function noteBounds(n: Note): [Pt, Pt] {
 }
 
 /** Whether `p` touches note `n`, within `tol` world units of its outline (or inside text / a filled shape). */
-export function hitsNote(n: Note, p: Pt, tol: number): boolean {
-  if (n.kind === "line") return distToSegment(p, n.a, n.b) <= tol;
-  const [[x0, y0], [x1, y1]] = noteBounds(n);
-  if (n.kind === "text" || (n.fill && n.kind === "box")) {
+export function hitsNote(note: Note, p: Pt, tol: number): boolean {
+  if (note.kind === "line") return distToSegment(p, note.a, note.b) <= tol;
+  const [[x0, y0], [x1, y1]] = noteBounds(note);
+  if (note.kind === "text" || (note.fill && note.kind === "box")) {
     return p[0] >= x0 - tol && p[0] <= x1 + tol && p[1] >= y0 - tol && p[1] <= y1 + tol;
   }
-  if (n.kind === "box") {
+  if (note.kind === "box") {
     const corners: Pt[] = [
       [x0, y0],
       [x1, y0],
@@ -93,12 +93,12 @@ export function hitsNote(n: Note, p: Pt, tol: number): boolean {
   const [dx, dy] = [p[0] - (x0 + rx), p[1] - (y0 + ry)];
   const r = Math.hypot(dx / Math.max(rx, 1e-9), dy / Math.max(ry, 1e-9));
   const band = tol / Math.max(1e-9, Math.min(rx, ry));
-  return n.fill ? r <= 1 + band : Math.abs(r - 1) <= band;
+  return note.fill ? r <= 1 + band : Math.abs(r - 1) <= band;
 }
 
 /** Topmost note under `p` (the last drawn wins), if any. */
 export function noteAt(notes: readonly Note[] | undefined, p: Pt, tol: number): Note | undefined {
-  return [...(notes ?? [])].reverse().find((n) => hitsNote(n, p, tol));
+  return [...(notes ?? [])].reverse().find((note) => hitsNote(note, p, tol));
 }
 
 /** Ids of the notes lying fully inside the box `a`-`b`. */
@@ -110,31 +110,33 @@ export function notesInBox(notes: readonly Note[] | undefined, a: Pt, b: Pt): st
     Math.max(a[1], b[1]),
   ];
   const inside = (q: Pt) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
-  return (notes ?? []).filter((n) => noteBounds(n).every(inside)).map((n) => n.id);
+  return (notes ?? []).filter((note) => noteBounds(note).every(inside)).map((note) => note.id);
 }
 
-export const moveNote = (n: Note, d: Pt): Note =>
-  n.kind === "text" ? { ...n, at: add(n.at, d) } : { ...n, a: add(n.a, d), b: add(n.b, d) };
+export const moveNote = (note: Note, d: Pt): Note =>
+  note.kind === "text"
+    ? { ...note, at: addPoints(note.at, d) }
+    : { ...note, a: addPoints(note.a, d), b: addPoints(note.b, d) };
 
 /**
  * Resize handles: a line's two ends; a box's or ellipse's four corners
  * (a, then clockwise b's x / a's y, b, a's x / b's y). Text has none.
  */
-export function handles(n: Note): Pt[] {
-  if (n.kind === "text") return [];
-  if (n.kind === "line") return [n.a, n.b];
-  return [n.a, [n.b[0], n.a[1]], n.b, [n.a[0], n.b[1]]];
+export function handles(note: Note): Pt[] {
+  if (note.kind === "text") return [];
+  if (note.kind === "line") return [note.a, note.b];
+  return [note.a, [note.b[0], note.a[1]], note.b, [note.a[0], note.b[1]]];
 }
 
 /** Index of the handle of `n` within `tol` of `p`, or -1. */
-export const handleAt = (n: Note, p: Pt, tol: number) =>
-  handles(n).findIndex((h) => Math.hypot(h[0] - p[0], h[1] - p[1]) <= tol);
+export const handleAt = (note: Note, p: Pt, tol: number) =>
+  handles(note).findIndex((h) => Math.hypot(h[0] - p[0], h[1] - p[1]) <= tol);
 
 /** `n` with handle `i` dragged to `to` (the opposite corner or end stays put). */
-export function resizeNote(n: Note, i: number, to: Pt): Note {
-  if (n.kind === "text") return n;
-  if (n.kind === "line") return i === 0 ? { ...n, a: to } : { ...n, b: to };
-  const [a, b] = [n.a, n.b];
+export function resizeNote(note: Note, i: number, to: Pt): Note {
+  if (note.kind === "text") return note;
+  if (note.kind === "line") return i === 0 ? { ...note, a: to } : { ...note, b: to };
+  const [a, b] = [note.a, note.b];
   const corner: Record<number, [Pt, Pt]> = {
     0: [to, b],
     1: [
@@ -148,7 +150,7 @@ export function resizeNote(n: Note, i: number, to: Pt): Note {
     ],
   };
   const [na, nb] = corner[i] ?? [a, b];
-  return { ...n, a: na, b: nb };
+  return { ...note, a: na, b: nb };
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

@@ -10,9 +10,9 @@ export type Rot = 0 | 1 | 2 | 3;
 
 export const snap = (v: number) => Math.round(v / GRID) * GRID;
 export const snapPt = ([x, y]: Pt): Pt => [snap(x), snap(y)];
-export const key = ([x, y]: Pt) => `${x},${y}`;
-export const eq = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
-export const add = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1]];
+export const pointKey = ([x, y]: Pt) => `${x},${y}`;
+export const samePoint = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
+export const addPoints = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1]];
 
 /** Rotate a local offset by `rot` quarter turns (clockwise on screen). */
 export function rotate([x, y]: Pt, rot: Rot): Pt {
@@ -30,7 +30,7 @@ export function rotate([x, y]: Pt, rot: Rot): Pt {
 
 /** True if `p` lies on segment `a`-`b`, endpoints excluded. */
 export function onSegmentInterior(p: Pt, a: Pt, b: Pt): boolean {
-  if (eq(p, a) || eq(p, b)) return false;
+  if (samePoint(p, a) || samePoint(p, b)) return false;
   const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
   if (cross !== 0) return false;
   return (
@@ -54,7 +54,7 @@ export function distToSegment(p: Pt, a: Pt, b: Pt): number {
  * (horizontal first, or vertical first if `verticalFirst`).
  */
 export function route(a: Pt, b: Pt, verticalFirst = false): [Pt, Pt][] {
-  if (eq(a, b)) return [];
+  if (samePoint(a, b)) return [];
   if (a[0] === b[0] || a[1] === b[1]) return [[a, b]];
   const corner: Pt = verticalFirst ? [a[0], b[1]] : [b[0], a[1]];
   return [

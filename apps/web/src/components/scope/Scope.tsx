@@ -22,7 +22,17 @@ import { useSize } from "./useSize";
 import { useTheme } from "../useTheme";
 import { DockEmpty } from "../DockEmpty";
 import { IconButton } from "../ui";
-import { decimate, DIVS_X, DIVS_Y, extent, findTrigger, niceRange, niceStep, signal } from "./view";
+import {
+  columnPath,
+  decimate,
+  DIVS_X,
+  DIVS_Y,
+  extent,
+  findTrigger,
+  niceRange,
+  niceStep,
+  signalReader,
+} from "./view";
 
 /**
  * A signal on the scope and its colour slot (`--trace-<slot>`). Probed signals
@@ -98,11 +108,11 @@ interface TimeWindow {
   end: number | null;
 }
 
-const colOf = (t: Trace) => t.col ?? t.key;
-const unitOf = (t: Trace) => (colOf(t).startsWith("i:") ? "A" : "V");
-const nameOf = (t: Trace) => {
-  const c = t.key;
-  return t.name ?? (c.startsWith("i:") ? `I(${c.slice(2)})` : `V(${c.slice(2)})`);
+const colOf = (trace: Trace) => trace.col ?? trace.key;
+const unitOf = (trace: Trace) => (colOf(trace).startsWith("i:") ? "A" : "V");
+const nameOf = (trace: Trace) => {
+  const c = trace.key;
+  return trace.name ?? (c.startsWith("i:") ? `I(${c.slice(2)})` : `V(${c.slice(2)})`);
 };
 /** How far back the trigger search looks, in screen widths. */
 const TRIGGER_LOOKBACK = 4;
@@ -113,7 +123,7 @@ const WIDE = 900;
 const STATS_MS = 250;
 
 /** Oscilloscope over the live run's samples. */
-export function Scope(p: Props) {
+export function Scope(props: Props) {
   const [win, setWin] = useState<TimeWindow>({ div: null, end: null });
   const [cursors, setCursors] = useState<[number, number] | null>(null);
   const [stats, setStats] = useState<Record<string, Measurements | null>>({});
@@ -127,13 +137,13 @@ export function Scope(p: Props) {
   const root = useRef<HTMLDivElement>(null);
   const { width } = useSize(root);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const div = win.div ?? niceStep(p.span / DIVS_X);
+  const div = win.div ?? niceStep(props.span / DIVS_X);
   const hold = win.end !== null;
 
   // The draw loop reads the latest props and view through this ref.
-  const state = useRef({ ...p, div, win, cursors });
+  const state = useRef({ ...props, div, win, cursors });
   useEffect(() => {
-    state.current = { ...p, div, win, cursors };
+    state.current = { ...props, div, win, cursors };
   });
   const view = (s: typeof state.current) => ({
     div: s.div,
@@ -162,7 +172,7 @@ export function Scope(p: Props) {
       }
     };
     const request = () => (frame ||= win.requestAnimationFrame(draw));
-    const off = p.buffer.subscribe(request);
+    const off = props.buffer.subscribe(request);
     const ro = new win.ResizeObserver(request);
     ro.observe(el);
     request();
@@ -171,7 +181,7 @@ export function Scope(p: Props) {
       ro.disconnect();
       if (frame) win.cancelAnimationFrame(frame);
     };
-  }, [p.buffer]);
+  }, [props.buffer]);
 
   // Redraw at once when the view or the theme (the canvas has its colours) changes, not only on
   // the next chunk.
@@ -183,11 +193,11 @@ export function Scope(p: Props) {
       render(canvas.current!, w, s.buffer, s.traces, view(s));
     });
     return () => w.cancelAnimationFrame(id);
-  }, [div, win, cursors, p.traces, p.trigger, dark]);
+  }, [div, win, cursors, props.traces, props.trigger, dark]);
 
   const zoom = (dir: 1 | -1, at = 0.5) => {
     const next = dir > 0 ? niceStep(div * 1.01) : prevStep(div);
-    const end = win.end ?? p.buffer.end;
+    const end = win.end ?? props.buffer.end;
     // Keep the time under the pointer in place while held.
     const anchor = end - (1 - at) * div * DIVS_X;
     setWin({ div: next, end: win.end === null ? null : anchor + (1 - at) * next * DIVS_X });
@@ -195,7 +205,7 @@ export function Scope(p: Props) {
   // In the dock, hold and zoom live in the dock's bar.
   const hosted = useViewHost({
     held: hold,
-    setHeld: (on) => setWin({ ...win, end: on ? p.buffer.end : null }),
+    setHeld: (on) => setWin({ ...win, end: on ? props.buffer.end : null }),
     zoom,
     fit: () => setWin({ ...win, div: null }),
   });
@@ -220,7 +230,7 @@ export function Scope(p: Props) {
     const near = cursors?.findIndex((c) => Math.abs(c - f) < 0.03);
     drag.current = {
       x: e.clientX,
-      end: win.end ?? p.buffer.end,
+      end: win.end ?? props.buffer.end,
       cursor: near !== undefined && near >= 0 ? (near as 0 | 1) : null,
     };
   };
@@ -245,30 +255,30 @@ export function Scope(p: Props) {
     } else if (Math.abs(e.clientX - d.x) > 3) {
       const width = e.currentTarget.getBoundingClientRect().width - MARGIN.left - MARGIN.right;
       const end = d.end - ((e.clientX - d.x) / width) * div * DIVS_X;
-      setWin({ ...win, end: Math.min(end, p.buffer.end) });
+      setWin({ ...win, end: Math.min(end, props.buffer.end) });
     }
   };
 
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1">
-        {p.traces.map((t) => (
+        {props.traces.map((trace) => (
           <span
-            key={t.key}
+            key={trace.key}
             className="flex h-7 items-center gap-1.5 rounded-md border border-line pr-0.5 pl-2 font-mono text-xs"
-            style={{ color: `var(--trace-${t.slot})` }}
-            data-channel={CHANNELS[t.slot]}
+            style={{ color: `var(--trace-${trace.slot})` }}
+            data-channel={CHANNELS[trace.slot]}
           >
-            <ChannelBadge slot={t.slot} />
-            {nameOf(t)}
-            {t.div ? <span className="text-muted">{formatSI(t.div, unitOf(t))}/div</span> : null}
-            {t.ac && <span className="text-muted">AC</span>}
-            {p.onRemove ? (
+            <ChannelBadge slot={trace.slot} />
+            {nameOf(trace)}
+            {trace.div ? <span className="text-muted">{formatSI(trace.div, unitOf(trace))}/div</span> : null}
+            {trace.ac && <span className="text-muted">AC</span>}
+            {props.onRemove ? (
               <button
                 type="button"
-                aria-label={`Remove ${nameOf(t)}`}
+                aria-label={`Remove ${nameOf(trace)}`}
                 className="grid size-6 place-items-center rounded text-muted hover:bg-raised hover:text-fg"
-                onClick={() => p.onRemove!(t.key)}
+                onClick={() => props.onRemove!(trace.key)}
               >
                 <X size={12} />
               </button>
@@ -278,7 +288,7 @@ export function Scope(p: Props) {
           </span>
         ))}
         <div className="ml-auto flex items-center gap-0.5">
-          {p.trigger && triggered !== null && (
+          {props.trigger && triggered !== null && (
             <span
               data-testid="trigger-status"
               className={`mr-1 font-mono text-xs ${triggered ? "text-accent-ink" : "text-muted"}`}
@@ -295,7 +305,7 @@ export function Scope(p: Props) {
             }
             className="h-8 rounded-md bg-raised px-1.5 font-mono text-xs text-muted outline-none hover:text-fg"
           >
-            <option value="auto">auto ({formatSI(niceStep(p.span / DIVS_X), "s")}/div)</option>
+            <option value="auto">auto ({formatSI(niceStep(props.span / DIVS_X), "s")}/div)</option>
             {TIME_DIVS.map((d) => (
               <option key={d} value={String(d)}>
                 {formatSI(d, "s")}/div
@@ -306,7 +316,7 @@ export function Scope(p: Props) {
             <IconButton
               label={hold ? "Follow live (hold off)" : "Hold"}
               active={hold}
-              onClick={() => setWin({ ...win, end: hold ? null : p.buffer.end })}
+              onClick={() => setWin({ ...win, end: hold ? null : props.buffer.end })}
             >
               {hold ? <Play size={15} /> : <Pause size={15} />}
             </IconButton>
@@ -318,12 +328,12 @@ export function Scope(p: Props) {
           >
             <Crosshair size={15} />
           </IconButton>
-          {!hosted && p.traces.length > 0 && (
+          {!hosted && props.traces.length > 0 && (
             <IconButton label="Measurements" active={showMeasures} onClick={() => setMeasures(!showMeasures)}>
               <Table2 size={15} />
             </IconButton>
           )}
-          {p.settings && (
+          {props.settings && (
             <IconButton
               label="Channel and trigger settings"
               active={showSettings}
@@ -332,19 +342,23 @@ export function Scope(p: Props) {
               <SlidersHorizontal size={15} />
             </IconButton>
           )}
-          {p.onClear && (
-            <IconButton label="Remove all traces" disabled={p.traces.length === 0} onClick={p.onClear}>
+          {props.onClear && (
+            <IconButton
+              label="Remove all traces"
+              disabled={props.traces.length === 0}
+              onClick={props.onClear}
+            >
               <Trash2 size={15} />
             </IconButton>
           )}
-          {p.onPopOut && (
-            <IconButton label="Open in a new window" onClick={p.onPopOut}>
+          {props.onPopOut && (
+            <IconButton label="Open in a new window" onClick={props.onPopOut}>
               <ExternalLink size={15} />
             </IconButton>
           )}
         </div>
       </div>
-      {showSettings && p.settings}
+      {showSettings && props.settings}
       <div
         className={`flex min-h-0 flex-1 gap-2 ${hosted ? "flex-col md:flex-row" : beside ? "" : "flex-col"}`}
       >
@@ -358,16 +372,16 @@ export function Scope(p: Props) {
             onPointerUp={() => (drag.current = null)}
             onDoubleClick={() => setWin({ ...win, end: null })}
           />
-          {(p.traces.length === 0 || p.buffer.length === 0) && (
+          {(props.traces.length === 0 || props.buffer.length === 0) && (
             <DockEmpty icon={Activity} overlay>
-              {p.traces.length === 0 ? (p.emptyHint ?? "Add probes (P)") : "Run (Space)"}
+              {props.traces.length === 0 ? (props.emptyHint ?? "Add probes (P)") : "Run (Space)"}
             </DockEmpty>
           )}
         </div>
-        {p.traces.length > 0 && showMeasures && (
+        {props.traces.length > 0 && showMeasures && (
           <MeasureTable
             className={hosted ? "md:w-[26rem]" : beside ? "w-[26rem]" : "max-h-1/2"}
-            traces={p.traces}
+            traces={props.traces}
             stats={stats}
             readout={cursors ? readout : null}
           />
@@ -408,12 +422,12 @@ function MeasureTable(p: {
           </tr>
         </thead>
         <tbody>
-          {p.traces.map((t) => {
-            const u = unitOf(t);
-            const m = p.stats[t.key];
+          {p.traces.map((trace) => {
+            const u = unitOf(trace);
+            const m = p.stats[trace.key];
             const cells = p.readout
               ? (() => {
-                  const [a, b] = p.readout.v[t.key] ?? [NaN, NaN];
+                  const [a, b] = p.readout.v[trace.key] ?? [NaN, NaN];
                   return [a, b, b - a].map((x) => (Number.isFinite(x) ? formatSI(x, u, 3) : "–"));
                 })()
               : m
@@ -426,11 +440,11 @@ function MeasureTable(p: {
                   ]
                 : cols.map(() => "–");
             return (
-              <tr key={t.key}>
-                <td className="py-0.5 pr-2" style={{ color: `var(--trace-${t.slot})` }}>
+              <tr key={trace.key}>
+                <td className="py-0.5 pr-2" style={{ color: `var(--trace-${trace.slot})` }}>
                   <span className="flex items-center gap-1.5">
-                    <ChannelBadge slot={t.slot} />
-                    {nameOf(t)}
+                    <ChannelBadge slot={trace.slot} />
+                    {nameOf(trace)}
                   </span>
                 </td>
                 {cells.map((c, i) => (
@@ -499,7 +513,7 @@ function render(
   const width = div * DIVS_X;
   let t1 = heldEnd ?? buffer.end;
   let triggered: boolean | null = null;
-  const tt = trigger && traces.find((t) => t.key === trigger.key);
+  const tt = trigger && traces.find((trace) => trace.key === trigger.key);
   if (tt && heldEnd === null) {
     const latest = buffer.end - width / 2;
     const at = findTrigger(
@@ -544,9 +558,9 @@ function render(
   ctx.textAlign = "center";
   ctx.fillText(`${formatSI(div, "s")}/div`, plot.x + plot.w / 2, plot.y + plot.h + 5);
 
-  const data = traces.map((t) => {
-    const d = decimate(buffer, colOf(t), t0, t1, cols, t.ref);
-    if (t.ac) {
+  const data = traces.map((trace) => {
+    const d = decimate(buffer, colOf(trace), t0, t1, cols, trace.ref);
+    if (trace.ac) {
       // AC coupling: remove the mean over the window (of the column centres).
       let [sum, n] = [0, 0];
       for (let x = 0; x < cols; x++) {
@@ -555,12 +569,9 @@ function render(
         n++;
       }
       const mean = n ? sum / n : 0;
-      for (let x = 0; x < cols; x++) {
-        d.lo[x] -= mean;
-        d.hi[x] -= mean;
-      }
+      for (const a of [d.lo, d.hi, d.first, d.last]) for (let x = 0; x < cols; x++) a[x] -= mean;
     }
-    return { t, ...d };
+    return { t: trace, ...d };
   });
   const stats: Record<string, Measurements | null> = {};
 
@@ -573,10 +584,11 @@ function render(
     for (let x = 0; x < cols; x++) {
       if (Number.isNaN(d.lo[x])) continue;
       const px = plot.x + x + 0.5;
-      if (!started) ctx.moveTo(px, yOf(d.lo[x]));
-      else ctx.lineTo(px, yOf(d.lo[x]));
-      if (d.hi[x] !== d.lo[x]) ctx.lineTo(px, yOf(d.hi[x]));
-      started = true;
+      for (const v of columnPath(d.lo[x], d.hi[x], d.first[x], d.last[x])) {
+        if (!started) ctx.moveTo(px, yOf(v));
+        else ctx.lineTo(px, yOf(v));
+        started = true;
+      }
     }
     ctx.stroke();
   };
@@ -642,11 +654,13 @@ function render(
     const i1 = buffer.indexAt(t1 + 1e-15);
     const n = Math.max(0, i1 - i0);
     const ts = new Float64Array(n);
-    for (let i = 0; i < n; i++) ts[i] = buffer.time(i0 + i);
-    for (const t of traces) {
+    const time = buffer.reader();
+    for (let i = 0; i < n; i++) ts[i] = time(i0 + i);
+    for (const trace of traces) {
       const vs = new Float64Array(n);
-      for (let i = 0; i < n; i++) vs[i] = signal(buffer, colOf(t), t.ref, i0 + i);
-      stats[t.key] = measure(ts, vs, t.key.startsWith("i:") ? NOISE.amps : NOISE.volts);
+      const value = signalReader(buffer, colOf(trace), trace.ref);
+      for (let i = 0; i < n; i++) vs[i] = value(i0 + i);
+      stats[trace.key] = measure(ts, vs, trace.key.startsWith("i:") ? NOISE.amps : NOISE.volts);
     }
   }
 
@@ -671,12 +685,11 @@ function render(
     readout = {
       t: times,
       v: Object.fromEntries(
-        traces.map((t) => [
-          t.key,
-          times.map((x) => buffer.sample(colOf(t), x) - (t.ref ? buffer.sample(t.ref, x) : 0)) as [
-            number,
-            number,
-          ],
+        traces.map((trace) => [
+          trace.key,
+          times.map(
+            (x) => buffer.sample(colOf(trace), x) - (trace.ref ? buffer.sample(trace.ref, x) : 0),
+          ) as [number, number],
         ]),
       ),
     };

@@ -155,3 +155,17 @@ test("an example opens filling the canvas, with its probes on the scope", async 
   await scopeTab.click();
   await expect(page.getByRole("cell", { name: "V(cap)", exact: true })).toHaveCount(0);
 });
+
+test("the stepper example turns its rotor while it runs", async ({ page }) => {
+  const dialog = page.getByRole("dialog", { name: "Examples" });
+  await openExamples(page);
+  const search = dialog.getByRole("searchbox", { name: "Search examples" });
+  await search.fill("stepper motor half steps");
+  await search.press("Enter");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Run" }).click();
+  const angle = async () => Number(await page.getByTestId("stepper-ST1").getAttribute("data-angle"));
+  await expect.poll(angle, { timeout: 25_000 }).toBeGreaterThan(5);
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect.poll(angle).toBe(0);
+});

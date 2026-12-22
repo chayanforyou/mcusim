@@ -82,7 +82,7 @@ export function lcdBounds(cols: number, rows: number): Box {
 }
 
 /** Character ROM codes (A00) outside ASCII that firmware commonly uses. */
-const ROM: Record<number, string> = {
+const CHARACTER_ROM: Record<number, string> = {
   0x5c: "¥",
   0x7e: "→",
   0x7f: "←",
@@ -92,7 +92,7 @@ const ROM: Record<number, string> = {
   0xf4: "Ω",
   0xff: "█",
 };
-const glyph = (c: number) => ROM[c] ?? (c >= 0x20 && c < 0x7e ? String.fromCharCode(c) : "");
+const glyph = (c: number) => CHARACTER_ROM[c] ?? (c >= 0x20 && c < 0x7e ? String.fromCharCode(c) : "");
 
 export function LcdArt({
   cols,

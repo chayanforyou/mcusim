@@ -6,6 +6,8 @@
 pub struct Image {
     /// (address, bytes) of each contiguous piece.
     pub segments: Vec<(u32, Vec<u8>)>,
+    /// Whether an ELF file is for RISC-V (else ARM); `None`: not an ELF file.
+    pub riscv: Option<bool>,
 }
 
 impl Image {
@@ -23,6 +25,7 @@ impl Image {
         } else {
             Ok(Self {
                 segments: vec![(base, data.to_vec())],
+                riscv: None,
             })
         }
     }
@@ -68,16 +71,18 @@ fn u32_at(d: &[u8], o: usize) -> Result<u32, String> {
         .ok_or_else(|| "ELF file is cut short".to_string())
 }
 
-/// 32-bit little-endian ARM ELF: PT_LOAD segments at their physical (load)
+/// 32-bit little-endian ARM or RISC-V ELF: PT_LOAD segments at their physical (load)
 /// addresses, so initialised data lands in flash where the startup code
 /// copies it from.
 fn elf(d: &[u8]) -> Result<Image, String> {
     if d.get(4) != Some(&1) || d.get(5) != Some(&1) {
         return Err("not a 32-bit little-endian ELF file".into());
     }
-    if u16_at(d, 18)? != 40 {
-        return Err("not an ARM ELF file".into());
-    }
+    let riscv = match u16_at(d, 18)? {
+        40 => false,
+        243 => true,
+        _ => return Err("not an ARM or RISC-V ELF file".into()),
+    };
     let phoff = u32_at(d, 28)? as usize;
     let phentsize = usize::from(u16_at(d, 42)?);
     let phnum = usize::from(u16_at(d, 44)?);
@@ -101,7 +106,10 @@ fn elf(d: &[u8]) -> Result<Image, String> {
     if segments.is_empty() {
         return Err("ELF file has nothing to load".into());
     }
-    Ok(Image { segments })
+    Ok(Image {
+        segments,
+        riscv: Some(riscv),
+    })
 }
 
 /// Intel HEX with extended segment and linear addresses.
@@ -118,7 +126,10 @@ fn hex(text: &str) -> Result<Image, String> {
     if segments.is_empty() {
         return Err("Intel HEX file has no data".into());
     }
-    Ok(Image { segments })
+    Ok(Image {
+        segments,
+        riscv: None,
+    })
 }
 
 #[cfg(test)]

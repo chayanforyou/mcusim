@@ -9,6 +9,7 @@ import type {
   LiveEvent,
   LiveParams,
   Netlist,
+  Watched,
 } from "@/engine/protocol";
 
 export type EngineStatus =
@@ -16,10 +17,10 @@ export type EngineStatus =
 
 /** Live-run controls of the engine (see `EngineClient`). */
 export interface LiveControls {
-  start(netlist: Netlist, params: LiveParams, speed: number, probes: string[]): Promise<void>;
+  start(netlist: Netlist, params: LiveParams, speed: number, watched: Watched): Promise<void>;
   control(action: LiveAction): Promise<void>;
   setSpeed(speed: number): Promise<void>;
-  setProbes(probes: string[]): Promise<void>;
+  setWatched(watched: Watched): Promise<void>;
   /** Set an input of the running circuit (a switch position, a wiper). */
   setInput(element: string, index: number, value: number): Promise<void>;
   /** Receive the live run's events; returns the unsubscribe function. */
@@ -56,10 +57,10 @@ export function useEngine() {
 
   const live = useMemo<LiveControls>(
     () => ({
-      start: (netlist, params, speed, probes) => get().startLive(netlist, params, speed, probes),
+      start: (netlist, params, speed, watched) => get().startLive(netlist, params, speed, watched),
       control: async (action) => client.current?.controlLive(action),
       setSpeed: async (speed) => client.current?.setLiveSpeed(speed),
-      setProbes: async (probes) => client.current?.setLiveProbes(probes),
+      setWatched: async (watched) => client.current?.setLiveWatched(watched),
       setInput: async (element, index, value) => client.current?.setLiveInput(element, index, value),
       listen: (fn) => {
         const c = get();

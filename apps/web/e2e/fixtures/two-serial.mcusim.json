@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "name": "two-serial",
+  "parts": [
+    {
+      "id": "U1",
+      "kind": "arduinoUno",
+      "at": [300, 300],
+      "rot": 0,
+      "params": {
+        "clock": 16000000,
+        "vcc": 5
+      },
+      "text": ":1000000011241FBECFEFD8E0DEBFCDBFA0E0B1E02E\n:10001000E4EBF0E002C005900D9221E0A030B207C1\n:10002000D1F7A0E0B1E001C01D9221E0A030B207FD\n:10003000D9F708D0FFCF4563686F20726561647996\n:100040000D0A0000589A87E690E00E94360086E389\n:1000500090E00E944C000E944500C82F0E943E0084\n:10006000CD30C9F78AE00E943E00F5CF9093C500DD\n:100070008093C40088E18093C10008959091C000EE\n:1000800095FFFCCF8093C60008958091C00087FF44\n:10009000FCCF8091C6000895CF93DF93EC01FE0161\n:1000A0008491811103C0DF91CF91089521960E9420\n:0400B0003E00F5CF4A\n:00000001FF"
+    },
+    {
+      "id": "U2",
+      "kind": "arduinoUno",
+      "at": [1000, 300],
+      "rot": 0,
+      "params": {
+        "clock": 16000000,
+        "vcc": 5
+      },
+      "text": ":1000000011241FBECFEFD8E0DEBFCDBFA0E0B1E02E\n:10001000E4EBF0E002C005900D9221E0A030B207C1\n:10002000D1F7A0E0B1E001C01D9221E0A030B207FD\n:10003000D9F708D0FFCF4563686F20726561647996\n:100040000D0A0000589A87E690E00E94360086E389\n:1000500090E00E944C000E944500C82F0E943E0084\n:10006000CD30C9F78AE00E943E00F5CF9093C500DD\n:100070008093C40088E18093C10008959091C000EE\n:1000800095FFFCCF8093C60008958091C00087FF44\n:10009000FCCF8091C6000895CF93DF93EC01FE0161\n:1000A0008491811103C0DF91CF91089521960E9420\n:0400B0003E00F5CF4A\n:00000001FF"
+    },
+    {
+      "id": "NL1",
+      "kind": "label",
+      "at": [520, 20],
+      "rot": 3,
+      "params": {},
+      "text": "TX"
+    },
+    {
+      "id": "NL2",
+      "kind": "label",
+      "at": [540, -20],
+      "rot": 3,
+      "params": {},
+      "text": "RX"
+    },
+    {
+      "id": "NL3",
+      "kind": "label",
+      "at": [1220, 20],
+      "rot": 3,
+      "params": {},
+      "text": "TX1"
+    },
+    {
+      "id": "NL4",
+      "kind": "label",
+      "at": [1240, -20],
+      "rot": 3,
+      "params": {},
+      "text": "RX1"
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "at": [1400, 200],
+      "rot": 1,
+      "params": {
+        "ohms": 330
+      }
+    },
+    {
+      "id": "D1",
+      "kind": "led",
+      "at": [1400, 300],
+      "rot": 1,
+      "params": {}
+    },
+    {
+      "id": "GND1",
+      "kind": "ground",
+      "at": [1400, 340],
+      "rot": 0,
+      "params": {}
+    },
+    {
+      "id": "NL5",
+      "kind": "label",
+      "at": [1400, 160],
+      "rot": 3,
+      "params": {},
+      "text": "5V"
+    },
+    {
+      "id": "VT1",
+      "kind": "virtualTerminal",
+      "at": [340, 640],
+      "rot": 0,
+      "params": {
+        "baud": 9600
+      }
+    },
+    {
+      "id": "NL101",
+      "kind": "label",
+      "at": [340, 640],
+      "rot": 2,
+      "params": {},
+      "text": "TX"
+    },
+    {
+      "id": "NL102",
+      "kind": "label",
+      "at": [340, 680],
+      "rot": 2,
+      "params": {},
+      "text": "RX"
+    },
+    {
+      "id": "VT2",
+      "kind": "virtualTerminal",
+      "at": [1040, 640],
+      "rot": 0,
+      "params": {
+        "baud": 9600
+      }
+    },
+    {
+      "id": "NL103",
+      "kind": "label",
+      "at": [1040, 640],
+      "rot": 2,
+      "params": {},
+      "text": "TX1"
+    },
+    {
+      "id": "NL104",
+      "kind": "label",
+      "at": [1040, 680],
+      "rot": 2,
+      "params": {},
+      "text": "RX1"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "a": [520, 60],
+      "b": [520, 20]
+    },
+    {
+      "id": "w2",
+      "a": [540, 60],
+      "b": [540, -20]
+    },
+    {
+      "id": "w3",
+      "a": [1220, 60],
+      "b": [1220, 20]
+    },
+    {
+      "id": "w4",
+      "a": [1240, 60],
+      "b": [1240, -20]
+    },
+    {
+      "id": "w5",
+      "a": [1400, 240],
+      "b": [1400, 260]
+    }
+  ],
+  "geometry": 11
+}

@@ -8,8 +8,8 @@
 
 use crate::device::{Ctx, Device, Node, Slots, Stamper};
 
-use super::params::{p, read, ModelParams, Param};
-use super::smooth::{saturate, smax, smin};
+use super::params::{param, read, ModelParams, Param};
+use super::smooth::{saturate, smooth_max, smooth_min};
 
 /// Width of the smooth corners (dropout, zero output).
 const CORNER: f64 = 20e-3;
@@ -27,12 +27,12 @@ pub struct RegulatorParams {
 }
 
 const TABLE: [Param; 6] = [
-    p(&["VOUT"], 5.0),
-    p(&["DROPOUT"], 2.0),
-    p(&["IMAX"], 1.0),
-    p(&["ISINK"], 1e-3),
-    p(&["IQ"], 5e-3),
-    p(&["ROUT"], 0.01),
+    param(&["VOUT"], 5.0),
+    param(&["DROPOUT"], 2.0),
+    param(&["IMAX"], 1.0),
+    param(&["ISINK"], 1e-3),
+    param(&["IQ"], 5e-3),
+    param(&["ROUT"], 0.01),
 ];
 
 impl RegulatorParams {
@@ -61,13 +61,13 @@ impl RegulatorParams {
 pub struct Regulator {
     id: String,
     pins: [Node; 3],
-    p: RegulatorParams,
+    params: RegulatorParams,
 }
 
 impl Regulator {
     /// A regulator on pins `[in, out, gnd]`.
-    pub fn new(id: String, pins: [Node; 3], p: RegulatorParams) -> Self {
-        Self { id, pins, p }
+    pub fn new(id: String, pins: [Node; 3], params: RegulatorParams) -> Self {
+        Self { id, pins, params }
     }
 }
 
@@ -84,35 +84,39 @@ impl Device for Regulator {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, _at: Slots) {
-        let p = &self.p;
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, _at: Slots) {
+        let params = &self.params;
         let [input, out, gnd] = self.pins;
-        let (vi, vo, vg) = (ctx.v(input), ctx.v(out), ctx.v(gnd));
+        let (vi, vo, vg) = (
+            ctx.voltage_at(input),
+            ctx.voltage_at(out),
+            ctx.voltage_at(gnd),
+        );
 
         // Target output above ground: min(VOUT, Vin − DROPOUT), then ≥ 0.
-        let (t1, _, dt1) = smin(p.vout, vi - vg - p.dropout, CORNER);
-        let (t, dt, _) = smax(t1, 0.0, CORNER);
+        let (t1, _, dt1) = smooth_min(params.vout, vi - vg - params.dropout, CORNER);
+        let (t, dt, _) = smooth_max(t1, 0.0, CORNER);
         let d_vin = dt * dt1;
 
         // Pass current from in to out, current-limited when sourcing.
-        let lin = (vg + t - vo) / p.rout;
+        let lin = (vg + t - vo) / params.rout;
         let (i, slope) = if lin >= 0.0 {
-            saturate(lin, p.imax)
+            saturate(lin, params.imax)
         } else {
-            saturate(lin, p.isink)
+            saturate(lin, params.isink)
         };
-        let k = slope / p.rout;
+        let k = slope / params.rout;
         let partials = [
             (input, k * d_vin, vi),
             (gnd, k * (1.0 - d_vin), vg),
             (out, -k, vo),
         ];
-        s.flow(input, out, i, &partials);
+        stamper.flow(input, out, i, &partials);
 
         // Quiescent current, fading as the input collapses.
         let (q, dq) = saturate((vi - vg) / 0.5, 1.0);
-        let iq = p.iq * q;
-        let g = p.iq * dq / 0.5;
-        s.flow(input, gnd, iq, &[(input, g, vi), (gnd, -g, vg)]);
+        let iq = params.iq * q;
+        let g = params.iq * dq / 0.5;
+        stamper.flow(input, gnd, iq, &[(input, g, vi), (gnd, -g, vg)]);
     }
 }

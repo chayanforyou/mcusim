@@ -21,7 +21,7 @@ import { PIN, PinRow } from "./outline";
 import type { PartDef } from "./registry";
 import { SymbolText } from "./upright";
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 
 export const RTC_TYPES = [
   {
@@ -46,7 +46,7 @@ export const rtcPins = (p?: Part): Pt[] => rtcType(p).pins.map((_, k): Pt => [0,
 /** Board outline [x0, y0, x1, y1]. */
 export function rtcBoard(p?: Part): [number, number, number, number] {
   const t = rtcType(p);
-  const [w, h] = t.board.map((v) => v * MM);
+  const [w, h] = t.board.map((v) => v * UNITS_PER_MM);
   const mid = (20 * (t.pins.length - 1)) / 2;
   return [PIN.lead, mid - h / 2, PIN.lead + w, mid + h / 2];
 }
@@ -56,10 +56,10 @@ export const localSeconds = (ms: number) => ms / 1000 - new Date(ms).getTimezone
 
 /** `netlist` with every RTC set to the computer's clock (START 0) started at local time `ms`. */
 export function stampClock(netlist: Netlist, ms: number): Netlist {
-  const clock = (e: ElementSpec): ElementSpec =>
-    e.kind === "logic" && /^ds(1307|3231)$/i.test(e.chip) && !e.model?.START
-      ? { ...e, model: { ...e.model, START: localSeconds(ms) } }
-      : e;
+  const clock = (element: ElementSpec): ElementSpec =>
+    element.kind === "logic" && /^ds(1307|3231)$/i.test(element.chip) && !element.model?.START
+      ? { ...element, model: { ...element.model, START: localSeconds(ms) } }
+      : element;
   return { ...netlist, elements: netlist.elements.map(clock) };
 }
 
@@ -79,7 +79,7 @@ export const rtc: PartDef = {
   prefix: "RTC",
   openPins: true,
   pins: rtcPins,
-  pinNames: (p) => rtcType(p).pins,
+  pinNames: (part) => rtcType(part).pins,
   types: RTC_TYPES.map(({ name, title }) => ({ name, title })),
   params: [{ key: "temp", name: "Temperature (DS3231)", unit: "°C", default: 25 }],
   text: {
@@ -89,41 +89,42 @@ export const rtc: PartDef = {
     validate: (t) =>
       t.trim() === "" || parseClock(t) !== null ? null : "use YYYY-MM-DD hh:mm:ss (years 2000–2199)",
   },
-  summary: (p) => rtcType(p).title,
-  toElements: (p, nets, { open }) => {
-    const t = rtcType(p);
+  summary: (part) => rtcType(part).title,
+  toElements: (part, nets, { open }) => {
+    const t = rtcType(part);
     const pin = (name: string) => {
       const k = t.pins.indexOf(name);
       return open.includes(k) ? "" : nets[k];
     };
-    const start = parseClock(p.text ?? "") ?? 0;
+    const start = parseClock(part.text ?? "") ?? 0;
     const ds3231 = t.name === "ds3231";
     const [vcc, gnd] = [pin("VCC"), pin("GND")];
     const out: ElementSpec[] = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: t.name,
         pins: [pin("SCL"), pin("SDA"), pin(ds3231 ? "SQW" : "SQ"), ...(ds3231 ? [pin("32K")] : [])],
-        model: { START: start, TEMP: p.params.temp },
+        model: { START: start, TEMP: part.params.temp },
         // VCC and GND both wired: the chip runs from them; else at 5 V.
         ...(vcc && gnd ? { power: { vdd: vcc, vss: gnd } } : {}),
         // The DS3231's pins take 5.5 V whatever its supply (datasheet).
         tolerant: ds3231,
       },
     ];
-    if (vcc && gnd) out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: vcc, b: gnd, ohms: 5 / 1.5e-3 });
+    if (vcc && gnd)
+      out.push({ kind: "resistor", id: `${part.id}:Rsupply`, a: vcc, b: gnd, ohms: 5 / 1.5e-3 });
     if (vcc) {
       for (const line of ["SCL", "SDA"]) {
         const n = pin(line);
-        if (n) out.push({ kind: "resistor", id: `${p.id}:R${line}`, a: vcc, b: n, ohms: 4.7e3 });
+        if (n) out.push({ kind: "resistor", id: `${part.id}:R${line}`, a: vcc, b: n, ohms: 4.7e3 });
       }
     }
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const t = rtcType(p);
-    const i = (id: string) => dev[`${p.id}:${id}`]?.[0] ?? 0;
+  pinCurrents: (part, dev) => {
+    const t = rtcType(part);
+    const i = (id: string) => dev[`${part.id}:${id}`]?.[0] ?? 0;
     const [scl, sda] = [i("RSCL"), i("RSDA")];
     return t.pins.map((n) =>
       n === "VCC"

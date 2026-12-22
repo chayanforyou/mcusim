@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { Part } from "@/editor/model";
 import type { ElementSpec, Netlist, TranResult } from "@/engine/protocol";
 import { circuit, netlistOf, partCurrentsAt, R, tran, V, type Spec } from "./fixtures";
+import { stm32PinNames } from "./boards";
 import { clockInUse, crystalClock, PACKAGE_MODELS } from "./mcuPackage";
 import { defaultParams, pinNamesOf, stm32Tolerant, type PartKind } from "./registry";
 
@@ -146,6 +147,21 @@ describe("MCU package pins", () => {
     one.nets[31] = "v2";
     const r = tran(netlistOf(circuit([V(5, "v"), R(100, "v2", "0"), one])), 1e-6, 1e-7);
     expect(r.nodeVoltages.v2.at(-1)).toBeCloseTo(5 * (100 / 100.1), 4);
+  });
+
+  it("STC8G1K08A draws the manual's run current for its clock and supply", () => {
+    const idd = (clock: number, vcc: number) => {
+      const u = { ...mcu("stc8g1k08a", { VCC: "v", GND: "0" }), params: { clock, vcc } };
+      const r = netlistOf(circuit([V(vcc, "v"), u])).elements.find((e) => e.id === "U1:IDD");
+      return vcc / (r as { ohms: number }).ohms;
+    };
+    // Manual of 2025-03-04, Appendix E: 3.16 mA at 24 MHz and 3.3 V, 3.27 at 5 V.
+    expect(idd(24e6, 3.3)).toBeCloseTo(3.16e-3, 7);
+    expect(idd(24e6, 5)).toBeCloseTo(3.27e-3, 7);
+    expect(idd(12e6, 3.3)).toBeCloseTo(2.09e-3, 7);
+    // Between the table's rows and supplies: on a line.
+    expect(idd(9e6, 3.3)).toBeCloseTo((1.49e-3 + 2.09e-3) / 2, 7);
+    expect(idd(6e6, 4.15)).toBeCloseTo((1.49e-3 + 1.59e-3) / 2, 7);
   });
 
   it("RESET held low stops the program and floats its pins; released, it starts again", () => {
@@ -331,6 +347,11 @@ describe("MCU package pins", () => {
     ] as const)
       expect(stm32Tolerant("STM32F103C8", pin), pin).toBe(ft);
     expect(stm32Tolerant("STM32F401CC", "PA0")).toBe(true);
+    // DS10693 Rev 11 table 10: PA4 and PA5 are TTa (3.3 V), the rest FT.
+    expect(stm32PinNames("STM32F446RE").filter((s) => !stm32Tolerant("STM32F446RE", s))).toEqual([
+      "PA4",
+      "PA5",
+    ]);
     const e = netlistOf(circuit([mcu("bluePill", {})])).elements.find((x) => x.id === "U1");
     expect(e?.kind === "logic" && Array.isArray(e.tolerant) && e.tolerant.length === e.pins.length).toBe(
       true,

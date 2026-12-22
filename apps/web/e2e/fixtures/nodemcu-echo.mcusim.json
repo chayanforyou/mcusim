@@ -38,8 +38,48 @@
       "params": {
         "vcc": 3.3
       }
+    },
+    {
+      "id": "VT1",
+      "kind": "virtualTerminal",
+      "at": [960, 0],
+      "rot": 0,
+      "params": {
+        "baud": 115200
+      }
+    },
+    {
+      "id": "NLT1",
+      "kind": "label",
+      "at": [-100, 100],
+      "rot": 3,
+      "params": {},
+      "text": "chip_tx"
+    },
+    {
+      "id": "NLT2",
+      "kind": "label",
+      "at": [960, 0],
+      "rot": 2,
+      "params": {},
+      "text": "chip_tx"
+    },
+    {
+      "id": "NLT3",
+      "kind": "label",
+      "at": [-80, 100],
+      "rot": 3,
+      "params": {},
+      "text": "chip_rx"
+    },
+    {
+      "id": "NLT4",
+      "kind": "label",
+      "at": [960, 40],
+      "rot": 2,
+      "params": {},
+      "text": "chip_rx"
     }
   ],
-  "wires": [],
-  "serial": { "baud": 115200, "rx": "NMCU1.TX", "tx": "NMCU1.RX" }
+  "wires": []
 }

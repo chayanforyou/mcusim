@@ -257,13 +257,24 @@ export type EngineRequest = { id: number } & (
   | { type: "runTransient"; netlist: Netlist; params: TranParams }
   | { type: "importSpice"; text: string }
   /** Start a live run (replacing any current one); chunks follow as `LiveEvent`s tagged `run`. */
-  | { type: "liveStart"; run: number; netlist: Netlist; params: LiveParams; speed: number; probes: string[] }
+  | { type: "liveStart"; run: number; netlist: Netlist; params: LiveParams; speed: number; watched: Watched }
   | { type: "liveControl"; action: LiveAction }
   | { type: "liveSpeed"; speed: number }
-  | { type: "liveProbes"; probes: string[] }
+  | { type: "liveWatch"; watched: Watched }
   /** Change an input of the running circuit (a switch flipped, a pot turned). */
   | { type: "liveInput"; element: string; index: number; value: number }
 );
+
+/** What the app reads from a live run's rows. */
+export interface Watched {
+  /** Elements whose currents are recorded (`i:<id>`). */
+  probes: string[];
+  /**
+   * Nets whose waveforms are read. The engine may leave a serial transfer between chips off any
+   * other net, which then keeps its voltage meanwhile (much faster: see `Mixed::set_watched`).
+   */
+  nets: string[];
+}
 
 /** Settings of a live (open-ended, real-time) transient run. */
 export interface LiveParams {

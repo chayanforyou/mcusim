@@ -185,7 +185,7 @@ platformio/tool-simavr` (`~/.platformio/packages/tool-simavr/bin/simavr`).
   optocouplers (PC817, EL817, 4N35, 4N25). Tests `popular.test.ts`, `drivers.test.ts`,
   e2e `drivers.spec.ts`.
 - Toolchains: STC8 SDCC 4.5.0 (Arduino board manager) compiles; PlatformIO 6.2.0 present with
-  no platforms; CH32/PY32 left for Windows (per user). Nothing downloaded.
+  no platforms; CH32/PY32 left for Windows then (both run since 2026-12-22).
 - Checks: rust check, lint, tsc, vitest 322/322, e2e 21/21. Nothing committed.
 
 ## Instruments part 3 (2026-12-18)
@@ -209,6 +209,10 @@ platformio/tool-simavr` (`~/.platformio/packages/tool-simavr/bin/simavr`).
   send only the changed rectangle (base64 RGB565); `lib/screens.ts` merges into an RGBA frame.
 - GLCD (`digital/glcd.rs`, part `glcd`): KS0108 parallel, ST7920 serial graphics mode.
 - RTC (`digital/rtc.rs`, part `rtc`): DS1307 / DS3231, starts at the computer's local time (client stamps START).
+- OLED (`digital/ssd1306.rs`, part `oled`): SSD1306 128×64 on I2C, write only; panel lit only after
+  8Dh 14h and AFh. Example `stc8-oled-face` (`firmware/stc8/face.c`, bit-banged I2C on P3.2/P3.3,
+  button on P5.5 with PxPU, a press latched by the INT3 flag). The face is computed, not bitmaps: a mood is a row of `MOOD`, `aim` adds
+  its movement, `step` eases towards it.
 - Motors (`digital/motion.rs` servo + stepper; DC motor analog in `parts/motors.tsx`).
 - Engine fixes: AVR SPI at clk/2 lost SCK edges (now per-cycle ticks while fast SPI runs);
   unconnected chip outputs / open-ended analog switches crashed the run; pattern text "0B" was read
@@ -569,3 +573,113 @@ Verified by `check:rust`, lint, vitest (3819 passed, 4 skipped), build, e2e (68)
   unchanged to `docs/FEATURES.md`.
 - **Assumed, not verified**: a real issue submission on GitHub (labels for users without triage
   rights, the URL length limit).
+
+## STC8G1K08A (2026-12-22, not committed)
+
+- `crates/stc8` (core and peripherals), `engine-core/src/digital/stc8.rs`, part `stc8g1k08a`,
+  examples `stc8-pot-dimmer` and `stc8-serial-button` (our own C, built by
+  `apps/web/src/examples/firmware/stc8/build.sh` with SDCC and no libraries).
+- What is verified, assumed and not modelled: ARCHITECTURE.md row "STC8G1K08A, 2026-12-22".
+- Arduino sketch tests need `sh crates/stc8/tests/firmware/arduino.sh` once (output in
+  `target/arduino/stc8`, never committed); without it they skip themselves.
+- After reset every pin but P3.0 and P3.1 is a high-impedance input, as on the chip: a program
+  that does not write PnM1 / PnM0 drives nothing.
+- Checked again against the STC8G manual of 2025-03-04 (LCSC C915663): an interrupt now enters
+  one instruction later, power-down waits IRCDB clocks, ET2 off clears Timer 2's request, and the
+  run current follows clock and supply, and PxPU has its own resistance. Changed shared code:
+  `PackageModel.run` may be a function of the part's parameters (`mcuPackage.ts`); a chip may
+  have a second, stronger pull-up per `Io` pin (`Logic::strong_pull_up`, `Machine::strong_pull_up`,
+  `IoDrive::StrongPullUp`; `mixed.rs` adds a `:spu` driver only for such a chip).
+
+## PY32F002A (2026-12-22, not committed)
+
+- In `crates/stm32` as `Family::Py32` with a Cortex-M0+ core (`Core::M0Plus`); parts
+  `py32f002a` (TSSOP-20) and `py32f002al15s` (SOP-8, PY32F002AL15S6TU); examples
+  `py32-pot-dimmer`, `py32-serial-button` and, on the SOP-8, `py32-sop8-chaser` (our own C in
+  `apps/web/src/examples/firmware/py32`, built by its `build.sh` with clang and rust-lld, no
+  libraries). Chip test firmware: `crates/stm32/tests/firmware/py32.c`
+  (`TARGET=thumbv6m-none-eabi` in `build.sh`).
+- What is verified, assumed and not modelled: ARCHITECTURE.md row "PY32F002A, 2026-12-22".
+- Changed shared code: `Cpu::new` and `Scs::new` take a `Core`; `Variant` has a `package`;
+  `stm32Chip` (registry.ts) takes the package model last; the chip index's peripheral patterns
+  also match the PY32 function names; the EXTI register array grew to 9 words.
+
+## CH32V003 (2026-12-22, not committed)
+
+- Parts `ch32v003f4p6`, `ch32v003a4m6`, `ch32v003j4m6` (one die, three packages); example
+  `ch32-knob-servo`. Engine: `Family::Ch32` in `crates/stm32`, with its own core: `rv.rs` (RV32E),
+  `rvc.rs` (16-bit instructions, WCH's XW too), `pfic.rs` (interrupts, SysTick).
+- A package pin may carry several pads (`package_pads`, `System::bond`): pins 1 and 8 of the SOP-8.
+  The PY32's SOP-8 still models the first pad only; it could use the same.
+- Arduino core (openwch/arduino_core_ch32 1.0.7): its macOS compiler is for Apple silicon only, so the
+  owner compiled the sketches in `target/arduino/ch32` there. Both run right; they showed four I2C
+  faults, now fixed (ARCHITECTURE.md row "I2C master of the STM32 family"). The core has no LICENSE
+  file: copy nothing, commit no HEX built with it. Its `analogWrite` is 12-bit by default.
+- Rebuild test programs: `CC=<LLVM's clang> crates/stm32/tests/firmware/build-rv.sh`.
+- What is verified, assumed and not modelled: ARCHITECTURE.md row "CH32V003, 2026-12-22".
+
+## STM8S003F3P6 and Nucleo-F446RE (2026-12-22, not committed)
+
+- `crates/stm8` (core, chip), `engine-core/src/digital/stm8.rs`, part `stm8s003f3p6`, example
+  `stm8-pot-dimmer`. SDCC 4.5.0 of the STC8 core (Arduino board manager) also builds for the STM8.
+  Test programs: `SDCC_BIN=… crates/stm8/tests/firmware/build.sh`; comparison with uCsim:
+  `crates/stm8/tools/gen_reference.py`.
+- New crate `crates/st-periph`: the timer, USART, SPI and I2C models moved out of `crates/stm32`
+  unchanged. The STM8 has the same peripherals with byte registers (`stm8/src/registers.rs`).
+- STM32F446RE: `Variant::f446` in `crates/stm32` (extra peripherals, own pin functions, over-drive,
+  PLLR). Board part `nucleoF446`, example `nucleo-toggle-button`.
+- Owner's choices for the board drawing: like UM1724 figure 3, without the ST-LINK part and without
+  the ST morpho headers. Only the ARDUINO connectors are terminals, so PC13 (USER button) and the
+  other morpho-only pins cannot be wired; the USER button is drawn but never pressed.
+- The manuals are in no repository folder; they come from st.com.
+- What is verified, assumed and not modelled: ARCHITECTURE.md rows of the same names.
+
+## CH32V003F4P6 EVT board (2026-12-22, not committed)
+
+- Board part `ch32v003evt` (`boards.ts` CH32V003_EVT, `boardArt.tsx` EvtArt) after the owner's photo and
+  WCH's schematic. All 28 header pins and the two LED pins of P4 are terminals; the header rows are
+  drawn 0.2" apart with the inner column half a row lower, so that every pin has its own lead.
+- `OnBoard.leds` in `registry.ts` now lists a board's LEDs (it was one `led`), and `memStart` sets
+  where its programs are linked.
+
+## Audit fixes (2026-12-22, not committed)
+
+- Five bugs and two slow paths in the STM32, STM8 and I2C models; see the ARCHITECTURE.md row "Audit
+  fixes of 2026-12-22". New test firmware: `crates/stm32/tests/firmware/clock.c`.
+- Still slow: an STM32F446 at 180 MHz that never sleeps does not run in real time.
+
+## Full audit and clearer names (2026-12-22, not committed)
+
+- Unclear names (short fields, functions and variables) were renamed across the Rust crates and the web
+  app; datasheet, SPICE and instruction-set names (`rd`, `CCR1`, `gm`, `IS`) stay. Nothing else changed:
+  the results of all 188 examples and the drawings of every part are bit for bit as before.
+- The audit's six bugs and four slow paths are fixed: the ARCHITECTURE.md row "Audit fixes of
+  2026-12-22 (whole code base)". 12 of the 188 examples still run below their live speed, the switching
+  converters at about 1 %: they take many thousand solver steps per simulated millisecond.
+
+## Display test and settled points (2026-12-22, not committed)
+
+- New example `avr-tft-test` (`firmware/avr/tfttest.c`): an Uno runs a display test on the 14-pin ILI9341
+  module. The older 8-pin colour bar example is unchanged.
+- `digital/settled.rs` and `Mixed::replay` skip the solver for edges that nothing slow takes part in; see
+  the ARCHITECTURE.md row "Settled points and the display tests". A transistor, a 555, an op amp or a signal
+  source anywhere in the circuit brings the old speed back.
+- New part type `st7789-fpc`, the bare 14-pin panel, with the owner's pinout and ESP32 wiring (CS 19, SDA 23,
+  SCK 18, RESET 21), and example `esp32-tft-panel` (`firmware/esp32/tft.c`, our own code, no library). A
+  setting can now belong to some types of a part only (`ParamDef.types`).
+- The owner's Arduino library https://github.com/chayanforyou/MTK_SDI_TFT needs transmit DMA, which the ESP32
+  model now has. Build a sketch with arduino-cli and load its `.bin` into the DevKit.
+- SPI to a display goes as whole bursts while no probe, meter or other part is on its clock and data nets
+  (`digital/links.rs`, `digital/islands.rs`, `components/watched.ts`); see the ARCHITECTURE.md row "Serial
+  bursts between chips". To add a sender: implement `Machine::set_links` and `take_bursts`; a receiver:
+  `Logic::burst_inputs` and `shift_in`. STM32, PY32, CH32, STM8, STC8 and PIC still go edge by edge.
+
+## Net labels by name, virtual terminal (2026-12-22, not committed)
+
+- `editor/labelNames.ts`: what a net label's name does (ground, supply). `Connectivity.supplies` lists the
+  labels that supply their net; the properties panel says what a label does.
+- `parts/virtualTerminal.tsx` and `components/useSerial.ts`: the virtual terminal is the only way to a serial
+  port (the owner's choice; the serial probe and TX/RX labels were tried and removed). The Serial tab shows
+  only while a terminal is on the canvas; Scope and Logic always show.
+- The five serial examples have a terminal joined by net labels "tx" and "rx", as the owner asked.
+- The circuit is locked from Run to Stop; only `interactive` parts are operated (`e2e/run-lock.spec.ts`).

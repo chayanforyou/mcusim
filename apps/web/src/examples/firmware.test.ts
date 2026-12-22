@@ -26,7 +26,17 @@ const BUILDS: Record<string, string> = {
   DSPIC_MCPWM_HEX: "./firmware/dspic/mcpwm2010.hex",
   STM32_BLINK_HEX: "./firmware/stm32/blink.hex",
   STM32_DIMMER_HEX: "./firmware/stm32/dimmer.hex",
+  PY32_DIMMER_HEX: "./firmware/py32/dimmer.hex",
+  PY32_ECHO_HEX: "./firmware/py32/echo.hex",
+  PY32_CHASER_HEX: "./firmware/py32/chaser.hex",
+  STC8_DIMMER_HEX: "./firmware/stc8/dimmer.hex",
+  CH32_SERVO_HEX: "./firmware/ch32/servo.hex",
+  STM8_DIMMER_HEX: "./firmware/stm8/dimmer.hex",
+  NUCLEO_TOGGLE_HEX: "./firmware/stm32/toggle.hex",
+  STC8_ECHO_HEX: "./firmware/stc8/echo.hex",
+  STC8_FACE_HEX: "./firmware/stc8/face.hex",
   ESP8266_ECHO_ELF: "./firmware/esp8266/echo.elf",
+  ESP32_TFT_ELF: "./firmware/esp32/tft.elf",
   ...Object.fromEntries(
     [
       "blink",
@@ -40,6 +50,7 @@ const BUILDS: Record<string, string> = {
       "clock",
       "matrix",
       "tft",
+      "tfttest",
       "glcd",
     ].map((n) => [`AVR_${n.toUpperCase()}_HEX`, `./firmware/avr/${n}.hex`]),
   ),
@@ -68,18 +79,32 @@ const XTENSA_BIN = toolDir(
   versions(join(HOME, "Library/Arduino15/packages/esp8266/tools/xtensa-lx106-elf-gcc")),
   ["xtensa-lx106-elf-gcc"],
 );
+const ESP32_BIN = toolDir(versions(join(HOME, "Library/Arduino15/packages/esp32/tools/esp-x32")), [
+  "xtensa-esp32-elf-gcc",
+]);
+const SDCC_BIN = toolDir(
+  [...PATHS, ...versions(join(HOME, "Library/Arduino15/packages/stc8051/tools/sdcc"))],
+  ["sdcc", "sdas8051", "packihx"],
+);
 /** rustup's cargo and rustc (rust-lld lives in its toolchains), ahead of any other Rust on PATH. */
 const RUSTUP = toolDir(
   ["/usr/local/opt/rustup/bin", "/opt/homebrew/opt/rustup/bin", join(HOME, ".cargo/bin")],
   ["rustup", "cargo"],
 );
+/** LLVM's own clang: Apple's has no RISC-V targets. */
+const LLVM_BIN = toolDir(["/usr/local/opt/llvm/bin", "/opt/homebrew/opt/llvm/bin"], ["clang"]);
 const RUST_ENV = RUSTUP ? { PATH: `${RUSTUP}:${process.env.PATH}` } : null;
 const FAMILIES: [string, Record<string, string> | null][] = [
   ["avr", AVR_BIN ? { AVR_BIN } : null],
   ["pic", RUST_ENV],
   ["dspic", XC16_BIN ? { XC16_BIN } : null],
   ["stm32", toolDir(PATHS, ["clang"]) ? RUST_ENV : null],
+  ["py32", toolDir(PATHS, ["clang"]) ? RUST_ENV : null],
+  ["ch32", LLVM_BIN && RUST_ENV ? { ...RUST_ENV, CC: join(LLVM_BIN, "clang") } : null],
   ["esp8266", XTENSA_BIN ? { XTENSA_BIN } : null],
+  ["esp32", ESP32_BIN ? { ESP32_BIN } : null],
+  ["stc8", SDCC_BIN ? { SDCC_BIN } : null],
+  ["stm8", SDCC_BIN ? { SDCC_BIN } : null],
 ];
 
 describe("bundled firmware", () => {

@@ -45,7 +45,7 @@ fn arduino_blink_sketch() {
         events
             .iter()
             .filter(|e| e.pin == 2 && e.drive == d)
-            .map(|e| e.t)
+            .map(|e| e.time)
             .collect::<Vec<_>>()
     };
     let (low, high) = (at(Drive::Low), at(Drive::High));

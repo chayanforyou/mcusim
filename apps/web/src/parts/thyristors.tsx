@@ -73,8 +73,8 @@ export const THYRISTORS: Record<Kind, Preset[]> = {
   ],
 };
 
-const presetOf = (kind: Kind, p: Part) =>
-  THYRISTORS[kind].find((t) => t.name === p.model) ?? THYRISTORS[kind][0];
+const presetOf = (kind: Kind, part: Part) =>
+  THYRISTORS[kind].find((t) => t.name === part.model) ?? THYRISTORS[kind][0];
 
 function thyristor(kind: Kind, label: string, prefix: string): PartDef {
   const gated = kind !== "diac";
@@ -100,9 +100,9 @@ function thyristor(kind: Kind, label: string, prefix: string): PartDef {
           : ["A1", "A2"],
     types: THYRISTORS[kind].map(({ name, title }) => ({ name, title })),
     params: [],
-    summary: (p) => presetOf(kind, p).name,
-    toElements: (p, [a, k, g]): ElementSpec[] => [
-      { kind: "thyristor", id: p.id, what: kind, a, k, g: g ?? "", model: presetOf(kind, p).model },
+    summary: (part) => presetOf(kind, part).name,
+    toElements: (part, [a, k, g]): ElementSpec[] => [
+      { kind: "thyristor", id: part.id, what: kind, a, k, g: g ?? "", model: presetOf(kind, part).model },
     ],
   };
 }

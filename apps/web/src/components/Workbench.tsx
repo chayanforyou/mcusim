@@ -8,7 +8,7 @@ import { emptySchematic, isEmpty, NOTHING, type Selection } from "@/editor/model
 import { partCurrents } from "@/editor/flow";
 import { connectivity, GROUND_NET } from "@/editor/netlist";
 import { probeKeys, probeSlots, refFor } from "@/editor/probeRefs";
-import { netTitle, probeMarkers, traceColumns } from "@/editor/probes";
+import { mcuPinOn, netTitle, probeMarkers, traceColumns } from "@/editor/probes";
 import { copy, paste, type Clip } from "@/editor/ops";
 import { flipped, turned, type FlipAxis, type Quarters } from "@/editor/orient";
 import { samePick, withLastTurn } from "@/editor/placing";
@@ -19,12 +19,12 @@ import type { ImportedLibrary } from "@/engine/protocol";
 import { dragFraction, PARTS, POSITION, sliderAt, sliderValue, type Placing } from "@/parts/registry";
 import { clampMessage } from "@/engine/clamp";
 import { autoWindow } from "@/engine/live";
-import { matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
+import { EDIT_SHORTCUTS, matchShortcut, normKey, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { BottomDock, type DockTab, type Warning } from "./BottomDock";
 import { openingTab } from "./dockTab";
 import { logicDecoder, scopeTrigger, withChannelSettings } from "./dockSettings";
 import { LogicDecoderBar, ScopeSettingsBar } from "./DockSettingsBars";
-import { LOGIC_FULL, SCOPE_FULL, SERIAL_FULL, toggleChannel, toggleTrace } from "./probeChannels";
+import { LOGIC_FULL, SCOPE_FULL, toggleChannel, toggleTrace } from "./probeChannels";
 import { RotateHint } from "./RotateHint";
 import {
   EditorCanvas,
@@ -38,14 +38,7 @@ import { openWindow, PopOut, type PoppedWindow } from "./scope/PopOut";
 import { LogicAnalyzer, MAX_CHANNELS } from "./logic/LogicAnalyzer";
 import { logicSupply } from "./logic/analyzer";
 import { SerialMonitor } from "./SerialMonitor";
-import {
-  serialNets,
-  serialProbes,
-  toggleSerial,
-  useSerialTraffic,
-  withSerialDriver,
-  type SerialNets,
-} from "./useSerial";
+import { serialLines, serialPorts, useSerialTraffic, withSerialDrivers } from "./useSerial";
 import { browserOwns, TEXT_OUTPUT_ATTR } from "./shortcuts";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { AboutDialog } from "./AboutDialog";
@@ -65,7 +58,8 @@ import { useEngine } from "./useEngine";
 import { useBuzzerSound } from "./useBuzzerSound";
 import { useLiveRun } from "./useLiveRun";
 import { useInstruments } from "./instruments/useInstruments";
-import { ammeterIds, useMeters } from "./useMeters";
+import { useMeters } from "./useMeters";
+import { watchedSignals } from "./watched";
 import { useTheme } from "./useTheme";
 
 type Drawer = "palette" | "properties" | null;
@@ -89,7 +83,6 @@ function textContext(target: EventTarget | null) {
 const PROBE_TAB: Record<ProbeTool, DockTab> = {
   scopeProbe: "scope",
   logicProbe: "logic",
-  serialProbe: "serial",
 };
 
 /** The simulator shell: toolbar, palette, editor canvas, properties and dock. */
@@ -140,7 +133,9 @@ export function Workbench() {
         ? doc
         : {
             ...doc,
-            parts: doc.parts.map((p) => (held[p.id] ? { ...p, params: { ...p.params, ...held[p.id] } } : p)),
+            parts: doc.parts.map((part) =>
+              held[part.id] ? { ...part, params: { ...part.params, ...held[part.id] } } : part,
+            ),
           },
     [doc, held],
   );
@@ -151,9 +146,6 @@ export function Workbench() {
   /** Operate an interactive part (canvas, while running). */
   const actuate = useCallback(
     (id: string, action: "down" | "up" | { drag: Pt }) => {
-      const part = doc.parts.find((p) => p.id === id);
-      const how = part && PARTS[part.kind].interactive;
-      if (!part || !how) return;
       const hold = (params: Record<string, number> | null) =>
         setHeld((h) => {
           const next = { ...h };
@@ -161,6 +153,10 @@ export function Workbench() {
           else delete next[id];
           return next;
         });
+      const part = doc.parts.find((part) => part.id === id);
+      const how = part && PARTS[part.kind].interactive;
+      // Deleted or undone away while held: nothing stays held for a later part with its id.
+      if (!part || !how) return hold(null);
       if (how === "button") hold(action === "down" ? { pressed: 1 } : null);
       else if (how === "toggle" && action === "down") {
         const key = part.kind === "spdt" ? "on" : "closed";
@@ -199,34 +195,30 @@ export function Workbench() {
   const [dockTab, setDockTab] = useState<DockTab>("warnings");
   const [scopeWindow, setScopeWindow] = useState<PoppedWindow | null>(null);
   const [popupBlocked, setPopupBlocked] = useState(false);
-  const probes = useMemo(
-    () => [
-      ...new Set([
-        ...traceColumns(traces, doc.parts)
-          .map((t) => t.col ?? t.key)
-          .filter((c) => c.startsWith("i:"))
-          .map((c) => c.slice(2)),
-        ...ammeterIds(doc.parts),
-      ]),
-    ],
-    [traces, doc.parts],
-  );
   const nets = useMemo(
     () => [...new Set(Object.values(conn.nets).flat())].filter((n) => n !== GROUND_NET).sort(),
     [conn.nets],
   );
   const supply = logicSupply(doc.parts);
-  const serialOn = useMemo(() => serialNets(doc, conn.nets), [doc, conn.nets]);
-  const setSerialNets = useCallback(
-    (to: SerialNets) => edit({ type: "setProbes", probes: { serial: serialProbes(doc, conn.nets, to) } }),
-    [doc, conn.nets, edit],
+  const ports = useMemo(() => serialPorts(doc, conn.nets), [doc, conn.nets]);
+  const lines = useMemo(() => serialLines(ports, conn.netlist, supply), [ports, conn.netlist, supply]);
+  /** The terminal chosen in the Serial tab; the first one while that one is not there. */
+  const [chosenPort, choosePort] = useState("");
+  const shownPort = ports.find((p) => p.id === chosenPort) ?? ports[0];
+  /** The circuit, with the Serial tab's transmitters. */
+  const runNetlist = useMemo(() => withSerialDrivers(conn.netlist, lines), [conn.netlist, lines]);
+  const channels = useMemo(
+    () =>
+      probeKeys(doc, conn.nets, doc.logic)
+        .flatMap((k) => (k.startsWith("v:") ? [k.slice(2)] : []))
+        .slice(0, MAX_CHANNELS),
+    [doc, conn.nets],
   );
-  /** The circuit, with the Serial tab's transmitter. */
-  const runNetlist = useMemo(
-    () => withSerialDriver(conn.netlist, serialOn, supply),
-    [conn.netlist, serialOn, supply],
-  );
-  const live = useLiveRun(engine.live, runNetlist, running, probes, doc.sim, opened);
+  const watched = useMemo(() => {
+    const columns = traceColumns(traces, doc.parts).map((trace) => trace.col ?? trace.key);
+    return watchedSignals(doc.parts, conn.nets, columns, channels, ports);
+  }, [traces, doc.parts, conn.nets, channels, ports]);
+  const live = useLiveRun(engine.live, runNetlist, running, watched, doc.sim, opened);
   /** Default window of the scope and logic analyzer: the user's, else from the circuit. */
   const span = doc.sim?.window ?? autoWindow(conn.netlist);
   const readings = useMeters(doc.parts, conn.nets, live.buffer, running);
@@ -246,13 +238,6 @@ export function Workbench() {
     setLayout,
   );
 
-  const channels = useMemo(
-    () =>
-      probeKeys(doc, conn.nets, doc.logic)
-        .flatMap((k) => (k.startsWith("v:") ? [k.slice(2)] : []))
-        .slice(0, MAX_CHANNELS),
-    [doc, conn.nets],
-  );
   const setChannels = useCallback(
     (cs: string[]) => {
       const logic = cs.flatMap((net) => refFor(doc, conn.nets, `v:${net}`, doc.logic) ?? []);
@@ -272,23 +257,17 @@ export function Workbench() {
   );
   /**
    * A probe tool on a signal: adds it to the scope or the logic analyzer on its first free channel,
-   * or connects the serial monitor's RX, then its TX, or removes it if already there, and shows
-   * that instrument.
+   * or removes it if already there, and shows that instrument.
    */
   const probe = useCallback(
     (key: ProbeKey, tool: ProbeTool) => {
       setDockTab(PROBE_TAB[tool]);
       if (tool === "logicProbe") return toggleLogic(key.slice(2));
-      if (tool === "serialProbe") {
-        const next = toggleSerial(serialOn, key.slice(2));
-        setSerialNets(next.serial);
-        return setProbeFull(next.full ? SERIAL_FULL : null);
-      }
       const next = toggleTrace(traces, key);
       setTraces(next.traces);
       setProbeFull(next.full ? SCOPE_FULL : null);
     },
-    [toggleLogic, serialOn, setSerialNets, traces, setTraces],
+    [toggleLogic, traces, setTraces],
   );
   // A different document opened: the dock shows where its signals are (`openingTab`).
   const shownFor = useRef<number | null>(null);
@@ -298,13 +277,24 @@ export function Workbench() {
     setProbeFull(null);
     setDockTab(
       (tab) =>
-        openingTab(traces.length > 0, channels.length > 0) ?? (tab.startsWith("inst:") ? "warnings" : tab),
+        openingTab(traces.length > 0, channels.length > 0, ports.length > 0) ??
+        (tab.startsWith("inst:") ? "warnings" : tab),
     );
-  }, [loaded, opened, traces, channels]);
+  }, [loaded, opened, traces, channels, ports]);
+  // A virtual terminal just placed comes forward.
+  const terminals = useRef<{ opened: number; ids: string[] } | null>(null);
+  useEffect(() => {
+    const before = terminals.current;
+    terminals.current = { opened, ids: ports.map((p) => p.id) };
+    const added = ports.find((p) => !before?.ids.includes(p.id));
+    if (!loaded || !added || before?.opened !== opened) return;
+    setDockTab("serial");
+    choosePort(added.id);
+  }, [loaded, opened, ports]);
   const closeScopeWindow = useCallback(() => setScopeWindow(null), []);
   const markers = useMemo(
-    () => probeMarkers(shown, conn, traces, channels, CHANNELS, serialOn),
-    [shown, conn, traces, channels, serialOn],
+    () => probeMarkers(shown, conn, traces, channels, CHANNELS),
+    [shown, conn, traces, channels],
   );
   const { logicSettings, scopeSettings } = doc;
   const decode = useMemo(
@@ -330,19 +320,22 @@ export function Workbench() {
           onChange={(settings) => edit({ type: "setLogicSettings", settings })}
         />
       }
-      onAdd={toggleLogic}
-      onRemove={toggleLogic}
-      onClear={() => setChannels([])}
+      onAdd={running ? undefined : toggleLogic}
+      onRemove={running ? undefined : toggleLogic}
+      onClear={running ? undefined : () => setChannels([])}
     />
   );
-  const traffic = useSerialTraffic(serialOn, supply, live.buffer, running, live.setInput);
-  const serial = (
+  const traffic = useSerialTraffic(lines, shownPort?.id ?? "", live.buffer, running, live.setInput);
+  const serialMonitor = shownPort && (
     <SerialMonitor
+      key={shownPort.id}
       {...traffic}
-      serial={serialOn}
-      title={(net) => netTitle(doc, conn.nets, net)}
+      ports={ports}
+      shown={shownPort}
+      onShow={choosePort}
+      wiredTo={(net) => mcuPinOn(doc, conn.nets, net) ?? netTitle(doc, conn.nets, net)}
       running={running}
-      onChange={(to) => setSerialNets({ ...serialOn, ...to })}
+      onBaud={(baud) => setParam(shownPort.id, "baud", baud)}
     />
   );
   const shownTraces = useMemo(
@@ -361,8 +354,8 @@ export function Workbench() {
           onChange={(settings) => edit({ type: "setScopeSettings", settings })}
         />
       }
-      onRemove={(key) => setTraces(traces.filter((t) => t.key !== key))}
-      onClear={() => setTraces([])}
+      onRemove={running ? undefined : (key) => setTraces(traces.filter((trace) => trace.key !== key))}
+      onClear={running ? undefined : () => setTraces([])}
       onPopOut={
         scopeWindow
           ? undefined
@@ -383,9 +376,9 @@ export function Workbench() {
 
   // Ids that disappeared (undo, delete) drop out of the selection.
   const liveSelection = useMemo<Selection>(() => {
-    const parts = selection.parts.filter((id) => doc.parts.some((p) => p.id === id));
-    const wires = selection.wires.filter((id) => doc.wires.some((w) => w.id === id));
-    const notes = selection.notes?.filter((id) => doc.notes?.some((n) => n.id === id));
+    const parts = selection.parts.filter((id) => doc.parts.some((part) => part.id === id));
+    const wires = selection.wires.filter((id) => doc.wires.some((wire) => wire.id === id));
+    const notes = selection.notes?.filter((id) => doc.notes?.some((note) => note.id === id));
     return parts.length === selection.parts.length &&
       wires.length === selection.wires.length &&
       notes?.length === selection.notes?.length
@@ -393,9 +386,9 @@ export function Workbench() {
       : { parts, wires, ...(notes ? { notes } : {}) };
   }, [selection, doc]);
 
-  const select = useCallback((s: Selection) => {
-    setSelection(s);
-    if (!isEmpty(s)) setDrawer((d) => (d === "palette" ? null : d));
+  const select = useCallback((selection: Selection) => {
+    setSelection(selection);
+    if (!isEmpty(selection)) setDrawer((d) => (d === "palette" ? null : d));
   }, []);
 
   // Clipboard: each paste lands two grid steps further from the copied parts.
@@ -457,14 +450,21 @@ export function Workbench() {
     [edit, liveSelection],
   );
 
-  const toggleRun = () => setRunning(!running);
+  /** Runs the circuit. It cannot be edited until it stops, so whatever is in hand is put away. */
+  const start = () => {
+    setSelection(NOTHING);
+    setPlacing(null);
+    setTool("select");
+    setRunning(true);
+  };
+  const toggleRun = () => (running ? setRunning(false) : start());
   // Space tap: Run when stopped, else pause or resume.
-  const runPause = () => (running ? live.togglePause() : ready && setRunning(true));
+  const runPause = () => (running ? live.togglePause() : ready && start());
   /** One tick on, then paused: from a running, paused or stopped circuit. */
   const step = () => {
     if (!running && !ready) return;
     live.step();
-    setRunning(true);
+    if (!running) start();
   };
   const fileInput = useRef<HTMLInputElement>(null);
   const zoom = useRef<(step: ZoomStep) => void>(null);
@@ -506,7 +506,6 @@ export function Workbench() {
       wire: toolKey("wire"),
       scopeProbe: toolKey("scopeProbe"),
       logicProbe: toolKey("logicProbe"),
-      serialProbe: toolKey("serialProbe"),
       textNote: toolKey("text"),
       boxNote: toolKey("box"),
       ellipseNote: toolKey("ellipse"),
@@ -526,9 +525,9 @@ export function Workbench() {
       duplicate: duplicateSelection,
       selectAll: () =>
         setSelection({
-          parts: doc.parts.map((p) => p.id),
-          wires: doc.wires.map((w) => w.id),
-          notes: doc.notes?.map((n) => n.id),
+          parts: doc.parts.map((part) => part.id),
+          wires: doc.wires.map((wire) => wire.id),
+          notes: doc.notes?.map((note) => note.id),
         }),
       nudgeLeft: () => nudge([-GRID, 0]),
       nudgeRight: () => nudge([GRID, 0]),
@@ -542,6 +541,7 @@ export function Workbench() {
       stop: () => running && setRunning(false),
       help: () => setShortcutsOpen(true),
     };
+    if (running) for (const id of EDIT_SHORTCUTS) keyActions.current[id] = () => {};
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -651,8 +651,8 @@ export function Workbench() {
         onSpeed={live.setSpeed}
         engine={engine.status}
         dark={theme.dark}
-        canUndo={canUndo}
-        canRedo={canRedo}
+        canUndo={canUndo && !running}
+        canRedo={canRedo && !running}
         onRename={(name) => edit({ type: "setName", name })}
         onNew={() => {
           replace(emptySchematic());
@@ -675,7 +675,7 @@ export function Workbench() {
         onUndo={undo}
         onRedo={redo}
         hasSelection={!isEmpty(liveSelection)}
-        canPaste={canPaste}
+        canPaste={canPaste && !running}
         onCopy={copySelection}
         onCut={cutSelection}
         onPaste={pasteClip}
@@ -696,7 +696,7 @@ export function Workbench() {
         <aside
           className={`${side} left-0 border-r border-line wide:w-60 ${drawer === "palette" ? "" : "-translate-x-full compact:invisible"}`}
         >
-          <PartsPalette placing={placing} onPick={pick} />
+          <PartsPalette placing={placing} locked={running} onPick={pick} />
         </aside>
         <main className="relative min-w-0 flex-1">
           <EditorCanvas
@@ -757,6 +757,7 @@ export function Workbench() {
               </EmptyState>
             )}
           <CanvasTools
+            locked={running}
             tool={placing ? null : tool}
             labelPlacing={placing?.kind === "label"}
             onTool={(t) => {
@@ -823,7 +824,7 @@ export function Workbench() {
         warnings={warnings}
         scope={scopeWindow ? null : scope}
         logic={logic}
-        serial={serial}
+        serial={serialMonitor ?? null}
         instruments={instruments.tabs}
         engine={engine.status}
       />

@@ -68,7 +68,7 @@ pub(crate) struct Timer {
     on: bool,
     ref_c: u64,
     ref_v: u16,
-    ps: u64,
+    prescale: u64,
     /// Its next period match.
     pub next: u64,
 }
@@ -79,7 +79,7 @@ impl Default for Timer {
             on: false,
             ref_c: 0,
             ref_v: 0,
-            ps: 1,
+            prescale: 1,
             next: INF,
         }
     }
@@ -137,9 +137,13 @@ impl Dspic {
         let t = &self.timers[n];
         let [count, period, _] = REGS[n];
         if !t.on {
-            return self.m[count];
+            return self.memory[count];
         }
-        advance(t.ref_v, c.saturating_sub(t.ref_c) / t.ps, self.m[period])
+        advance(
+            t.ref_v,
+            c.saturating_sub(t.ref_c) / t.prescale,
+            self.memory[period],
+        )
     }
 
     /// Move the timer's reference to its last increment before cycle `c`.
@@ -147,7 +151,7 @@ impl Dspic {
         let v = self.timer_value(n, c);
         let t = &mut self.timers[n];
         if t.on && c > t.ref_c {
-            t.ref_c += (c - t.ref_c) / t.ps * t.ps;
+            t.ref_c += (c - t.ref_c) / t.prescale * t.prescale;
             t.ref_v = v;
         }
     }
@@ -155,8 +159,8 @@ impl Dspic {
     /// The cycle in which the timer increments to `to`, after its reference.
     fn timer_reaches(&self, n: usize, to: u16) -> u64 {
         let t = &self.timers[n];
-        match increments(t.ref_v, to, self.m[REGS[n][1]]) {
-            Some(k) if t.on => (t.ref_c + k * t.ps).saturating_sub(1),
+        match increments(t.ref_v, to, self.memory[REGS[n][1]]) {
+            Some(k) if t.on => (t.ref_c + k * t.prescale).saturating_sub(1),
             _ => INF,
         }
     }
@@ -167,21 +171,21 @@ impl Dspic {
         if !t.on {
             return INF;
         }
-        let (v, pr) = (u64::from(t.ref_v), u64::from(self.m[REGS[n][1]]));
+        let (v, pr) = (u64::from(t.ref_v), u64::from(self.memory[REGS[n][1]]));
         let incs = if v <= pr { pr } else { 0x1_0000 + pr } - v + 1;
-        (t.ref_c + incs * t.ps).saturating_sub(1)
+        (t.ref_c + incs * t.prescale).saturating_sub(1)
     }
 
     pub(crate) fn timer_write(&mut self, n: usize, reg: TimerReg, new: u16, c: u64) -> u16 {
         let [count, period, control] = REGS[n];
         match reg {
             TimerReg::Count => {
-                self.m[count] = new;
+                self.memory[count] = new;
                 (self.timers[n].ref_c, self.timers[n].ref_v) = (c + 1, new);
             }
             TimerReg::Period => {
                 self.timer_rebase(n, c);
-                self.m[period] = new;
+                self.memory[period] = new;
             }
             TimerReg::Control => {
                 if new & 0x0002 != 0 {
@@ -199,18 +203,18 @@ impl Dspic {
                     self.timers[n] = Timer {
                         on,
                         ref_c: (c as i64 + 1 + self.params.t1_start_delay).max(0) as u64,
-                        ref_v: self.m[count],
-                        ps,
+                        ref_v: self.memory[count],
+                        prescale: ps,
                         next: INF,
                     };
                 } else if !on && self.timers[n].on {
-                    self.m[count] = self.timer_value(n, c + 1);
+                    self.memory[count] = self.timer_value(n, c + 1);
                     self.timers[n].on = false;
-                } else if on && ps != self.timers[n].ps {
+                } else if on && ps != self.timers[n].prescale {
                     self.timer_rebase(n, c + 1);
-                    self.timers[n].ps = ps;
+                    self.timers[n].prescale = ps;
                 }
-                self.m[control] = new;
+                self.memory[control] = new;
             }
         }
         self.timers[n].next = self.timer_match(n);
@@ -235,7 +239,7 @@ impl Dspic {
         for k in 0..4 {
             if self.oc_timer(k) == n && self.oc_mode(k) >= 6 {
                 let duty = self.oc_reg(k, 0);
-                self.m[OC1RS + 3 * k + 1] = duty;
+                self.memory[OC1RS + 3 * k + 1] = duty;
                 self.oc[k].level = duty > 0;
                 self.oc_schedule(k, t + 1);
                 self.oc_drive(t);
@@ -248,16 +252,16 @@ impl Dspic {
 
     /// Set an interrupt flag in cycle `t`.
     fn set_flag(&mut self, (reg, mask): (usize, u16), t: u64) {
-        self.m[IFS0 + reg] |= mask;
-        let v = self.m[IFS0 + reg];
-        self.rec(t, Kind::Hw(["IFS0", "IFS1"][reg], v));
+        self.memory[IFS0 + reg] |= mask;
+        let v = self.memory[IFS0 + reg];
+        self.record(t, Kind::Hw(["IFS0", "IFS1"][reg], v));
     }
 
     // ------------------------------------------------------------ output compare
 
     /// OCxRS (0), OCxR (1) or OCxCON (2) of module `k` (from 0).
     fn oc_reg(&self, k: usize, reg: usize) -> u16 {
-        self.m[OC1RS + 3 * k + reg]
+        self.memory[OC1RS + 3 * k + reg]
     }
 
     fn oc_mode(&self, k: usize) -> u16 {
@@ -277,7 +281,7 @@ impl Dspic {
 
     /// Record port D's levels after a change in cycle `c`.
     fn oc_drive(&mut self, c: u64) {
-        if let Some(d) = self.dev.ports.iter().position(|p| p.name == 'D') {
+        if let Some(d) = self.device.ports.iter().position(|p| p.name == 'D') {
             self.update_port(d, c);
         }
     }
@@ -289,7 +293,7 @@ impl Dspic {
             return old;
         }
         let was = self.oc_pin('D', k as u8);
-        self.m[i] = new;
+        self.memory[i] = new;
         if reg == 2 && new & 0xF != old & 0xF {
             self.oc[k].done = false;
             let timer = self.oc_timer(k);
@@ -368,7 +372,7 @@ mod tests {
     }
 
     fn reg(d: &Dspic, a: u16) -> u16 {
-        d.m[usize::from(a / 2)]
+        d.memory[usize::from(a / 2)]
     }
 
     /// RD0's changes: (cycle, level).

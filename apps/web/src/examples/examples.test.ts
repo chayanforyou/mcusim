@@ -4,7 +4,7 @@
  * wire ends on something. What each one simulates to is in `tests/*.sim.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { add, key, onSegmentInterior, rotate, type Pt } from "@/editor/geometry";
+import { addPoints, pointKey, onSegmentInterior, rotate, type Pt } from "@/editor/geometry";
 import type { Part, Schematic } from "@/editor/model";
 import { connectivity, pinPositions } from "@/editor/netlist";
 import { probeKeys } from "@/editor/probeRefs";
@@ -36,6 +36,7 @@ const CHIP_BOX = new Set<PartKind>([
   "ir2104",
   "picmid",
   "dspic30f2010",
+  "stc8g1k08a",
   "opto",
   "ssr",
   "uln",
@@ -58,8 +59,8 @@ function body(p: Part): Box {
   const local = CHIP_BOX.has(p.kind) ? ([-40, -half, 40, half] as Box) : SYMBOL[p.kind];
   if (local) {
     return bounds([
-      add(p.at, rotate([local[0], local[1]], p.rot)),
-      add(p.at, rotate([local[2], local[3]], p.rot)),
+      addPoints(p.at, rotate([local[0], local[1]], p.rot)),
+      addPoints(p.at, rotate([local[2], local[3]], p.rot)),
     ]);
   }
   // Pin box without the leads' ends, at least 20 thick (resistors, diodes, transistors).
@@ -89,15 +90,18 @@ function pinsUnderWires(s: Schematic): string[] {
 
 /** Wire ends that touch no pin and no other wire. */
 function danglingEnds(s: Schematic): string[] {
-  const pins = new Set(s.parts.flatMap((p) => pinPositions(p).map(key)));
+  const pins = new Set(s.parts.flatMap((p) => pinPositions(p).map(pointKey)));
   return s.wires.flatMap((w) =>
     [w.a, w.b]
       .filter(
         (end) =>
-          !pins.has(key(end)) &&
+          !pins.has(pointKey(end)) &&
           !s.wires.some(
             (o) =>
-              o !== w && (key(o.a) === key(end) || key(o.b) === key(end) || onSegmentInterior(end, o.a, o.b)),
+              o !== w &&
+              (pointKey(o.a) === pointKey(end) ||
+                pointKey(o.b) === pointKey(end) ||
+                onSegmentInterior(end, o.a, o.b)),
           ),
       )
       .map((end) => `${w.id} at ${end.join(",")}`),

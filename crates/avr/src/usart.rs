@@ -27,7 +27,7 @@ struct Frame {
     bits: u16,
     len: u8,
     /// Index of the bit on the line now.
-    at: u8,
+    bit_index: u8,
     /// Cycle the current bit ends.
     next: u64,
     byte: u8,
@@ -37,8 +37,10 @@ struct Frame {
 struct Rx {
     /// Cycle the start bit began.
     start: u64,
+    /// Data bits and parity (as [`format`]) when the byte began.
+    format: (u8, u8),
     bits: u16,
-    got: u8,
+    sampled: u8,
 }
 
 /// A received byte with its error flags (FE, DOR, UPE) and ninth bit.
@@ -121,7 +123,7 @@ impl Usart {
         self.tx = Some(Frame {
             bits,
             len,
-            at: 0,
+            bit_index: 0,
             next: cycle + bit_cycles(d),
             byte: value as u8,
         });
@@ -156,10 +158,10 @@ impl Usart {
                 break;
             }
             let at = f.next;
-            f.at += 1;
-            if f.at < f.len {
+            f.bit_index += 1;
+            if f.bit_index < f.len {
                 f.next += bit_cycles(d);
-                let level = f.bits >> f.at & 1 == 1;
+                let level = f.bits >> f.bit_index & 1 == 1;
                 if level != self.line {
                     self.line = level;
                     outs.mark(at, TXD);
@@ -186,25 +188,27 @@ impl Usart {
         if self.rx.is_none() && self.virtual_rx.is_none() && low {
             self.rx = Some(Rx {
                 start: from,
+                format: (data, parity),
                 bits: 0,
-                got: 0,
+                sampled: 0,
             });
         }
         // Sample each bit in its middle: start, data, parity, first stop.
-        let total = 2 + data + u8::from(parity >= 2);
         while let Some(rx) = self.rx.as_mut() {
-            let at = rx.start + bit / 2 + u64::from(rx.got) * bit;
+            let (data, parity) = rx.format;
+            let total = 2 + data + u8::from(parity >= 2);
+            let at = rx.start + bit / 2 + u64::from(rx.sampled) * bit;
             if at > to {
                 break;
             }
             let level = self.rx_unconnected || pins >> RXD & 1 == 1;
-            if rx.got == 0 && level {
+            if rx.sampled == 0 && level {
                 self.rx = None; // a glitch, not a start bit
                 break;
             }
-            rx.bits |= u16::from(level) << rx.got;
-            rx.got += 1;
-            if rx.got == total {
+            rx.bits |= u16::from(level) << rx.sampled;
+            rx.sampled += 1;
+            if rx.sampled == total {
                 let value = rx.bits >> 1 & ((1 << data) - 1);
                 let mut flags = 0;
                 if rx.bits >> (total - 1) & 1 == 0 {
@@ -279,5 +283,33 @@ impl Usart {
             }
             _ => d[a] = v,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame format changed during a byte takes effect with the next one,
+    /// and the receiver does not lose its place.
+    #[test]
+    fn a_format_change_waits_for_the_byte_under_way() {
+        let mut data = vec![0u8; 0x900];
+        Usart::reset_regs(&mut data);
+        data[UCSR0B] = 0x10; // receiver on, 8N1 at 16 cycles per bit
+        let mut usart = Usart::default();
+        let mut outs = Outs::default();
+        // 0x5A, least significant bit first, between a start and a stop bit.
+        let line = |bit: u64| bit > 8 || bit > 0 && 0x5A >> (bit - 1) & 1 == 1;
+        for cycle in 0..16 * 11 {
+            if cycle == 16 * 8 {
+                data[UCSR0C] = 0x00; // 5 data bits
+            }
+            let pins = u32::from(line(cycle / 16)) << RXD;
+            usart.tick(&mut data, pins, cycle, cycle + 1, &mut outs);
+        }
+        assert_eq!(data[UCSR0A] & (RXC | FE), RXC);
+        assert_eq!(usart.read_udr(&mut data), 0x5A);
+        assert!(usart.rx.is_none());
     }
 }

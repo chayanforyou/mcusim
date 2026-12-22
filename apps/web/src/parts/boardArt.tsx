@@ -33,10 +33,10 @@ export interface ArtProps {
 }
 
 /** Board pins' pads in art coordinates (mils, top-left origin, y down). */
-const pinMils = (b: Board) =>
-  b.pins.map((q) => {
+const pinMils = (board: Board) =>
+  board.pins.map((q) => {
     const [x, y] = q.pad ?? q.at;
-    return { ...q, x: (x + b.origin[0]) * 5, y: b.height - (b.origin[1] - y) * 5 };
+    return { ...q, x: (x + board.origin[0]) * 5, y: board.height - (board.origin[1] - y) * 5 };
   });
 
 /**
@@ -286,6 +286,8 @@ const NAME = {
   proMini: 39,
   bluePill: 41,
   blackPill: 38,
+  nucleo: 46,
+  evt: 46,
   nodemcu: 44,
   d1mini: 44,
   esp01: 41,
@@ -329,11 +331,11 @@ function Labels({ list }: { list: Label[] }) {
 
 /** A board's drawing: the art, its pin names and its name (the title block for the designator). */
 export interface BoardArtDef {
-  Art: (p: ArtProps) => ReactElement;
+  Art: (props: ArtProps) => ReactElement;
   /** Pin-name texts (mils), in the art's drawing order. */
-  names: (b: Board) => Label[];
+  names: (board: Board) => Label[];
   /** The board's name as drawn (mils). */
-  title: (b: Board) => Label;
+  title: (board: Board) => Label;
   /** How far (mils) a connector or antenna overhangs the right edge. */
   right?: number;
   /** How far (mils) a connector overhangs the left edge (default 300: USB sockets, jacks). */
@@ -351,7 +353,7 @@ export interface BoardArtDef {
 
 // ------------------------------------------------------------------ Uno
 
-const PWM = new Set(["D3", "D5", "D6", "D9", "D10", "D11"]);
+const PWM_PINS = new Set(["D3", "D5", "D6", "D9", "D10", "D11"]);
 const UNO_OUTLINE = "M0 0H2640L2700 60V510L2600 610V2040L2540 2100H0Z";
 
 const unoNames = (board: Board) => {
@@ -360,7 +362,7 @@ const unoNames = (board: Board) => {
     ...pinLabels(
       pins
         .filter((p) => p.y < 1000)
-        .map((p) => ({ ...p, name: (PWM.has(p.name) ? "~" : "") + p.name.replace(/^D/, "") })),
+        .map((p) => ({ ...p, name: (PWM_PINS.has(p.name) ? "~" : "") + p.name.replace(/^D/, "") })),
       1,
     ),
     ...pinLabels(
@@ -628,6 +630,291 @@ function PillArt({ board, led, black = false }: ArtProps & { black?: boolean }) 
   );
 }
 
+// ------------------------------------------------------------------ Nucleo-64
+
+/** What the board prints beside a connector pin besides its name (UM1724 figure 3). */
+const NUCLEO_ALSO: Record<string, string> = {
+  D15: "SCL/",
+  D14: "SDA/",
+  D13: "SCK/",
+  D12: "MISO/",
+  D11: "PWM/MOSI/",
+  D10: "PWM/CS/",
+  D9: "PWM/",
+  D6: "PWM/",
+  D5: "PWM/",
+  D3: "PWM/",
+  D1: "TX/",
+  D0: "RX/",
+};
+const nucleoNames = (board: Board): Label[] =>
+  pinMils(board).map((p) => {
+    const left = p.x < board.width / 2;
+    const text = (NUCLEO_ALSO[p.name] ?? "") + p.name;
+    return pinName(text, p.x + (left ? 60 : -60), p.y, left ? "start" : "end", false, NAME.nucleo);
+  });
+const nucleoTitle = (): Label => ({
+  text: "NUCLEO-F446RE",
+  x: 990,
+  y: 2150,
+  size: 70,
+  anchor: "middle",
+});
+
+/** Pin rows at `x`, from `y` down, `cols` wide: round pads, the first one square. */
+function PadBlock({ x, y, rows, cols = 1 }: { x: number; y: number; rows: number; cols?: number }) {
+  return (
+    <>
+      <Outline x={x - 50} y={y - 50} w={100 * cols} h={100 * rows} />
+      <g strokeWidth={THIN} opacity={0.5}>
+        {Array.from({ length: rows * cols }, (_, k) => {
+          const [cx, cy] = [x + 100 * (k % cols), y + 100 * Math.floor(k / cols)];
+          return k ? (
+            <circle key={k} cx={cx} cy={cy} r={32} />
+          ) : (
+            <rect key={k} x={cx - 32} y={cy - 32} width={64} height={64} />
+          );
+        })}
+      </g>
+    </>
+  );
+}
+
+/** Square chip with `n` leads a side. */
+function Quad({ x, y, size, n }: { x: number; y: number; size: number; n: number }) {
+  const h = size / 2;
+  const legs = Array.from({ length: n }, (_, k) => -h + (size / n) * (k + 0.5));
+  return (
+    <>
+      <path
+        d={legs
+          .map(
+            (d) =>
+              `M${x + d} ${y - h - 60}v60M${x + d} ${y + h}v60M${x - h - 60} ${y + d}h60M${x + h} ${y + d}h60`,
+          )
+          .join("")}
+        strokeWidth={THIN}
+        opacity={0.5}
+      />
+      <rect x={x - h} y={y - h} width={size} height={size} strokeWidth={8} className="fill-panel" />
+    </>
+  );
+}
+
+/** A two-pad crystal can, upright or lying. */
+function Crystal({ x, y, w, h }: { x: number; y: number; w: number; h: number }) {
+  const [dx, dy] = w > h ? [w / 4, 0] : [0, h / 4];
+  return (
+    <>
+      <Outline x={x - w / 2} y={y - h / 2} w={w} h={h} rx={Math.min(w, h) / 2} />
+      {[-1, 1].map((s) => (
+        <circle key={s} cx={x + s * dx} cy={y + s * dy} r={32} strokeWidth={THIN} opacity={0.5} />
+      ))}
+    </>
+  );
+}
+
+/** Small two-ended parts: [x, y] of the left end cap. */
+const chipParts = (at: Pt[]) =>
+  at.map(([x, y]) => `M${x} ${y}h32v44h-32zM${x + 60} ${y}h32v44h-32z`).join("");
+/** Placed by eye after the figure; not every resistor and capacitor is drawn. */
+const NUCLEO_CHIPS = chipParts([
+  [1040, 50],
+  [1040, 130],
+  [1040, 210],
+  [1040, 280],
+  [1320, 530],
+  [1590, 530],
+  [1360, 1040],
+  [1390, 1440],
+  [1390, 1490],
+  [1060, 1660],
+  [620, 1720],
+  [530, 1410],
+  [530, 1470],
+]);
+
+/** Board edge below the break-off slots, with the lower tab. */
+const NUCLEO_EDGE = "M0 0H2160V2110A78 78 0 0 1 2082 2188H1610L1536 2260H233L160 2188H78A78 78 0 0 1 0 2110Z";
+
+/**
+ * NUCLEO-F446RE, laid out as the lower part of UM1724 Rev 17 figure 3
+ * (positions within about 20 mils) without its ST morpho headers: the
+ * ARDUINO connectors at the sides, buttons and supply at the top, the MCU
+ * in the middle and the crystals below it.
+ */
+function NucleoArt({ board, led }: ArtProps) {
+  const pins = pinMils(board);
+  const label = (x: number, y: number, text: string, size = LABEL, rotate = false) => (
+    <Text key={text} x={x} y={y} size={size} rotate={rotate}>
+      {text}
+    </Text>
+  );
+  return (
+    <Frame board={board}>
+      <path d={NUCLEO_EDGE} strokeWidth={EDGE} className="fill-panel" />
+      <path d={NUCLEO_CHIPS} strokeWidth={THIN} opacity={0.45} />
+      {[
+        [127, 110],
+        [2036, 110],
+        [1660, 2080],
+      ].map(([x, y]) => (
+        <circle key={x} cx={x} cy={y} r={62} strokeWidth={THIN} opacity={0.5} />
+      ))}
+      <Button x={755} y={170} size={250} />
+      {label(490, 80, "USER")}
+      {label(490, 160, "B1")}
+      <Button x={1410} y={170} size={250} />
+      {label(1670, 80, "RESET")}
+      {label(1670, 160, "B2")}
+      {/* Supply: diode, capacitor, regulator, jumpers and LEDs. */}
+      <Outline x={430} y={360} w={210} h={60} />
+      <Outline x={430} y={460} w={210} h={160} />
+      {[340, 435, 530].map((y) => (
+        <Outline key={y} x={690} y={y} w={85} h={50} />
+      ))}
+      <Outline x={795} y={320} w={110} h={290} />
+      <Outline x={940} y={390} w={100} h={120} />
+      <PadBlock x={1006} y={640} rows={1} cols={2} />
+      {label(1055, 735, "IDD")}
+      <PadBlock x={1410} y={395} rows={1} cols={3} />
+      {label(1290, 395, "E5V", 40, true)}
+      {label(1730, 395, "U5V", 40, true)}
+      <Led x={550} y={770} label="LD3" />
+      <Led x={1420} y={720} label="LD2" on={led} user />
+      {/* STM32F446RE, LQFP-64, with its corner bars. */}
+      <Quad x={980} y={1310} size={400} n={16} />
+      <Text x={980} y={1275} size={64}>
+        STM32
+      </Text>
+      <Text x={980} y={1355} size={64}>
+        F446RE
+      </Text>
+      {[
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ].map(([sx, sy]) => (
+        <rect
+          key={`${sx}${sy}`}
+          x={-55}
+          y={-25}
+          width={110}
+          height={50}
+          strokeWidth={THIN}
+          opacity={0.5}
+          transform={`translate(${980 + 235 * sx} ${1310 + 235 * sy}) rotate(${sx * sy > 0 ? 45 : -45})`}
+        />
+      ))}
+      <Outline x={1360} y={1110} w={160} h={90} />
+      <Outline x={1360} y={1210} w={160} h={90} />
+      <Outline x={340} y={1850} w={330} h={160} />
+      {label(505, 1930, "X2")}
+      <Crystal x={915} y={1890} w={420} h={160} />
+      {label(1200, 1890, "X3")}
+      {/* ARDUINO connectors. */}
+      {[
+        [130, 670, 8],
+        [130, 1570, 6],
+        [2030, 270, 10],
+        [2030, 1370, 8],
+      ].map(([x, y, n]) => (
+        <Outline key={`${x},${y}`} x={x - 50} y={y - 50} w={100} h={100 * n} />
+      ))}
+      {pins.map((p, k) => (
+        <Dot key={k} x={p.x} y={p.y} />
+      ))}
+      {label(130, 2148, "CN8", 40)}
+      {label(2030, 2148, "CN9", 40)}
+      <Labels list={[...nucleoNames(board), nucleoTitle()]} />
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ CH32V003 EVT
+
+/** Names outside the outer columns and inside the inner ones, as printed on the board. */
+const evtNames = (board: Board): Label[] =>
+  pinMils(board).map((p) => {
+    const toLeft = p.x === 250 || p.x === 1650;
+    return pinName(p.name, p.x + (toLeft ? -60 : 60), p.y, toLeft ? "end" : "start", false, NAME.evt);
+  });
+const evtTitle = (): Label => ({ text: "CH32V003F4P6 EVT", x: 1000, y: 2250, size: 70, anchor: "middle" });
+
+/** Resistors and capacitors, placed by eye; not every one is drawn. */
+const EVT_CHIPS = chipParts([
+  [830, 440],
+  [830, 510],
+  [960, 440],
+  [960, 510],
+  [1160, 420],
+  [1160, 500],
+  [640, 1080],
+  [640, 1160],
+  [640, 1660],
+  [640, 1740],
+  [1300, 1580],
+  [790, 1960],
+  [920, 1960],
+  [1050, 1960],
+  [1180, 1960],
+]);
+
+/** CH32V003F4P6-R0-1v1, laid out after WCH's photo of the board. */
+function EvtArt({ board, led, leds = [] }: ArtProps) {
+  const label = (x: number, y: number, text: string, size = LABEL) => (
+    <Text key={text} x={x} y={y} size={size}>
+      {text}
+    </Text>
+  );
+  const legs = Array.from({ length: 10 }, (_, k) => 797 + 45 * k);
+  return (
+    <Frame board={board}>
+      <rect width={board.width} height={board.height} rx={24} strokeWidth={EDGE} className="fill-panel" />
+      <path d={EVT_CHIPS} strokeWidth={THIN} opacity={0.45} />
+      {/* USB-C (power only), the power switch and the reset button. */}
+      <Outline x={800} y={0} w={400} h={350} rx={30} />
+      {label(1000, 175, "USB", 60)}
+      <Outline x={150} y={100} w={440} h={190} rx={10} />
+      <Outline x={200} y={150} w={240} h={90} />
+      <Outline x={320} y={150} w={120} h={90} />
+      {label(370, 50, "S2")}
+      {label(230, 345, "OFF", 44)}
+      {label(430, 345, "ON", 44)}
+      <Outline x={1400} y={100} w={300} h={190} rx={10} />
+      <circle cx={1550} cy={195} r={60} strokeWidth={THIN} opacity={0.6} />
+      {label(1550, 50, "S1")}
+      {label(1550, 340, "RST", 44)}
+      {/* Fuse, input capacitor and the 3.3 V regulator. */}
+      <Outline x={440} y={410} w={110} h={55} />
+      <Outline x={360} y={510} w={190} h={90} />
+      <Outline x={600} y={600} w={110} h={90} />
+      <Led x={850} y={640} label="PWR" />
+      <Led x={1310} y={440} label="LED2" on={leds[0] ?? 0} />
+      <Led x={1310} y={520} label="LED1" on={led} user />
+      {/* CH32V003F4P6, TSSOP-20. */}
+      <path d={legs.map((x) => `M${x} 1130v50M${x} 1460v50`).join("")} strokeWidth={THIN * 2} opacity={0.5} />
+      <rect x={765} y={1180} width={470} height={280} strokeWidth={8} className="fill-panel" />
+      <circle cx={805} cy={1420} r={12} className="fill-current" stroke="none" />
+      {label(1000, 1285, "CH32V003", 64)}
+      {label(1000, 1365, "F4P6", 64)}
+      <Outline x={870} y={1660} w={260} h={190} rx={12} />
+      {label(1000, 1755, "24 MHz", 50)}
+      {/* Headers: P1 and P2 at the sides, P4 for the LEDs. */}
+      <Outline x={200} y={650} w={200} h={1400} />
+      <Outline x={1600} y={650} w={200} h={1400} />
+      <Outline x={1600} y={450} w={200} h={200} />
+      {pinMils(board).map((p, k) => (
+        <Pad key={k} x={p.x} y={p.y} square={k === 0 || k === 15} />
+      ))}
+      {label(300, 2100, "P1", 44)}
+      {label(1700, 2100, "P2", 44)}
+      <Labels list={[...evtNames(board), evtTitle()]} />
+    </Frame>
+  );
+}
+
 // ------------------------------------------------------------------ ESP8266 boards
 
 /** ESP-12 module (16 × 24 mm): metal shield and PCB antenna toward `x + 945`. */
@@ -850,7 +1137,7 @@ export const BOARD_ARTS = {
     ],
   },
   bluePill: {
-    Art: (p: ArtProps) => <PillArt {...p} />,
+    Art: (props: ArtProps) => <PillArt {...props} />,
     names: pillNames(NAME.bluePill),
     title: pillTitle(false),
     right: 50,
@@ -860,7 +1147,7 @@ export const BOARD_ARTS = {
     ],
   },
   blackPill: {
-    Art: (p: ArtProps) => <PillArt {...p} black />,
+    Art: (props: ArtProps) => <PillArt {...props} black />,
     names: pillNames(NAME.blackPill),
     title: pillTitle(true),
     right: 50,
@@ -869,8 +1156,28 @@ export const BOARD_ARTS = {
       [-176, 0],
     ],
   },
+  nucleoF446: {
+    Art: NucleoArt,
+    names: nucleoNames,
+    title: nucleoTitle,
+    left: 0,
+    slots: [
+      [65, 60],
+      [70, 200],
+    ],
+  },
+  ch32v003evt: {
+    Art: EvtArt,
+    names: evtNames,
+    title: evtTitle,
+    left: 0,
+    slots: [
+      [0, -35],
+      [74, -10],
+    ],
+  },
   nodemcu: {
-    Art: (p: ArtProps) => <EspArt {...p} />,
+    Art: (props: ArtProps) => <EspArt {...props} />,
     names: espNames(NAME.nodemcu),
     title: espTitle(false),
     slots: [
@@ -879,7 +1186,7 @@ export const BOARD_ARTS = {
     ],
   },
   d1mini: {
-    Art: (p: ArtProps) => <EspArt {...p} mini />,
+    Art: (props: ArtProps) => <EspArt {...props} mini />,
     names: espNames(NAME.d1mini),
     title: espTitle(true),
     slots: [
@@ -888,7 +1195,7 @@ export const BOARD_ARTS = {
     ],
   },
   esp01: {
-    Art: (p: ArtProps) => <Esp01Art {...p} />,
+    Art: (props: ArtProps) => <Esp01Art {...props} />,
     names: esp01Names,
     title: esp01Title(false),
     left: 0,
@@ -899,7 +1206,7 @@ export const BOARD_ARTS = {
     ],
   },
   esp01s: {
-    Art: (p: ArtProps) => <Esp01Art {...p} s />,
+    Art: (props: ArtProps) => <Esp01Art {...props} s />,
     names: esp01Names,
     title: esp01Title(true),
     left: 0,
@@ -922,27 +1229,27 @@ export const BOARD_ARTS = {
 } satisfies Record<string, BoardArtDef>;
 
 /** A board's outline in part coordinates [x0, y0, x1, y1], with what overhangs its edges and the pins' leads and rings. */
-export function boardBox(b: Board, art?: BoardArtDef): Box {
-  const [ox, oy] = b.origin;
-  const xs = b.pins.map((q) => q.at[0]);
-  const ys = b.pins.map((q) => q.at[1]);
+export function boardBox(board: Board, art?: BoardArtDef): Box {
+  const [ox, oy] = board.origin;
+  const xs = board.pins.map((q) => q.at[0]);
+  const ys = board.pins.map((q) => q.at[1]);
   return [
     Math.min(-ox - (art?.left ?? 300) / 5, ...xs.map((x) => x - PIN.ring)),
-    Math.min(oy - b.height / 5, ...ys.map((y) => y - PIN.ring)),
-    Math.max((b.width + (art?.right ?? 0)) / 5 - ox, ...xs.map((x) => x + PIN.ring)),
+    Math.min(oy - board.height / 5, ...ys.map((y) => y - PIN.ring)),
+    Math.max((board.width + (art?.right ?? 0)) / 5 - ox, ...xs.map((x) => x + PIN.ring)),
     Math.max(oy + (art?.below ?? 0) / 5, ...ys.map((y) => y + PIN.ring)),
   ];
 }
 
 /** Box of a label (mils) in part coordinates. */
-function labelBox(b: Board, l: Label): Box {
+function labelBox(board: Board, l: Label): Box {
   const [x0, y0, x1, y1] = textBox(l.x, l.y, l.text, l.size, {
     anchor: l.anchor,
     turn: l.rotate ? -90 : 0,
     dy: OUTLINE_DY * l.size,
   });
-  const [ox, oy] = b.origin;
-  const dy = oy - b.height / 5;
+  const [ox, oy] = board.origin;
+  const dy = oy - board.height / 5;
   return [x0 / 5 - ox, y0 / 5 + dy, x1 / 5 - ox, y1 / 5 + dy];
 }
 

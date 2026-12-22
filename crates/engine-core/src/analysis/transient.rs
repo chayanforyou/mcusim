@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::newton::{Env, Failure, Newton, Workspace};
+use super::newton::{Env, Newton, Workspace};
 use super::Tolerances;
 use crate::circuit::{Circuit, UnknownKind};
 use crate::device::{Integration, Mode, States};
@@ -117,11 +117,11 @@ pub fn run(netlist: &Netlist, params: &TranParams) -> Result<TranResult, EngineE
     if !params.tstop.is_finite() {
         return Err(EngineError::InvalidAnalysis("tstop must be finite".into()));
     }
-    let mut m = crate::digital::Mixed::new(netlist, params)?;
-    let mut out = Recorder::new(m.circuit());
-    out.push(0.0, m.transient().solution());
+    let mut mixed = crate::digital::Mixed::new(netlist, params)?;
+    let mut out = Recorder::new(mixed.circuit());
+    out.push(0.0, mixed.transient().solution());
     let mut overflow = false;
-    m.advance(params.tstop, usize::MAX, &[], |t, x, _| {
+    mixed.advance(params.tstop, usize::MAX, &[], |t, x, _| {
         out.push(t, x);
         overflow |= out.len() > MAX_POINTS;
         !overflow
@@ -137,15 +137,15 @@ fn too_many_points() -> EngineError {
 }
 
 /// Run a transient analysis on a compiled circuit.
-pub fn simulate(circuit: &Circuit, p: &TranParams) -> Result<TranResult, EngineError> {
-    if !p.tstop.is_finite() {
+pub fn simulate(circuit: &Circuit, params: &TranParams) -> Result<TranResult, EngineError> {
+    if !params.tstop.is_finite() {
         return Err(EngineError::InvalidAnalysis("tstop must be finite".into()));
     }
-    let mut tran = Transient::new(circuit, p)?;
+    let mut tran = Transient::new(circuit, params)?;
     let mut out = Recorder::new(circuit);
     out.push(0.0, tran.solution());
     let mut overflow = false;
-    tran.advance(circuit, p.tstop, usize::MAX, &[], |t, x, _| {
+    tran.advance(circuit, params.tstop, usize::MAX, &[], |t, x, _| {
         out.push(t, x);
         overflow |= out.len() > MAX_POINTS;
         !overflow
@@ -161,25 +161,30 @@ pub fn simulate(circuit: &Circuit, p: &TranParams) -> Result<TranResult, EngineE
 /// by side; every call must pass the circuit it was created with.
 #[derive(Debug, Clone)]
 pub struct Transient {
-    p: TranParams,
-    hmax: f64,
-    hmin: f64,
+    params: TranParams,
+    max_step: f64,
+    min_step: f64,
     states: States,
-    x: Vec<f64>,
+    solution: Vec<f64>,
     /// Accepted points for the predictor, newest last.
-    hist: Vec<Point>,
-    t: f64,
-    h: f64,
-    h_prev: f64,
+    history: Vec<Point>,
+    time: f64,
+    step_size: f64,
+    prev_step: f64,
     after_break: bool,
     /// Role of each unknown in the truncation-error check.
     kinds: Vec<UnknownKind>,
     /// Terminal currents of every device at the last point of the latest `advance`.
     snapshot: Vec<Vec<f64>>,
+    /// Take `snapshot` at the end of the next `advance` calls (see
+    /// [`Self::keep_currents`]).
+    keep_currents: bool,
+    /// The circuit holds no integrated state (charge or flux).
+    algebraic: bool,
     /// Extra breakpoints set from outside (digital events), ascending.
     stops: Vec<f64>,
     /// Newton buffers and LU ordering, kept from one `advance` to the next.
-    ws: Workspace,
+    workspace: Workspace,
 }
 
 /// What the sink passed to [`Transient::advance`] receives per accepted point:
@@ -190,47 +195,53 @@ impl Transient {
     /// Solve the t = 0 point (see [`Start`]) and get ready to step.
     /// `tstop` may be infinite for an open-ended run (then `max_step` or
     /// `tstep` bounds the step).
-    pub fn new(circuit: &Circuit, p: &TranParams) -> Result<Self, EngineError> {
-        let tstop = p.tstop;
-        if !(tstop > 0.0 && p.tstep.is_finite() && p.tstep > 0.0) {
+    pub fn new(circuit: &Circuit, params: &TranParams) -> Result<Self, EngineError> {
+        let tstop = params.tstop;
+        if !(tstop > 0.0 && params.tstep.is_finite() && params.tstep > 0.0) {
             return Err(EngineError::InvalidAnalysis(
                 "tstop and tstep must be > 0".into(),
             ));
         }
-        let hmax = p.max_step.unwrap_or(p.tstep.min(tstop / 50.0)).min(tstop);
-        if !(hmax > 0.0 && hmax.is_finite()) {
+        let max_step = params
+            .max_step
+            .unwrap_or(params.tstep.min(tstop / 50.0))
+            .min(tstop);
+        if !(max_step > 0.0 && max_step.is_finite()) {
             return Err(EngineError::InvalidAnalysis("max step must be > 0".into()));
         }
-        let hmin = if tstop.is_finite() {
+        let min_step = if tstop.is_finite() {
             tstop * 1e-14
         } else {
-            hmax * 1e-12
+            max_step * 1e-12
         };
 
-        let mut newton = Newton::new(circuit, p.tolerances);
+        let mut newton = Newton::new(circuit, params.tolerances);
         let mut states = circuit.new_states();
-        let x = initial_point(&mut newton, &mut states, p.start, hmin)?;
-        let h = hmax.min(p.tstep) / 10.0;
+        let solution = initial_point(&mut newton, &mut states, params.start, min_step)?;
+        let step_size = max_step.min(params.tstep) / 10.0;
+        let algebraic = states.integrated.iter().all(Option::is_none);
         let first = Point {
-            t: 0.0,
-            x: x.clone(),
-            q: states.hist[0].clone(),
+            time: 0.0,
+            solution: solution.clone(),
+            states: states.history[0].clone(),
         };
         Ok(Self {
-            p: *p,
-            hmax,
-            hmin,
+            params: *params,
+            max_step,
+            min_step,
             states,
-            hist: vec![first],
+            history: vec![first],
             kinds: circuit.unknown_kinds(),
-            x,
-            t: 0.0,
-            h,
-            h_prev: h,
+            solution,
+            time: 0.0,
+            step_size,
+            prev_step: step_size,
             after_break: true,
             snapshot: Vec::new(),
+            keep_currents: true,
+            algebraic,
             stops: Vec::new(),
-            ws: newton.into_workspace(),
+            workspace: newton.into_workspace(),
         })
     }
 
@@ -238,16 +249,21 @@ impl Transient {
     /// them from that point itself, as a digital part does). Only before
     /// the first step.
     pub fn resettle(&mut self, circuit: &Circuit) -> Result<(), EngineError> {
-        assert!(self.t == 0.0, "resettle only before the first step");
-        let ws = std::mem::take(&mut self.ws);
-        let mut newton = Newton::reuse(circuit, self.p.tolerances, ws);
-        let x = initial_point(&mut newton, &mut self.states, self.p.start, self.hmin);
-        self.ws = newton.into_workspace();
-        self.x = x?;
-        self.hist = vec![Point {
-            t: 0.0,
-            x: self.x.clone(),
-            q: self.states.hist[0].clone(),
+        assert!(self.time == 0.0, "resettle only before the first step");
+        let ws = std::mem::take(&mut self.workspace);
+        let mut newton = Newton::reuse(circuit, self.params.tolerances, ws);
+        let x = initial_point(
+            &mut newton,
+            &mut self.states,
+            self.params.start,
+            self.min_step,
+        );
+        self.workspace = newton.into_workspace();
+        self.solution = x?;
+        self.history = vec![Point {
+            time: 0.0,
+            solution: self.solution.clone(),
+            states: self.states.history[0].clone(),
         }];
         self.after_break = true;
         Ok(())
@@ -269,15 +285,26 @@ impl Transient {
 
     /// Like [`Self::set_input`], through the device owning `slot` (see
     /// [`Circuit::set_input`]), for inputs set from the user interface.
+    /// The first step after it is very short: a logic input the change
+    /// flips then crosses its threshold at once, not (by interpolation)
+    /// somewhere inside a long step, where a chip reacting from the
+    /// crossing would set its outputs in the past.
     pub fn set_device_input(&mut self, circuit: &Circuit, slot: usize, value: f64) {
-        if circuit.set_input(&mut self.states, slot, value, self.t) {
+        if circuit.set_input(&mut self.states, slot, value, self.time) {
             self.discontinuity();
+            self.step_size = self
+                .step_size
+                .min(self.max_step * 1e-6)
+                .max(self.min_step * 10.0);
+            // The voltages jump here: a prediction from before the jump
+            // would fail at every step however short.
+            self.history.clear();
         }
     }
 
     /// Make the time steps land exactly on `t` (when it is in the future).
     pub fn add_breakpoint(&mut self, t: f64) {
-        if t > self.t && t.is_finite() {
+        if t > self.time && t.is_finite() {
             let at = self.stops.partition_point(|&s| s < t);
             if self.stops.get(at) != Some(&t) {
                 self.stops.insert(at, t);
@@ -285,25 +312,77 @@ impl Transient {
         }
     }
 
+    /// Largest allowed step (s).
+    pub(crate) fn max_step(&self) -> f64 {
+        self.max_step
+    }
+
+    /// Device states at the last accepted point.
+    pub(crate) fn states(&self) -> &[f64] {
+        &self.states.history[0]
+    }
+
+    /// Go to a point at `t` that is known without solving: `solution` with
+    /// the device states `states`. Only when every charge and flux keeps its
+    /// value (see [`Self::at_rest`]); the next step starts as after a breakpoint.
+    pub(crate) fn jump_to(&mut self, t: f64, solution: &[f64], states: &[f64]) {
+        self.prev_step = t - self.time;
+        self.time = t;
+        self.solution.clone_from_slice(solution);
+        self.states.now.clone_from_slice(states);
+        self.states.accept();
+        self.history.truncate(1);
+        let point = &mut self.history[0];
+        point.time = t;
+        point.solution.clone_from_slice(solution);
+        point.states.clone_from_slice(states);
+        self.after_break = true;
+        self.step_size = if self.algebraic {
+            self.max_step
+        } else {
+            self.prev_step.min(self.max_step / 10.0)
+        };
+        self.forget_stops();
+    }
+
+    /// Whether no charge or flux changes at the last accepted point: every
+    /// capacitor's current (A) and inductor's voltage (V) is next to nothing.
+    pub(crate) fn at_rest(&self) -> bool {
+        /// Over 1 MΩ this leaves a capacitor within 0.1 mV of its final voltage.
+        const REST: f64 = 1e-10;
+        let rates = self.states.history[0].iter().skip(1);
+        (self.states.integrated.iter().zip(rates))
+            .all(|(charge, rate)| charge.is_none() || rate.abs() <= REST)
+    }
+
+    /// Drop the external breakpoints that have been reached.
+    fn forget_stops(&mut self) {
+        let first_future = self.stops.partition_point(|&s| s <= self.time);
+        self.stops.drain(..first_future);
+    }
+
     /// Restart the step sequence at the present point: what drives the
     /// circuit just changed, so history does not predict what follows.
     fn discontinuity(&mut self) {
-        let last = self.hist.pop();
-        self.hist.clear();
-        self.hist.extend(last);
+        let last = self.history.pop();
+        self.history.clear();
+        self.history.extend(last);
         self.after_break = true;
-        self.h = self.h.min(self.hmax / 10.0).max(self.hmin * 10.0);
+        self.step_size = self
+            .step_size
+            .min(self.max_step / 10.0)
+            .max(self.min_step * 10.0);
     }
 
     /// Earliest breakpoint after `t`: devices' and external ones.
-    fn next_breakpoint(&self, circuit: &Circuit, t: f64) -> f64 {
+    fn next_breakpoint(&self, circuit: &Circuit, after: f64) -> f64 {
         let external = self
             .stops
             .iter()
             .copied()
-            .find(|&s| s > t * (1.0 + 1e-15) + 1e-30);
-        let device = circuit.next_breakpoint(t, &self.states);
-        [external, device, Some(self.p.tstop)]
+            .find(|&s| s > after * (1.0 + 1e-15) + 1e-30);
+        let device = circuit.next_breakpoint(after, &self.states);
+        [external, device, Some(self.params.tstop)]
             .into_iter()
             .flatten()
             .fold(f64::INFINITY, f64::min)
@@ -311,12 +390,12 @@ impl Transient {
 
     /// Time of the last accepted point.
     pub fn time(&self) -> f64 {
-        self.t
+        self.time
     }
 
     /// Solution at the last accepted point.
     pub fn solution(&self) -> &[f64] {
-        &self.x
+        &self.solution
     }
 
     /// Terminal currents of every device (netlist order) at the last point
@@ -325,9 +404,18 @@ impl Transient {
         &self.snapshot
     }
 
+    /// Whether `advance` takes the device currents at its last point (the
+    /// default). A caller that advances in many short pieces, as the mixed
+    /// simulation does between digital events, turns it off for all but the
+    /// piece it reports: taking every device's currents costs more than a
+    /// time step. It is taken anyway when `max_points` ends a call.
+    pub fn keep_currents(&mut self, keep: bool) {
+        self.keep_currents = keep;
+    }
+
     /// True once `tstop` has been reached.
     pub fn finished(&self) -> bool {
-        self.t >= self.p.tstop * (1.0 - 1e-12)
+        self.time >= self.params.tstop * (1.0 - 1e-12)
     }
 
     /// Step until `until` (clamped to `tstop`) or until `max_points` points
@@ -345,10 +433,10 @@ impl Transient {
         probes: &[usize],
         sink: impl FnMut(f64, &[f64], Probes<'_>) -> bool,
     ) -> Result<usize, EngineError> {
-        let ws = std::mem::take(&mut self.ws);
-        let mut newton = Newton::reuse(circuit, self.p.tolerances, ws);
+        let ws = std::mem::take(&mut self.workspace);
+        let mut newton = Newton::reuse(circuit, self.params.tolerances, ws);
         let result = self.step(&mut newton, until, max_points, probes, sink);
-        self.ws = newton.into_workspace();
+        self.workspace = newton.into_workspace();
         result
     }
 
@@ -362,29 +450,38 @@ impl Transient {
         mut sink: impl FnMut(f64, &[f64], Probes<'_>) -> bool,
     ) -> Result<usize, EngineError> {
         let circuit = newton.circuit;
-        let p = self.p;
-        let until = until.min(p.tstop);
+        let params = self.params;
+        let until = until.min(params.tstop);
         let mut accepted = 0;
         // The last step at this time point that converged and failed the
         // node-voltage check alone, and whether to take it as a jump.
         let mut voltage_only: Option<f64> = None;
         let mut take_jump = false;
 
-        while self.t < until * (1.0 - 1e-12) && accepted < max_points {
-            let t = self.t;
-            let bp = self.next_breakpoint(circuit, t);
-            let mut h = self.h.min(self.hmax);
+        while self.time < until * (1.0 - 1e-12) && accepted < max_points {
+            let now = self.time;
+            // Late in a long run the smallest step must still move the time.
+            let min_step = self.min_step.max(4.0 * f64::EPSILON * now);
+            let breakpoint = self.next_breakpoint(circuit, now);
+            let mut step_size = self.step_size.min(self.max_step);
             // Land exactly on the breakpoint; avoid leaving a sliver before it.
-            let hits_break = t + h >= bp - 0.01 * h;
+            let hits_break = now + step_size >= breakpoint - 0.01 * step_size;
             if hits_break {
-                h = bp - t;
+                step_size = breakpoint - now;
             }
-            let t_new = if hits_break { bp } else { t + h };
+            let t_new = if hits_break {
+                breakpoint
+            } else {
+                now + step_size
+            };
 
-            let integration = match (self.after_break, p.method) {
-                (true, _) => Integration::BackwardEuler { h },
-                (false, Method::Trapezoidal) => Integration::Trapezoidal { h },
-                (false, Method::Gear2) => Integration::Gear2 { h, h1: self.h_prev },
+            let integration = match (self.after_break, params.method) {
+                (true, _) => Integration::BackwardEuler { step_size },
+                (false, Method::Trapezoidal) => Integration::Trapezoidal { step_size },
+                (false, Method::Gear2) => Integration::Gear2 {
+                    step_size,
+                    prev_step: self.prev_step,
+                },
             };
             let env = Env {
                 mode: Mode::Transient,
@@ -394,16 +491,16 @@ impl Transient {
                 node_gmin: 0.0,
             };
 
-            let weights = predictor_weights(&self.hist, t_new);
-            let predicted = weights.map(|w| extrapolate(&self.hist, w, |p| &p.x));
-            let mut x_new = predicted.clone().unwrap_or_else(|| self.x.clone());
+            let weights = predictor_weights(&self.history, t_new);
+            let predicted = weights.map(|w| extrapolate(&self.history, w, |point| &point.solution));
+            let mut x_new = predicted.clone().unwrap_or_else(|| self.solution.clone());
             self.states.restore();
             // A singular step is retried shorter too, like one that does not
             // converge: it may be singular at this step size only (a larger
             // C/h conditions the matrix).
             if let Err(f) = newton.solve(&mut x_new, &mut self.states, &env, MAX_ITER) {
-                if h / 8.0 >= self.hmin {
-                    self.h = h / 8.0;
+                if step_size / 8.0 >= min_step {
+                    self.step_size = step_size / 8.0;
                     continue;
                 }
                 // Last resort at the smallest step: gmin stepping from the
@@ -412,7 +509,7 @@ impl Transient {
                 // their linear region at once, as a predictor across a jump
                 // does, gives a Jacobian too ill-conditioned for f64; the
                 // shunts cure that as in the operating point.
-                x_new.clone_from(&self.x);
+                x_new.clone_from(&self.solution);
                 self.states.restore();
                 if newton
                     .stepping(&mut x_new, &mut self.states, &env, MAX_ITER)
@@ -421,15 +518,12 @@ impl Transient {
                     // A shorter step converged and failed on voltages alone:
                     // a jump (see below) that Newton cannot follow at these
                     // tiny steps. Take that step instead of giving up.
-                    if let Some(hj) = voltage_only.take() {
-                        self.h = hj;
+                    if let Some(jump_step) = voltage_only.take() {
+                        self.step_size = jump_step;
                         take_jump = true;
                         continue;
                     }
-                    return Err(match f {
-                        Failure::Singular => EngineError::SingularMatrix,
-                        Failure::NoConvergence => EngineError::NoConvergence { time: t },
-                    });
+                    return Err(newton.error(f, &x_new, &mut self.states, &env));
                 }
             }
 
@@ -438,11 +532,11 @@ impl Transient {
             // Set when a node-voltage jump is accepted at the smallest step.
             let mut jump = false;
             if let (Some(xp), false) = (&predicted, self.after_break) {
-                let c = match p.method {
+                let error_constant = match params.method {
                     Method::Trapezoidal => 1.0 / 13.0,
                     Method::Gear2 => 2.0 / 11.0,
                 };
-                let tol = &p.tolerances;
+                let tolerances = &params.tolerances;
                 // Node voltages. Branch currents are not checked: an
                 // inductor's is covered by its flux below, whose tolerance
                 // follows the winding's whole flux. Checked on its own
@@ -452,8 +546,9 @@ impl Transient {
                 let mut by_voltage = 0.0_f64;
                 for ((&xc, &xpi), kind) in x_new.iter().zip(xp).zip(&self.kinds) {
                     if *kind == UnknownKind::Voltage {
-                        let allowed = TRTOL * (tol.reltol * xc.abs().max(xpi.abs()) + tol.vntol);
-                        by_voltage = by_voltage.max(c * (xc - xpi).abs() / allowed);
+                        let allowed = TRTOL
+                            * (tolerances.reltol * xc.abs().max(xpi.abs()) + tolerances.vntol);
+                        by_voltage = by_voltage.max(error_constant * (xc - xpi).abs() / allowed);
                     }
                 }
                 // Charges and fluxes, with SPICE's tolerance: relative to the
@@ -462,29 +557,33 @@ impl Transient {
                 // inductor) are summed first, as SPICE keeps a winding's flux:
                 // [charge, previous charge, predicted, current, previous current].
                 let weights = weights.unwrap_or_default();
-                let qp = extrapolate(&self.hist, weights, |p| &p.q);
-                let st = &self.states;
-                let mut totals = vec![[0.0; 5]; st.now.len()];
-                for (i, total) in st.integrated.iter().enumerate() {
+                let predicted_states = extrapolate(&self.history, weights, |point| &point.states);
+                let states = &self.states;
+                let mut totals = vec![[0.0; 5]; states.now.len()];
+                for (i, total) in states.integrated.iter().enumerate() {
                     if let Some(g) = *total {
                         let share = [
-                            st.now[i],
-                            st.hist[0][i],
-                            qp[i],
-                            st.now[i + 1],
-                            st.hist[0][i + 1],
+                            states.now[i],
+                            states.history[0][i],
+                            predicted_states[i],
+                            states.now[i + 1],
+                            states.history[0][i + 1],
                         ];
-                        totals[g].iter_mut().zip(share).for_each(|(t, s)| *t += s);
+                        totals[g]
+                            .iter_mut()
+                            .zip(share)
+                            .for_each(|(total, part)| *total += part);
                     }
                 }
-                let by_state = (0..st.now.len())
-                    .filter(|&i| st.integrated[i] == Some(i))
+                let by_state = (0..states.now.len())
+                    .filter(|&i| states.integrated[i] == Some(i))
                     .map(|i| {
-                        let [q, q1, qp, dq, dq1] = totals[i];
+                        let [q, q1, predicted, dq, dq1] = totals[i];
                         let current = dq.abs().max(dq1.abs());
-                        let by_current = (tol.reltol * current + tol.abstol) * h;
-                        let by_charge = tol.reltol * q.abs().max(q1.abs()).max(CHGTOL);
-                        c * (q - qp).abs() / (TRTOL * by_current.max(by_charge))
+                        let by_current =
+                            (tolerances.reltol * current + tolerances.abstol) * step_size;
+                        let by_charge = tolerances.reltol * q.abs().max(q1.abs()).max(CHGTOL);
+                        error_constant * (q - predicted).abs() / (TRTOL * by_current.max(by_charge))
                     })
                     .fold(0.0, f64::max);
                 let ratio = by_voltage.max(by_state);
@@ -494,9 +593,9 @@ impl Transient {
                     2.0
                 };
                 if ratio > 1.0 {
-                    if h * factor >= self.hmin && !(take_jump && by_state <= 1.0) {
-                        voltage_only = (by_state <= 1.0).then_some(h);
-                        self.h = h * factor;
+                    if step_size * factor >= min_step && !(take_jump && by_state <= 1.0) {
+                        voltage_only = (by_state <= 1.0).then_some(step_size);
+                        self.step_size = step_size * factor;
                         continue;
                     }
                     // Only the node-voltage check (an addition to SPICE's,
@@ -504,13 +603,13 @@ impl Transient {
                     // the smallest step: the voltages jump with no charge to
                     // slow them, e.g. a chain of inverters without
                     // capacitance, whose cascaded gain makes its output an
-                    // algebraic step in time narrower than `hmin`, or a 555's
+                    // algebraic step in time narrower than `min_step`, or a 555's
                     // output stage snapping over. No step resolves that and
                     // the charges carry no error, so take the step and
                     // restart as after a breakpoint. The same holds at the
                     // smallest step at which Newton still converges.
                     if by_state > 1.0 {
-                        return Err(EngineError::TimestepTooSmall { time: t });
+                        return Err(EngineError::TimestepTooSmall { time: now });
                     }
                     jump = true;
                 }
@@ -522,9 +621,9 @@ impl Transient {
                 .iter()
                 .map(|&d| newton.terminal_currents(d, &x_new, &mut self.states, &env))
                 .collect();
-            let go = sink(t_new, &x_new, &currents);
-            let last = !go || t_new >= until * (1.0 - 1e-12) || accepted + 1 >= max_points;
-            if last {
+            let keep_going = sink(t_new, &x_new, &currents);
+            let reached = t_new >= until * (1.0 - 1e-12);
+            if accepted + 1 >= max_points || ((reached || !keep_going) && self.keep_currents) {
                 self.snapshot = (0..circuit.devices.len())
                     .map(|d| newton.terminal_currents(d, &x_new, &mut self.states, &env))
                     .collect();
@@ -533,43 +632,59 @@ impl Transient {
             // Accept.
             voltage_only = None;
             take_jump = false;
-            self.h_prev = t_new - t;
-            self.t = t_new;
-            self.x = x_new;
+            self.prev_step = t_new - now;
+            self.time = t_new;
+            self.solution = x_new;
             self.states.accept();
             accepted += 1;
             if hits_break || jump {
                 // Derivatives may jump here: restart the predictor and use
                 // backward Euler once, with a step of at most a tenth of the
                 // gap to the next breakpoint (SPICE's rule), so a fast edge
-                // is never crossed in one unchecked step.
-                self.hist.clear();
+                // is never crossed in one unchecked step. Without charge or
+                // flux (no capacitor, inductor or other integrated state)
+                // the solution follows the sources at once and nothing
+                // changes between breakpoints but the sources themselves, so
+                // the step goes straight to the next one (or `max_step`): a
+                // logic bus between resistors and pin drivers then takes two
+                // or three points per edge, not a dozen. A jump of the
+                // circuit itself (a switch) needs a breakpoint right after
+                // it, or it would be seen spread over that long step.
+                self.history.clear();
                 self.after_break = true;
-                let gap = self.next_breakpoint(circuit, self.t) - self.t;
-                self.h = self
-                    .h_prev
-                    .min(self.hmax / 10.0)
-                    .min(gap / 10.0)
-                    .max(self.hmin * 10.0);
+                let gap = self.next_breakpoint(circuit, self.time) - self.time;
+                self.step_size = if self.algebraic {
+                    gap.min(self.max_step).max(self.min_step * 10.0)
+                } else {
+                    self.prev_step
+                        .min(self.max_step / 10.0)
+                        .min(gap / 10.0)
+                        .max(self.min_step * 10.0)
+                };
             } else {
                 self.after_break = false;
-                self.h = self.h_prev * factor;
+                self.step_size = self.prev_step * factor;
             }
-            self.hist.push(Point {
-                t: self.t,
-                x: self.x.clone(),
-                q: self.states.hist[0].clone(),
-            });
-            if self.hist.len() > 3 {
-                self.hist.remove(0);
-            }
-            let first_future = self.stops.partition_point(|&s| s <= self.t);
-            self.stops.drain(..first_future);
+            // Keep the last three points, refilling the oldest one's buffers.
+            let mut point = if self.history.len() >= 3 {
+                self.history.remove(0)
+            } else {
+                Point {
+                    time: 0.0,
+                    solution: Vec::new(),
+                    states: Vec::new(),
+                }
+            };
+            point.time = self.time;
+            point.solution.clone_from(&self.solution);
+            point.states.clone_from(&self.states.history[0]);
+            self.history.push(point);
+            self.forget_stops();
             // Devices that follow the solution (relays) may switch here.
-            if circuit.after_step(&self.x, &mut self.states) {
+            if circuit.after_step(&self.solution, &mut self.states) {
                 self.discontinuity();
             }
-            if !go {
+            if !keep_going {
                 break;
             }
         }
@@ -582,21 +697,21 @@ fn initial_point(
     newton: &mut Newton<'_>,
     states: &mut States,
     start: Start,
-    hmin: f64,
+    min_step: f64,
 ) -> Result<Vec<f64>, EngineError> {
-    let x = match start {
+    let solution = match start {
         Start::OperatingPoint => {
             super::dc::settled_operating_point(newton.circuit, newton, states)?
         }
-        Start::Zero => power_on(newton, states, hmin)?,
+        Start::Zero => power_on(newton, states, min_step)?,
     };
     states.accept();
     states.accept();
-    Ok(x)
+    Ok(solution)
 }
 
 /// The consistent t = 0+ point of a circuit switched on from rest: one
-/// backward-Euler step of length `h` (the run's smallest step) from an
+/// backward-Euler step of length `step_size` (the run's smallest step) from an
 /// all-zero state. Its companion models make every capacitor a stiff 0 V
 /// source (C/h) and every inductor a 0 A source (L/h), while sources,
 /// resistors and nonlinear devices are solved exactly at t = 0. This is the
@@ -604,42 +719,47 @@ fn initial_point(
 /// error, a charge of about h/τ of its final value, is negligible. Device
 /// states (junction voltages, charges, the 555 latch) start from 0; device
 /// inputs (switches, digital drivers) keep their power-on values.
-fn power_on(newton: &mut Newton<'_>, states: &mut States, h: f64) -> Result<Vec<f64>, EngineError> {
+fn power_on(
+    newton: &mut Newton<'_>,
+    states: &mut States,
+    step_size: f64,
+) -> Result<Vec<f64>, EngineError> {
     states.now.fill(0.0);
-    states.hist.iter_mut().for_each(|v| v.fill(0.0));
+    states.history.iter_mut().for_each(|v| v.fill(0.0));
     let env = Env {
         mode: Mode::Transient,
         time: 0.0,
-        integration: Some(Integration::BackwardEuler { h }),
+        integration: Some(Integration::BackwardEuler { step_size }),
         source_scale: 1.0,
         node_gmin: 0.0,
     };
-    let mut x = vec![0.0; newton.circuit.unknown_count()];
-    if let Err(f) = newton.solve(&mut x, states, &env, MAX_ITER) {
-        x.fill(0.0);
+    let mut solution = vec![0.0; newton.circuit.unknown_count()];
+    if let Err(failure) = newton.solve(&mut solution, states, &env, MAX_ITER) {
+        solution.fill(0.0);
         states.restore();
         newton
-            .stepping(&mut x, states, &env, MAX_ITER)
-            .map_err(|_| match f {
-                Failure::Singular => EngineError::SingularMatrix,
-                Failure::NoConvergence => EngineError::NoConvergence { time: 0.0 },
-            })?;
+            .stepping(&mut solution, states, &env, MAX_ITER)
+            .map_err(|_| newton.error(failure, &solution, states, &env))?;
     }
-    Ok(x)
+    Ok(solution)
 }
 
 /// An accepted time point: solution and device states.
 #[derive(Debug, Clone)]
 struct Point {
-    t: f64,
-    x: Vec<f64>,
-    q: Vec<f64>,
+    time: f64,
+    solution: Vec<f64>,
+    states: Vec<f64>,
 }
 
 /// Lagrange weights for quadratic extrapolation to `t` through the last
 /// three accepted points (`None` until there are three).
-fn predictor_weights(hist: &[Point], t: f64) -> Option<[f64; 3]> {
-    let [t0, t1, t2] = [hist.first()?.t, hist.get(1)?.t, hist.get(2)?.t];
+fn predictor_weights(history: &[Point], t: f64) -> Option<[f64; 3]> {
+    let [t0, t1, t2] = [
+        history.first()?.time,
+        history.get(1)?.time,
+        history.get(2)?.time,
+    ];
     Some([
         (t - t1) * (t - t2) / ((t0 - t1) * (t0 - t2)),
         (t - t0) * (t - t2) / ((t1 - t0) * (t1 - t2)),
@@ -648,12 +768,16 @@ fn predictor_weights(hist: &[Point], t: f64) -> Option<[f64; 3]> {
 }
 
 /// Apply predictor weights to one field of the history.
-fn extrapolate(hist: &[Point], w: [f64; 3], field: impl Fn(&Point) -> &Vec<f64>) -> Vec<f64> {
-    let [a, b, c] = [&hist[0], &hist[1], &hist[2]].map(field);
+fn extrapolate(
+    history: &[Point],
+    weights: [f64; 3],
+    field: impl Fn(&Point) -> &Vec<f64>,
+) -> Vec<f64> {
+    let [a, b, c] = [&history[0], &history[1], &history[2]].map(field);
     a.iter()
         .zip(b)
         .zip(c)
-        .map(|((a, b), c)| w[0] * a + w[1] * b + w[2] * c)
+        .map(|((a, b), c)| weights[0] * a + weights[1] * b + weights[2] * c)
         .collect()
 }
 
@@ -792,6 +916,40 @@ mod tests {
             assert!(r.time.contains(&bp), "missing {bp}");
         }
         assert!(r.time.windows(2).all(|w| w[1] > w[0]));
+    }
+
+    #[test]
+    fn without_charge_steps_go_from_breakpoint_to_breakpoint() {
+        let p = TranParams {
+            tstop: 1e-3,
+            tstep: 1e-3,
+            max_step: Some(1e-3),
+            method: Method::Trapezoidal,
+            tolerances: Tolerances::default(),
+            start: Default::default(),
+        };
+        let pwl = Source::Wave(Waveform::Pwl {
+            points: vec![
+                (0.0, 0.0),
+                (1e-4, 0.0),
+                (1.1e-4, 1.0),
+                (5e-4, 1.0),
+                (5.1e-4, 0.0),
+            ],
+        });
+        // A divider: no capacitor, so nothing happens between the corners.
+        let mut net = rc(pwl);
+        net.elements[2] = ElementSpec::Resistor {
+            id: "R2".into(),
+            a: "out".into(),
+            b: "0".into(),
+            ohms: 1_000.0,
+        };
+        let r = run(&net, &p).unwrap();
+        let after = |t: f64| r.time.iter().filter(|&&x| x > t).count();
+        // The corners at 0.1, 0.11, 0.5 and 0.51 ms and the end at 1 ms.
+        assert_eq!(after(1e-4 - 1e-12), 5, "{:?}", r.time);
+        assert!((r.voltage_at("out", 3e-4).unwrap() - 0.5).abs() < 1e-12);
     }
 
     fn sine() -> Source {

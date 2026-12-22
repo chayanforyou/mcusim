@@ -22,6 +22,12 @@ pub enum EngineError {
     /// (or inductors), or a node joined only to inputs that draw no current.
     /// Nodes with no DC path to ground are shunted and do not cause it.
     SingularMatrix,
+    /// A junction without series resistance is driven far beyond any real
+    /// current (an ideal diode straight across a source).
+    Overcurrent {
+        /// Element id.
+        id: String,
+    },
     /// Newton iterations did not converge.
     NoConvergence {
         /// Simulated time where it failed (0 for the operating point).
@@ -44,6 +50,10 @@ impl fmt::Display for EngineError {
             Self::SingularMatrix => write!(
                 f,
                 "circuit cannot be solved: check for loops of voltage sources or inductors, and for nodes joined only to inputs"
+            ),
+            Self::Overcurrent { id } => write!(
+                f,
+                "`{id}` would carry an impossibly large current: put a resistor in series with it"
             ),
             Self::NoConvergence { time } => {
                 write!(f, "solution did not converge at t = {time:e} s")

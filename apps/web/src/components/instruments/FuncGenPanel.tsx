@@ -28,7 +28,7 @@ export function FuncGenPanel({
 }) {
   const defs = PARTS.funcGen.params;
   const field = (key: string) => {
-    const def = defs.find((d) => d.key === key)!;
+    const def = defs.find((param) => param.key === key)!;
     const value = part.params[key];
     // Keyed by value so a change from elsewhere (×10, undo) refreshes the text.
     return <ParamField key={`${key}:${value}`} def={def} value={value} onCommit={(v) => onSet(key, v)} />;

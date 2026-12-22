@@ -21,10 +21,10 @@ export function NoteProperties({
   onDelete,
 }: {
   note: Note;
-  onEdit(e: Edit): void;
+  onEdit(edit: Edit): void;
   onDelete(): void;
 }) {
-  const set = (n: Note) => onEdit({ type: "setNote", note: n });
+  const set = (note: Note) => onEdit({ type: "setNote", note });
   const color = note.color ?? "ink";
   return (
     <>

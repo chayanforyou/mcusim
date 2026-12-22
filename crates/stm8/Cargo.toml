@@ -1,0 +1,15 @@
+[package]
+name = "stm8"
+description = "STM8S003 (STM8 core) microcontroller simulator for mcusim."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ihex.workspace = true
+st-periph.workspace = true
+
+[lints]
+workspace = true

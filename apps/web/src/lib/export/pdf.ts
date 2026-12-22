@@ -20,11 +20,11 @@ export interface PdfImage {
 /** Points per CSS pixel (72 pt and 96 px to the inch), so the page prints at on-screen size. */
 export const PT_PER_PX = 0.75;
 
-const num = (n: number) => String(Math.round(n * 100) / 100);
+const formatNumber = (n: number) => String(Math.round(n * 100) / 100);
 
 /** A PDF file whose single page, `widthPt` × `heightPt` points, is filled by `image`. */
 export function pdfWithImage(widthPt: number, heightPt: number, image: PdfImage): Uint8Array<ArrayBuffer> {
-  const [w, h] = [num(widthPt), num(heightPt)];
+  const [w, h] = [formatNumber(widthPt), formatNumber(heightPt)];
   const content = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q\n`;
   // Objects in order 1..n; each is either a dictionary or a [dictionary, stream] pair.
   const objects: (string | [string, Uint8Array])[] = [

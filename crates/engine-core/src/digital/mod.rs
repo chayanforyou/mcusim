@@ -32,7 +32,9 @@ pub mod esp8266;
 pub mod glcd;
 pub mod hd44780;
 pub mod hub75;
+mod islands;
 pub mod library;
+mod links;
 pub mod max7219;
 pub mod mcu;
 pub mod mixed;
@@ -41,8 +43,12 @@ pub mod pattern;
 pub mod picmid;
 pub mod rtc;
 pub mod sensors;
+mod settled;
+pub mod ssd1306;
 pub mod st77xx;
+pub mod stc8;
 pub mod stm32;
+pub mod stm8;
 pub mod vco;
 
 pub use library::{ChipDef, CATALOG};
@@ -91,6 +97,9 @@ pub fn build(
     if name.eq_ignore_ascii_case("st7920") {
         return glcd::st7920(params);
     }
+    if name.eq_ignore_ascii_case("ssd1306") {
+        return ssd1306::build(params);
+    }
     if name.eq_ignore_ascii_case("max7219") {
         return max7219::build(params);
     }
@@ -101,6 +110,8 @@ pub fn build(
         .or_else(|| dspic::build(name, params, firmware))
         .or_else(|| picmid::build(name, params, firmware))
         .or_else(|| stm32::build(name, params, firmware))
+        .or_else(|| stc8::build(name, params, firmware))
+        .or_else(|| stm8::build(name, params, firmware))
         .or_else(|| esp8266::build(name, params, firmware))
         .or_else(|| esp32::build(name, params, firmware))
         .unwrap_or_else(|| library::build(name, params))
@@ -134,6 +145,9 @@ pub enum IoDrive {
     PullUp,
     /// Input with the pull-down resistor to ground (same resistance).
     PullDown,
+    /// Input with the chip's second, stronger pull-up to VCC
+    /// ([`Logic::strong_pull_up`]; the usual one if it has none).
+    StrongPullUp,
     /// High impedance.
     Float,
     /// Driven to the analog level VCC · n / 65536 through the output
@@ -143,6 +157,25 @@ pub enum IoDrive {
 
 /// A forecast `Io` pin change: (time in s, `Io` pin index, drive).
 pub type IoChange = (f64, usize, IoDrive);
+
+/// Bits a chip shifts out on a clock and a data pin, told as one event
+/// instead of edge by edge (see [`links`]). A receiver takes a bit at each
+/// rising clock edge.
+#[derive(Debug, Clone)]
+pub struct Burst {
+    /// When the chip started it (s): the time a forecast goes by.
+    pub at: f64,
+    /// The first rising clock edge (s) and the time from one to the next.
+    pub first: f64,
+    /// See `first`.
+    pub period: f64,
+    /// The bits, from the top bit of the first byte on, and how many.
+    pub bits: std::sync::Arc<[u8]>,
+    /// See `bits`.
+    pub count: u32,
+    /// `Io` pin index of the clock and of the data.
+    pub pins: (usize, usize),
+}
 
 /// A chip's serial console (an MCU's USART), for the serial monitor.
 pub trait Console {
@@ -168,9 +201,9 @@ pub struct Timing {
     /// See `vil`.
     pub vih: f64,
     /// Propagation delay (s).
-    pub tpd: f64,
+    pub delay: f64,
     /// Output rise and fall time (s).
-    pub tr: f64,
+    pub transition: f64,
     /// Output resistance (Ω).
     pub rout: f64,
     /// Input resistance to ground (Ω).
@@ -185,7 +218,7 @@ pub struct Timing {
 #[derive(Debug)]
 pub struct Io<'a> {
     /// Time of evaluation (s).
-    pub t: f64,
+    pub time: f64,
     /// Logic inputs, in pin order of the `In` and `Io` pins.
     pub inputs: &'a [bool],
     /// The same inputs at the previous evaluation (for edges).
@@ -207,6 +240,9 @@ pub struct Io<'a> {
     /// `changes`, each `(time, Io pin index, drive)`. `None` keeps the
     /// previous forecast.
     pub forecast: Option<(f64, Vec<IoChange>)>,
+    /// Set to forecast bursts: `(from, bursts)` drops the chip's bursts
+    /// started after `from` (s) and adds `bursts`.
+    pub bursts: Option<(f64, Vec<Burst>)>,
 }
 
 impl Io<'_> {
@@ -249,6 +285,12 @@ pub trait Logic: std::fmt::Debug + Send {
         None
     }
 
+    /// Resistance (Ω) of a second, stronger pull-up each `Io` pin can turn
+    /// on ([`IoDrive::StrongPullUp`]); `None`: the chip has none.
+    fn strong_pull_up(&self) -> Option<f64> {
+        None
+    }
+
     /// The supply only turns the chip on (it has its own regulator): levels
     /// keep [`Timing::vcc`] instead of following the supply pins.
     fn regulated(&self) -> bool {
@@ -269,6 +311,19 @@ pub trait Logic: std::fmt::Debug + Send {
     fn reset(&mut self, t: f64) -> f64 {
         t
     }
+
+    /// The (clock, data) `Io` pins on which the chip may send [`Burst`]s
+    /// from its next evaluation on, in place of all it was told before.
+    fn set_links(&mut self, _links: &[(usize, usize)]) {}
+
+    /// The logic inputs (clock, data) on which the chip takes [`Burst`]s.
+    fn burst_inputs(&self) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// Take bits `range` of a burst, `bits` packed as in [`Burst::bits`],
+    /// with the other logic inputs at `inputs`.
+    fn shift_in(&mut self, _bits: &[u8], _range: std::ops::Range<u32>, _inputs: &[bool]) {}
 
     /// The chip's serial console, if it has one.
     fn console(&mut self) -> Option<&mut dyn Console> {

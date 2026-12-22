@@ -28,7 +28,7 @@ fn main() {
         c.run_until(f64::from(k) * 1e-3);
         chip = c;
         for e in chip.take_events() {
-            (e.t.to_bits(), e.pin, e.drive as u8).hash(&mut h);
+            (e.time.to_bits(), e.pin, e.drive as u8).hash(&mut h);
             events += 1;
         }
     }

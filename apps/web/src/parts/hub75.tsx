@@ -16,7 +16,7 @@ import { PIN, PinRow } from "./outline";
 import type { PartDef } from "./registry";
 import { Upright } from "./upright";
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 
 export const HUB75_TYPES = [
   { name: "p4-64x32", title: "P4 64×32 (256 × 128 mm, 1/16 scan)", w: 64, h: 32, pitch: 4 },
@@ -56,7 +56,7 @@ const ENGINE = [0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 7, 12, 13, 14];
 
 export function hub75Layout(p?: Part) {
   const t = hub75Type(p);
-  const [w, h] = [t.w * t.pitch * MM, t.h * t.pitch * MM];
+  const [w, h] = [t.w * t.pitch * UNITS_PER_MM, t.h * t.pitch * UNITS_PER_MM];
   const view: [number, number, number, number] = [40, -h / 2 + 150, 40 + w, h / 2 + 150];
   const board: [number, number, number, number] = [
     PIN.lead,
@@ -76,12 +76,12 @@ export const hub75: PartDef = {
   pinNames: HEADER,
   types: HUB75_TYPES.map(({ name, title }) => ({ name, title })),
   params: [],
-  summary: (p) => hub75Type(p).title.split(" (")[0],
-  toElements: (p, nets, { open }) => {
-    const t = hub75Type(p);
+  summary: (part) => hub75Type(part).title.split(" (")[0],
+  toElements: (part, nets, { open }) => {
+    const t = hub75Type(part);
     const n = (k: number) => (open.includes(k) ? "0" : nets[k]);
     return [
-      { kind: "logic", id: p.id, chip: "hub75", pins: ENGINE.map(n), model: { WIDTH: t.w, HEIGHT: t.h } },
+      { kind: "logic", id: part.id, chip: "hub75", pins: ENGINE.map(n), model: { WIDTH: t.w, HEIGHT: t.h } },
     ];
   },
 };

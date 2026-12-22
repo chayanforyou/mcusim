@@ -34,7 +34,7 @@ export function SimulationSettings({
 }: {
   sim?: SimSettings;
   netlist: Netlist;
-  onEdit(e: Edit): void;
+  onEdit(edit: Edit): void;
 }) {
   const [overlays, setOverlay] = useOverlays();
   const span = autoWindow(netlist);

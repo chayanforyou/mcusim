@@ -162,8 +162,32 @@
       "rot": 0,
       "params": {},
       "text": "sda"
+    },
+    {
+      "id": "VT1",
+      "kind": "virtualTerminal",
+      "at": [600, -70],
+      "rot": 0,
+      "params": {
+        "baud": 500000
+      }
+    },
+    {
+      "id": "NLT1",
+      "kind": "label",
+      "at": [220, -200],
+      "rot": 3,
+      "params": {},
+      "text": "chip_tx"
+    },
+    {
+      "id": "NLT2",
+      "kind": "label",
+      "at": [600, -70],
+      "rot": 2,
+      "params": {},
+      "text": "chip_tx"
     }
   ],
-  "wires": [],
-  "serial": { "baud": 500000, "rx": "UNO1.D1" }
+  "wires": []
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TraceBuffer } from "@/engine/trace";
-import { counterReading, meterReading, powerReading } from "./meter";
+import { counterReading, meterReading, newCounter, powerReading } from "./meter";
 
 /** A buffer with `t`, `v:a`, `v:b` sampled from `f` at uneven steps. */
 function buffer(f: (t: number) => [number, number], tstop: number) {
@@ -50,6 +50,22 @@ describe("counterReading", () => {
     expect(read(1)).toBeCloseTo(0.5e-3, 5);
     expect(read(2)).toBeCloseTo(25, 0);
     expect(read(3)).toBeCloseTo(0.125e-3, 5);
+  });
+
+  it("goes on counting when the first edges have left the buffer", () => {
+    const small = new TraceBuffer(100);
+    const counter = newCounter();
+    const count = () => counterReading(small, "v:a", 4, 1, 2.5, 0.2, counter);
+    for (let k = 0; k < 1000; k++) {
+      small.append(["t", "v:a"], new Float64Array([k, k % 10 < 5 ? 0 : 5]));
+      if (k % 37 === 0) count();
+    }
+    expect(count()).toBe(100);
+    // Another threshold, or another run, starts over.
+    expect(counterReading(small, "v:a", 4, 1, 6, 0.2, counter)).toBe(0);
+    small.clear();
+    small.append(["t", "v:a"], new Float64Array([0, 0, 1, 5]));
+    expect(count()).toBe(1);
   });
 
   it("counts every rising edge", () => {

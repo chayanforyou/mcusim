@@ -12,28 +12,31 @@ use super::CscMatrix;
 /// approximate-minimum-degree variant can replace it behind the same call.
 /// Ties are broken by the lowest index, so the result is deterministic.
 pub fn minimum_degree(a: &CscMatrix) -> Vec<usize> {
-    let n = a.size();
-    let mut adj = vec![BTreeSet::new(); n];
-    for c in 0..n {
+    let size = a.size();
+    let mut neighbours_of = vec![BTreeSet::new(); size];
+    for c in 0..size {
         for (r, _) in a.col(c) {
             if r != c {
-                adj[r].insert(c);
-                adj[c].insert(r);
+                neighbours_of[r].insert(c);
+                neighbours_of[c].insert(r);
             }
         }
     }
 
     // Buckets by degree; `BTreeSet<(degree, node)>` gives min-degree, lowest index.
-    let mut queue: BTreeSet<(usize, usize)> = (0..n).map(|i| (adj[i].len(), i)).collect();
-    let mut order = Vec::with_capacity(n);
-    while let Some((_, v)) = queue.pop_first() {
-        order.push(v);
-        let nbrs: Vec<usize> = std::mem::take(&mut adj[v]).into_iter().collect();
-        for &u in &nbrs {
-            queue.remove(&(adj[u].len(), u));
-            adj[u].remove(&v);
-            adj[u].extend(nbrs.iter().copied().filter(|&w| w != u));
-            queue.insert((adj[u].len(), u));
+    let mut queue: BTreeSet<(usize, usize)> =
+        (0..size).map(|i| (neighbours_of[i].len(), i)).collect();
+    let mut order = Vec::with_capacity(size);
+    while let Some((_, node)) = queue.pop_first() {
+        order.push(node);
+        let neighbours: Vec<usize> = std::mem::take(&mut neighbours_of[node])
+            .into_iter()
+            .collect();
+        for &u in &neighbours {
+            queue.remove(&(neighbours_of[u].len(), u));
+            neighbours_of[u].remove(&node);
+            neighbours_of[u].extend(neighbours.iter().copied().filter(|&w| w != u));
+            queue.insert((neighbours_of[u].len(), u));
         }
     }
     order

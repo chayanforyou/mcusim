@@ -58,16 +58,16 @@ export const IGBTS = [
     cgc: 40e-12,
   },
 ];
-const igbtType = (p: Part) => IGBTS.find((t) => t.name === p.model) ?? IGBTS[0];
+const igbtType = (part: Part) => IGBTS.find((t) => t.name === part.model) ?? IGBTS[0];
 
 /** Thermal voltage at 300 K. */
-const VT = 0.025852;
+const THERMAL_VOLTAGE = 0.025852;
 /** The PNP's saturation current (its VBE is about 0.72 V at 12 A). */
 const IS_PNP = 1e-11;
 
 /** MOSFET KP so that VCE = vsat at IC = ic with VGE = 15 V. */
 export function igbtKp(t: (typeof IGBTS)[number]) {
-  const vbe = VT * Math.log(t.ic / IS_PNP);
+  const vbe = THERMAL_VOLTAGE * Math.log(t.ic / IS_PNP);
   const vds = t.vsat - vbe;
   const vov = 15 - t.vth;
   // Linear region (W = L): Id = KP (vov·vds − vds²/2), Id = ic / 2.
@@ -82,23 +82,23 @@ export const igbt: PartDef = {
   pinNames: ["collector", "gate", "emitter"],
   types: IGBTS.map(({ name, title }) => ({ name, title })),
   params: [],
-  summary: (p) => igbtType(p).name,
-  toElements: (p, [c, g, e]): ElementSpec[] => {
-    const t = igbtType(p);
-    const n = `${p.id}:n`;
+  summary: (part) => igbtType(part).name,
+  toElements: (part, [c, g, e]): ElementSpec[] => {
+    const t = igbtType(part);
+    const n = `${part.id}:n`;
     return [
       {
         kind: "mosfet",
-        id: `${p.id}:M`,
+        id: `${part.id}:M`,
         d: n,
         g,
         s: e,
         b: e,
         model: { VTO: t.vth, KP: igbtKp(t), LAMBDA: 0.001 },
       },
-      { kind: "bjt", id: `${p.id}:Q`, c: e, b: n, e: c, pnp: true, model: { IS: IS_PNP, BF: 1, BR: 0.1 } },
-      { kind: "capacitor", id: `${p.id}:Cge`, a: g, b: e, farads: t.cge },
-      { kind: "capacitor", id: `${p.id}:Cgc`, a: g, b: c, farads: t.cgc },
+      { kind: "bjt", id: `${part.id}:Q`, c: e, b: n, e: c, pnp: true, model: { IS: IS_PNP, BF: 1, BR: 0.1 } },
+      { kind: "capacitor", id: `${part.id}:Cge`, a: g, b: e, farads: t.cge },
+      { kind: "capacitor", id: `${part.id}:Cgc`, a: g, b: c, farads: t.cgc },
     ];
   },
   // Collector 0, gate 1, emitter 2. MOSFET d, g, s, b; PNP c, b, e.
@@ -126,12 +126,12 @@ export const ujt: PartDef = {
   pinNames: ["emitter", "B2", "B1"],
   params: [],
   summary: () => "2N2646",
-  toElements: (p, [e, b2, b1]): ElementSpec[] => {
-    const n = `${p.id}:n`;
+  toElements: (part, [e, b2, b1]): ElementSpec[] => {
+    const n = `${part.id}:n`;
     return [
-      { kind: "resistor", id: `${p.id}:RB2`, a: b2, b: n, ohms: UJT.rbb * (1 - UJT.eta) },
-      { kind: "resistor", id: `${p.id}:RB1`, a: n, b: b1, ohms: UJT.rbb * UJT.eta },
-      { kind: "thyristor", id: p.id, what: "put", a: e, k: b1, g: n, model: UJT_SWITCH },
+      { kind: "resistor", id: `${part.id}:RB2`, a: b2, b: n, ohms: UJT.rbb * (1 - UJT.eta) },
+      { kind: "resistor", id: `${part.id}:RB1`, a: n, b: b1, ohms: UJT.rbb * UJT.eta },
+      { kind: "thyristor", id: part.id, what: "put", a: e, k: b1, g: n, model: UJT_SWITCH },
     ];
   },
   // Emitter 0, B2 1, B1 2; the switch's terminals are a, k, g.
@@ -143,7 +143,7 @@ export const ujt: PartDef = {
 };
 
 /** 1N3712-like germanium tunnel diode. */
-const TUNNEL = { ip: 1e-3, vp: 0.065, is: 1e-3 / Math.exp(0.5 / VT), cj: 5e-12 };
+const TUNNEL = { ip: 1e-3, vp: 0.065, is: 1e-3 / Math.exp(0.5 / THERMAL_VOLTAGE), cj: 5e-12 };
 
 export const tunnel: PartDef = {
   kind: "tunnel",
@@ -156,18 +156,18 @@ export const tunnel: PartDef = {
   pinNames: ["anode", "cathode"],
   params: [],
   summary: () => "1N3712",
-  toElements: (p, [a, k]): ElementSpec[] => {
+  toElements: (part, [a, k]): ElementSpec[] => {
     const v = `V(${a}, ${k})`;
     const { ip, vp, is, cj } = TUNNEL;
     return [
       {
         kind: "behavioralCurrent",
-        id: p.id,
+        id: part.id,
         pos: a,
         neg: k,
-        expr: `${ip} * (${v} / ${vp}) * exp(1 - ${v} / ${vp}) + ${is} * (exp(min(${v}, 1) / ${VT}) - 1)`,
+        expr: `${ip} * (${v} / ${vp}) * exp(1 - ${v} / ${vp}) + ${is} * (exp(min(${v}, 1) / ${THERMAL_VOLTAGE}) - 1)`,
       },
-      { kind: "capacitor", id: `${p.id}:C`, a, b: k, farads: cj },
+      { kind: "capacitor", id: `${part.id}:C`, a, b: k, farads: cj },
     ];
   },
   pinCurrents: elementPins(2, [

@@ -12,9 +12,9 @@ export const VOLT_DIVS = [1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 0.1, 0.2, 0.5, 
 
 /** `traces` with their channel's scale, offset and coupling. */
 export function withChannelSettings(traces: Trace[], s?: ScopeSettings): Trace[] {
-  return traces.map((t) => {
-    const c = s?.channels?.[SCOPE_CHANNELS[t.slot]];
-    return c ? { ...t, div: c.div, offset: c.offset, ac: c.ac } : t;
+  return traces.map((trace) => {
+    const c = s?.channels?.[SCOPE_CHANNELS[trace.slot]];
+    return c ? { ...trace, div: c.div, offset: c.offset, ac: c.ac } : trace;
   });
 }
 

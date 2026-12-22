@@ -63,9 +63,11 @@ function pinsIn(svg: string): Found {
 
 /** Parts drawn as a module, display, chip box or board: a lead or pad at every pin. */
 const OUTLINED = new Set<PartKind>([
+  "virtualTerminal",
   "lcd",
   "tft",
   "glcd",
+  "oled",
   "hub75",
   "max7219",
   "rtc",
@@ -123,7 +125,20 @@ describe("connector pins", () => {
       ...["atmega328p", "dspic30f2010", "dspic30f4013"].map((kind) => partOf(kind as PartKind)),
       ...PIC_DEVICES.map((d) => ({ ...partOf("picmid"), model: d.name })),
     ].flatMap((p) => [p, { ...p, pinout: "ports" as const }]),
-    ...(["stm32f103c8", "esp12f", "esp32wroom"] as const).map(partOf),
+    ...(
+      [
+        "stm32f103c8",
+        "esp12f",
+        "esp32wroom",
+        "stc8g1k08a",
+        "stm8s003f3p6",
+        "py32f002a",
+        "py32f002al15s",
+        "ch32v003f4p6",
+        "ch32v003a4m6",
+        "ch32v003j4m6",
+      ] as const
+    ).map(partOf),
   ];
   it.each(MCUS.map((p) => [`${p.model ?? p.kind}${p.pinout ? " (ports)" : ""}`, p] as const))(
     "%s: pin names at PIN.name, clear of each other",

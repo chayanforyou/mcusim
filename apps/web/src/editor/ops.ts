@@ -3,7 +3,16 @@
  * undo/redo (history.ts) and autosave work on whole snapshots.
  */
 import { defaultParams, ownParams, PARTS, type PartKind } from "@/parts/registry";
-import { add, eq, key, onSegmentInterior, rotate, snapPt, type Pt, type Rot } from "./geometry";
+import {
+  addPoints,
+  samePoint,
+  pointKey,
+  onSegmentInterior,
+  rotate,
+  snapPt,
+  type Pt,
+  type Rot,
+} from "./geometry";
 import { flipped, mirrored, turned, type FlipAxis, type Quarters } from "./orient";
 import { nextId } from "./ids";
 import type {
@@ -59,7 +68,7 @@ export type Edit =
   /** Replace the dock scope's or logic analyzer's settings (empty: back to automatic). */
   | { type: "setScopeSettings"; settings: ScopeSettings }
   | { type: "setLogicSettings"; settings: LogicSettings }
-  /** Replace the scope's, the logic analyzer's or the Serial tab's probes. */
+  /** Replace the scope's or the logic analyzer's probes. */
   | { type: "setProbes"; probes: ProbeSet }
   | { type: "renamePart"; id: string; newId: string }
   | { type: "setName"; name: string }
@@ -69,22 +78,25 @@ export type Edit =
   | { type: "load"; schematic: Schematic };
 
 /** True if `newId` is a valid, unused part id. */
-export function canRename(s: Schematic, id: string, newId: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9_]*$/.test(newId) && !s.parts.some((p) => p.id === newId && p.id !== id);
+export function canRename(schematic: Schematic, id: string, newId: string): boolean {
+  return (
+    /^[A-Za-z][A-Za-z0-9_]*$/.test(newId) &&
+    !schematic.parts.some((part) => part.id === newId && part.id !== id)
+  );
 }
 
-const mapPart = (s: Schematic, id: string, f: (p: Part) => Part): Schematic => ({
-  ...s,
-  parts: s.parts.map((p) => (p.id === id ? f(p) : p)),
+const mapPart = (schematic: Schematic, id: string, f: (part: Part) => Part): Schematic => ({
+  ...schematic,
+  parts: schematic.parts.map((part) => (part.id === id ? f(part) : part)),
 });
 
 const allPins = (parts: Part[]) => parts.flatMap(pinPositions);
 /** Single-pin parts (ground, net label) ride along when their pin point moves. */
-const isTag = (p: Part) => PARTS[p.kind].ground === true || PARTS[p.kind].netLabel === true;
+const isTag = (part: Part) => PARTS[part.kind].ground === true || PARTS[part.kind].netLabel === true;
 
 /** The box around a part's pins, as a list: empty for a part with fewer than two. */
-function pinBox(p: Part): Seg[] {
-  const pins = pinPositions(p);
+function pinBox(part: Part): Seg[] {
+  const pins = pinPositions(part);
   if (pins.length < 2) return [];
   const [xs, ys] = [pins.map((q) => q[0]), pins.map((q) => q[1])];
   return [
@@ -96,16 +108,16 @@ function pinBox(p: Part): Seg[] {
 }
 
 /** `w` cut at each of the `points` on its interior; the first piece keeps the id. */
-function splitWire(w: Wire, points: Pt[], newId: () => string): Wire[] {
-  const along = ([x, y]: Pt) => Math.abs(x - w.a[0]) + Math.abs(y - w.a[1]);
-  const cuts = points.filter((p) => onSegmentInterior(p, w.a, w.b)).sort((p, q) => along(p) - along(q));
-  const stops = [w.a, ...cuts.filter((p, i) => i === 0 || !eq(p, cuts[i - 1])), w.b];
-  return stops.slice(1).map((b, i) => ({ id: i === 0 ? w.id : newId(), a: stops[i], b }));
+function splitWire(wire: Wire, points: Pt[], newId: () => string): Wire[] {
+  const along = ([x, y]: Pt) => Math.abs(x - wire.a[0]) + Math.abs(y - wire.a[1]);
+  const cuts = points.filter((p) => onSegmentInterior(p, wire.a, wire.b)).sort((p, q) => along(p) - along(q));
+  const stops = [wire.a, ...cuts.filter((p, i) => i === 0 || !samePoint(p, cuts[i - 1])), wire.b];
+  return stops.slice(1).map((b, i) => ({ id: i === 0 ? wire.id : newId(), a: stops[i], b }));
 }
 
 /** Hands out fresh wire ids. */
 const wireIds = (wires: Wire[]) => {
-  const taken = wires.map((w) => w.id);
+  const taken = wires.map((wire) => wire.id);
   return () => {
     const id = nextId("w", taken);
     taken.push(id);
@@ -114,60 +126,73 @@ const wireIds = (wires: Wire[]) => {
 };
 
 /** The selected parts and wires as a clipboard. */
-export function copy(s: Schematic, sel: Selection): Clip {
+export function copy(schematic: Schematic, sel: Selection): Clip {
   return {
-    parts: s.parts.filter((p) => sel.parts.includes(p.id)),
-    wires: s.wires.filter((w) => sel.wires.includes(w.id)),
-    ...(sel.notes?.length ? { notes: (s.notes ?? []).filter((n) => sel.notes!.includes(n.id)) } : {}),
+    parts: schematic.parts.filter((part) => sel.parts.includes(part.id)),
+    wires: schematic.wires.filter((wire) => sel.wires.includes(wire.id)),
+    ...(sel.notes?.length
+      ? { notes: (schematic.notes ?? []).filter((note) => sel.notes!.includes(note.id)) }
+      : {}),
   };
 }
 
 /** Paste `clip` shifted by `delta` with fresh ids; also returns what to select. */
-export function paste(s: Schematic, clip: Clip, delta: Pt): { schematic: Schematic; selection: Selection } {
-  const partIds = s.parts.map((p) => p.id);
-  const parts = clip.parts.map((p) => {
-    const id = nextId(PARTS[p.kind].prefix, partIds);
+export function paste(
+  schematic: Schematic,
+  clip: Clip,
+  delta: Pt,
+): { schematic: Schematic; selection: Selection } {
+  const partIds = schematic.parts.map((part) => part.id);
+  const parts = clip.parts.map((part) => {
+    const id = nextId(PARTS[part.kind].prefix, partIds);
     partIds.push(id);
-    return { ...p, id, at: add(p.at, delta) };
+    return { ...part, id, at: addPoints(part.at, delta) };
   });
-  const newWireId = wireIds(s.wires);
-  const added = clip.wires.map((w) => ({ id: newWireId(), a: add(w.a, delta), b: add(w.b, delta) }));
-  const next = [...s.parts, ...parts];
-  const wires = cleanWires([...s.wires, ...added], allPins(next));
-  const old = new Set(s.wires.map((w) => w.id));
-  const notes = [...(s.notes ?? [])];
-  for (const n of clip.notes ?? []) notes.push({ ...moveNote(n, delta), id: nextNoteId(notes) });
-  const pastedNotes = notes.slice(s.notes?.length ?? 0).map((n) => n.id);
+  const newWireId = wireIds(schematic.wires);
+  const added = clip.wires.map((wire) => ({
+    id: newWireId(),
+    a: addPoints(wire.a, delta),
+    b: addPoints(wire.b, delta),
+  }));
+  const next = [...schematic.parts, ...parts];
+  const wires = cleanWires([...schematic.wires, ...added], allPins(next));
+  const old = new Set(schematic.wires.map((wire) => wire.id));
+  const notes = [...(schematic.notes ?? [])];
+  for (const note of clip.notes ?? []) notes.push({ ...moveNote(note, delta), id: nextNoteId(notes) });
+  const pastedNotes = notes.slice(schematic.notes?.length ?? 0).map((note) => note.id);
   return {
-    schematic: { ...s, parts: next, wires, ...(notes.length ? { notes } : {}) },
+    schematic: { ...schematic, parts: next, wires, ...(notes.length ? { notes } : {}) },
     selection: {
       parts: parts.map((p) => p.id),
-      wires: wires.filter((w) => !old.has(w.id)).map((w) => w.id),
+      wires: wires.filter((wire) => !old.has(wire.id)).map((wire) => wire.id),
       ...(pastedNotes.length ? { notes: pastedNotes } : {}),
     },
   };
 }
 
 /** `s` with the selected notes moved by `delta`. */
-function moveNotes(s: Schematic, sel: Selection, delta: Pt): Schematic {
-  if (!sel.notes?.length || !s.notes) return s;
-  return { ...s, notes: s.notes.map((n) => (sel.notes!.includes(n.id) ? moveNote(n, delta) : n)) };
+function moveNotes(schematic: Schematic, sel: Selection, delta: Pt): Schematic {
+  if (!sel.notes?.length || !schematic.notes) return schematic;
+  return {
+    ...schematic,
+    notes: schematic.notes.map((note) => (sel.notes!.includes(note.id) ? moveNote(note, delta) : note)),
+  };
 }
 
 /** `s` with its notes replaced by `notes` (the field is left out when there are none). */
-function withNotes(s: Schematic, notes: Note[]): Schematic {
-  const next: Schematic = { ...s, notes };
+function withNotes(schematic: Schematic, notes: Note[]): Schematic {
+  const next: Schematic = { ...schematic, notes };
   if (notes.length === 0) delete next.notes;
   return next;
 }
 
 /** `wires` without a joint at `at`: the wires that met there run between their other ends instead. */
-function dissolve(wires: Wire[], at: Pt, meets: (w: Wire) => boolean): Wire[] {
-  const met = wires.filter((w) => meets(w) && (eq(w.a, at) || eq(w.b, at)));
+function dissolve(wires: Wire[], at: Pt, meets: (wire: Wire) => boolean): Wire[] {
+  const met = wires.filter((wire) => meets(wire) && (samePoint(wire.a, at) || samePoint(wire.b, at)));
   if (met.length < 2) return wires;
-  const [hub, ...ends] = met.map((w) => (eq(w.a, at) ? w.b : w.a));
+  const [hub, ...ends] = met.map((wire) => (samePoint(wire.a, at) ? wire.b : wire.a));
   return [
-    ...wires.filter((w) => !met.includes(w)),
+    ...wires.filter((wire) => !met.includes(wire)),
     ...ends.map((b, i) => ({ id: met[i + 1].id, a: hub, b })),
   ];
 }
@@ -181,65 +206,80 @@ function dissolve(wires: Wire[], at: Pt, meets: (w: Wire) => boolean): Wire[] {
  * wire of the part's own nets steps aside for its other pins, so that a move
  * never shorts the part.
  */
-function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, face = (p: Part) => p): Schematic {
-  const selParts = new Set(sel.parts.filter((id) => s.parts.some((p) => p.id === id)));
-  const selWires = new Set(sel.wires.filter((id) => s.wires.some((w) => w.id === id)));
-  if (selParts.size === 0 && selWires.size === 0) return s;
+function transform(
+  schematic: Schematic,
+  sel: Selection,
+  f: (p: Pt) => Pt,
+  face = (part: Part) => part,
+): Schematic {
+  const selParts = new Set(sel.parts.filter((id) => schematic.parts.some((part) => part.id === id)));
+  const selWires = new Set(sel.wires.filter((id) => schematic.wires.some((wire) => wire.id === id)));
+  if (selParts.size === 0 && selWires.size === 0) return schematic;
 
-  const movedPins = allPins(s.parts.filter((p) => selParts.has(p.id)));
-  const stays = new Set(allPins(s.parts.filter((p) => !selParts.has(p.id) && !isTag(p))).map(key));
+  const movedPins = allPins(schematic.parts.filter((part) => selParts.has(part.id)));
+  const stays = new Set(
+    allPins(schematic.parts.filter((part) => !selParts.has(part.id) && !isTag(part))).map(pointKey),
+  );
   // Pins and selected wire ends leaving another part's pin: the wires there stay with that part, a new one bridges the gap.
   const shared = new Map<string, Pt>();
   const moved = new Map<string, Pt>();
-  const wireEnds = s.wires.filter((w) => selWires.has(w.id)).flatMap((w) => [w.a, w.b]);
+  const wireEnds = schematic.wires
+    .filter((wire) => selWires.has(wire.id))
+    .flatMap((wire) => [wire.a, wire.b]);
   for (const q of [...movedPins, ...wireEnds]) {
-    if (stays.has(key(q))) shared.set(key(q), q);
-    else moved.set(key(q), f(q));
+    if (stays.has(pointKey(q))) shared.set(pointKey(q), q);
+    else moved.set(pointKey(q), f(q));
   }
-  for (const p of s.parts) if (isTag(p) && moved.has(key(p.at))) selParts.add(p.id);
+  for (const part of schematic.parts) if (isTag(part) && moved.has(pointKey(part.at))) selParts.add(part.id);
 
-  const parts = s.parts.map((p) => (selParts.has(p.id) ? { ...face(p), at: f(p.at) } : p));
+  const parts = schematic.parts.map((part) =>
+    selParts.has(part.id) ? { ...face(part), at: f(part.at) } : part,
+  );
   // Which net everything was on, so that no route connects to a different net.
-  const netAt = connectivity(s).netAt;
-  const netOf = (p: Pt) => netAt.get(key(p));
+  const netAt = connectivity(schematic).netAt;
+  const netOf = (p: Pt) => netAt.get(pointKey(p));
 
   const landed = movedPins.map((q) => ({ at: f(q), net: netOf(q) }));
   const ownNets = new Set(landed.map((p) => p.net));
   /** A wire of the moved parts' own nets with another net's pin now on it: it has to step aside. */
-  const isHit = (w: Wire) =>
-    ownNets.has(netOf(w.a)) &&
+  const isHit = (wire: Wire) =>
+    ownNets.has(netOf(wire.a)) &&
     landed.some(
-      (p) => p.net !== netOf(w.a) && (eq(p.at, w.a) || eq(p.at, w.b) || onSegmentInterior(p.at, w.a, w.b)),
+      (p) =>
+        p.net !== netOf(wire.a) &&
+        (samePoint(p.at, wire.a) || samePoint(p.at, wire.b) || onSegmentInterior(p.at, wire.a, wire.b)),
     );
-  const follows = (w: Wire) =>
-    moved.has(key(w.a)) || moved.has(key(w.b)) || movedPins.some((q) => onSegmentInterior(q, w.a, w.b));
+  const follows = (wire: Wire) =>
+    moved.has(pointKey(wire.a)) ||
+    moved.has(pointKey(wire.b)) ||
+    movedPins.some((q) => onSegmentInterior(q, wire.a, wire.b));
 
   // A wire that changes is cut where others join it, so that only the piece concerned moves.
-  const newWireId = wireIds(s.wires);
-  const joints = [...allPins(s.parts), ...s.wires.flatMap((w) => [w.a, w.b])];
-  let cut = s.wires.flatMap((w) =>
-    !selWires.has(w.id) && (follows(w) || isHit(w)) ? splitWire(w, joints, newWireId) : [w],
+  const newWireId = wireIds(schematic.wires);
+  const joints = [...allPins(schematic.parts), ...schematic.wires.flatMap((wire) => [wire.a, wire.b])];
+  let cut = schematic.wires.flatMap((wire) =>
+    !selWires.has(wire.id) && (follows(wire) || isHit(wire)) ? splitWire(wire, joints, newWireId) : [wire],
   );
-  const pinned = new Set(allPins(s.parts).map(key));
+  const pinned = new Set(allPins(schematic.parts).map(pointKey));
   for (const { at, net } of landed)
-    if (!pinned.has(key(at)))
-      cut = dissolve(cut, at, (w) => !selWires.has(w.id) && isHit(w) && netOf(w.a) !== net);
+    if (!pinned.has(pointKey(at)))
+      cut = dissolve(cut, at, (wire) => !selWires.has(wire.id) && isHit(wire) && netOf(wire.a) !== net);
 
-  const place = (p: Pt) => moved.get(key(p)) ?? p;
-  const pins = s.parts.flatMap((p) =>
-    pinPositions(p).map((q) => ({ at: selParts.has(p.id) ? f(q) : q, net: netOf(q) })),
+  const place = (p: Pt) => moved.get(pointKey(p)) ?? p;
+  const pins = schematic.parts.flatMap((part) =>
+    pinPositions(part).map((q) => ({ at: selParts.has(part.id) ? f(q) : q, net: netOf(q) })),
   );
-  const centres = parts.filter((p) => selParts.has(p.id) && !isTag(p)).map((p) => p.at);
+  const centres = parts.filter((part) => selParts.has(part.id) && !isTag(part)).map((part) => part.at);
   const bodies = parts.flatMap(pinBox);
   const done: { wire: Wire; net?: string }[] = [];
   const todo: { id: string; a: Pt; b: Pt; net?: string; old?: Wire }[] = [];
-  for (const w of cut) {
-    const net = netOf(w.a);
-    const [a, b] = selWires.has(w.id) ? [f(w.a), f(w.b)] : [place(w.a), place(w.b)];
+  for (const wire of cut) {
+    const net = netOf(wire.a);
+    const [a, b] = selWires.has(wire.id) ? [f(wire.a), f(wire.b)] : [place(wire.a), place(wire.b)];
     const straight = a[0] === b[0] || a[1] === b[1];
-    if (selWires.has(w.id) || (a === w.a && b === w.b && straight && !isHit(w)))
-      done.push({ wire: { ...w, a, b }, net });
-    else todo.push({ id: w.id, a, b, net, old: w });
+    if (selWires.has(wire.id) || (a === wire.a && b === wire.b && straight && !isHit(wire)))
+      done.push({ wire: { ...wire, a, b }, net });
+    else todo.push({ id: wire.id, a, b, net, old: wire });
   }
   for (const q of shared.values()) todo.push({ id: newWireId(), a: q, b: f(q), net: netOf(q) });
 
@@ -257,12 +297,12 @@ function transform(s: Schematic, sel: Selection, f: (p: Pt) => Pt, face = (p: Pa
     // Walled in on every side: leave the wire where it was (the pin shows as open).
     if (!legs) return old && done.push({ wire: old, net });
     legs.forEach(([x, y], k) => {
-      touched.add(key(x)).add(key(y));
+      touched.add(pointKey(x)).add(pointKey(y));
       done.push({ wire: { id: k === 0 ? id : newWireId(), a: x, b: y }, net });
     });
   });
   return {
-    ...s,
+    ...schematic,
     parts,
     wires: cleanWires(
       done.map((d) => d.wire),
@@ -279,17 +319,20 @@ function middle(pts: Pt[]): Pt {
   return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
 }
 
-const selected = (s: Schematic, sel: Selection) => ({
-  parts: s.parts.filter((p) => sel.parts.includes(p.id)),
-  wires: s.wires.filter((w) => sel.wires.includes(w.id)),
+const selected = (schematic: Schematic, sel: Selection) => ({
+  parts: schematic.parts.filter((part) => sel.parts.includes(part.id)),
+  wires: schematic.wires.filter((wire) => sel.wires.includes(wire.id)),
 });
 
 /** Centre to turn a selection about: a lone part's origin, else its snapped bounding-box centre. */
-function pivot(s: Schematic, sel: Selection): Pt {
-  const { parts, wires } = selected(s, sel);
+function pivot(schematic: Schematic, sel: Selection): Pt {
+  const { parts, wires } = selected(schematic, sel);
   if (parts.length === 1 && wires.length === 0) return parts[0].at;
   return snapPt(
-    middle([...parts.flatMap((p) => [p.at, ...pinPositions(p)]), ...wires.flatMap((w) => [w.a, w.b])]),
+    middle([
+      ...parts.flatMap((part) => [part.at, ...pinPositions(part)]),
+      ...wires.flatMap((wire) => [wire.a, wire.b]),
+    ]),
   );
 }
 
@@ -297,153 +340,160 @@ function pivot(s: Schematic, sel: Selection): Pt {
  * Centre to flip a selection about: the middle of its pins and wires, so that it flips in place. Half
  * a grid step is fine (the mirror image is on the grid all the same), and flipping twice undoes it.
  */
-function flipCentre(s: Schematic, sel: Selection): Pt {
-  const { parts, wires } = selected(s, sel);
-  return middle([...parts.flatMap(pinPositions), ...wires.flatMap((w) => [w.a, w.b])]);
+function flipCentre(schematic: Schematic, sel: Selection): Pt {
+  const { parts, wires } = selected(schematic, sel);
+  return middle([...parts.flatMap(pinPositions), ...wires.flatMap((wire) => [wire.a, wire.b])]);
 }
 
-export function apply(s: Schematic, e: Edit): Schematic {
-  const next = change(s, e);
-  if (next === s) return s;
+export function apply(schematic: Schematic, edit: Edit): Schematic {
+  const next = change(schematic, edit);
+  if (next === schematic) return schematic;
   // Edits that take away what a probe names.
-  if (e.type === "renamePart") return renameInProbes(next, e.id, e.newId);
-  const label = e.type === "setText" && s.parts.some((p) => p.id === e.id && PARTS[p.kind].netLabel);
-  return label || e.type === "delete" ? followProbes(s, next) : next;
+  if (edit.type === "renamePart") return renameInProbes(next, edit.id, edit.newId);
+  const label =
+    edit.type === "setText" &&
+    schematic.parts.some((part) => part.id === edit.id && PARTS[part.kind].netLabel);
+  return label || edit.type === "delete" ? followProbes(schematic, next) : next;
 }
 
-function change(s: Schematic, e: Edit): Schematic {
-  switch (e.type) {
+function change(schematic: Schematic, edit: Edit): Schematic {
+  switch (edit.type) {
     case "addPart": {
-      const def = PARTS[e.kind];
+      const def = PARTS[edit.kind];
       const part: Part = {
         id: nextId(
           def.prefix,
-          s.parts.map((p) => p.id),
+          schematic.parts.map((part) => part.id),
         ),
-        kind: e.kind,
-        at: e.at,
-        rot: e.rot ?? 0,
-        ...(e.flip && !def.netLabel ? { flip: true } : {}),
-        params: defaultParams(e.kind),
+        kind: edit.kind,
+        at: edit.at,
+        rot: edit.rot ?? 0,
+        ...(edit.flip && !def.netLabel ? { flip: true } : {}),
+        params: defaultParams(edit.kind),
         ...(def.netLabel
           ? {
               text: nextId(
                 "net",
-                s.parts.map((p) => p.text ?? ""),
+                schematic.parts.map((part) => part.text ?? ""),
               ),
             }
           : {}),
         ...(def.text ? { text: def.text.default } : {}),
-        ...(e.model ? { model: e.model } : def.types ? { model: def.types[0].name } : {}),
+        ...(edit.model ? { model: edit.model } : def.types ? { model: def.types[0].name } : {}),
       };
-      return { ...s, parts: [...s.parts, part] };
+      return { ...schematic, parts: [...schematic.parts, part] };
     }
     case "move":
-      if (e.delta[0] === 0 && e.delta[1] === 0) return s;
+      if (edit.delta[0] === 0 && edit.delta[1] === 0) return schematic;
       return moveNotes(
-        transform(s, e.selection, (p) => add(p, e.delta)),
-        e.selection,
-        e.delta,
+        transform(schematic, edit.selection, (p) => addPoints(p, edit.delta)),
+        edit.selection,
+        edit.delta,
       );
     case "rotate": {
-      const c = pivot(s, e.selection);
-      const by = e.by ?? 1;
-      const turn = (p: Pt) => add(c, rotate([p[0] - c[0], p[1] - c[1]], by === 1 ? 1 : 3));
-      return transform(s, e.selection, turn, (p) => turned(p, by));
+      const c = pivot(schematic, edit.selection);
+      const by = edit.by ?? 1;
+      const turn = (p: Pt) => addPoints(c, rotate([p[0] - c[0], p[1] - c[1]], by === 1 ? 1 : 3));
+      return transform(schematic, edit.selection, turn, (part) => turned(part, by));
     }
     case "flip": {
-      const c = flipCentre(s, e.selection);
-      const mirror = (p: Pt) => add(c, mirrored(e.axis, [p[0] - c[0], p[1] - c[1]]));
-      return transform(s, e.selection, mirror, (p) => flipped(p, e.axis));
+      const c = flipCentre(schematic, edit.selection);
+      const mirror = (p: Pt) => addPoints(c, mirrored(edit.axis, [p[0] - c[0], p[1] - c[1]]));
+      return transform(schematic, edit.selection, mirror, (part) => flipped(part, edit.axis));
     }
     case "reshapeWire": {
-      const run = wireRun(s, e.id);
-      return (run && reshapeRun(s, run, e.handle, e.delta)?.schematic) ?? s;
+      const run = wireRun(schematic, edit.id);
+      return (run && reshapeRun(schematic, run, edit.handle, edit.delta)?.schematic) ?? schematic;
     }
     case "addWires": {
-      const newWireId = wireIds(s.wires);
-      const added = e.segments.filter(([a, b]) => !eq(a, b)).map(([a, b]) => ({ id: newWireId(), a, b }));
-      if (added.length === 0) return s;
-      return { ...s, wires: cleanWires([...s.wires, ...added], allPins(s.parts)) };
+      const newWireId = wireIds(schematic.wires);
+      const added = edit.segments
+        .filter(([a, b]) => !samePoint(a, b))
+        .map(([a, b]) => ({ id: newWireId(), a, b }));
+      if (added.length === 0) return schematic;
+      return { ...schematic, wires: cleanWires([...schematic.wires, ...added], allPins(schematic.parts)) };
     }
     case "delete": {
       const rest = {
-        ...s,
-        parts: s.parts.filter((p) => !e.selection.parts.includes(p.id)),
-        wires: s.wires.filter((w) => !e.selection.wires.includes(w.id)),
+        ...schematic,
+        parts: schematic.parts.filter((part) => !edit.selection.parts.includes(part.id)),
+        wires: schematic.wires.filter((wire) => !edit.selection.wires.includes(wire.id)),
       };
-      const notes = s.notes?.filter((n) => !e.selection.notes?.includes(n.id));
+      const notes = schematic.notes?.filter((note) => !edit.selection.notes?.includes(note.id));
       return notes ? withNotes(rest, notes) : rest;
     }
     case "paste":
-      return paste(s, e.clip, e.delta).schematic;
+      return paste(schematic, edit.clip, edit.delta).schematic;
     case "setParam":
-      return mapPart(s, e.id, (p) => ({ ...p, params: { ...p.params, [e.key]: e.value } }));
+      return mapPart(schematic, edit.id, (part) => ({
+        ...part,
+        params: { ...part.params, [edit.key]: edit.value },
+      }));
     case "setText":
-      return mapPart(s, e.id, (p) => ({ ...p, text: e.text }));
+      return mapPart(schematic, edit.id, (part) => ({ ...part, text: edit.text }));
     case "setModel":
-      return mapPart(s, e.id, (p) => ({
-        ...p,
-        model: e.model,
-        params: PARTS[p.kind].family ? ownParams(p) : p.params,
-        ...(e.ports ? { ports: e.ports } : {}),
+      return mapPart(schematic, edit.id, (part) => ({
+        ...part,
+        model: edit.model,
+        params: PARTS[part.kind].family ? ownParams(part) : part.params,
+        ...(edit.ports ? { ports: edit.ports } : {}),
       }));
     case "setKind":
-      return mapPart(s, e.id, (p) => {
-        const text = p.text ?? PARTS[e.kind].text?.default;
+      return mapPart(schematic, edit.id, (part) => {
+        const text = part.text ?? PARTS[edit.kind].text?.default;
         return {
-          ...p,
-          kind: e.kind,
-          params: { ...defaultParams(e.kind), ...p.params },
+          ...part,
+          kind: edit.kind,
+          params: { ...defaultParams(edit.kind), ...part.params },
           ...(text !== undefined ? { text } : {}),
         };
       });
     case "clearParam":
-      return mapPart(s, e.id, (p) => {
-        const params = { ...p.params };
-        delete params[e.key];
-        return { ...p, params };
+      return mapPart(schematic, edit.id, (part) => {
+        const params = { ...part.params };
+        delete params[edit.key];
+        return { ...part, params };
       });
     case "setLibrary": {
-      const next: Schematic = { ...s, spice: e.spice };
-      if (!e.spice.trim()) delete next.spice;
+      const next: Schematic = { ...schematic, spice: edit.spice };
+      if (!edit.spice.trim()) delete next.spice;
       return next;
     }
     case "setSim": {
-      const next: Schematic = { ...s, sim: e.sim };
-      if (Object.keys(e.sim).length === 0) delete next.sim;
+      const next: Schematic = { ...schematic, sim: edit.sim };
+      if (Object.keys(edit.sim).length === 0) delete next.sim;
       return next;
     }
     case "setScopeSettings":
     case "setLogicSettings": {
-      const key = e.type === "setScopeSettings" ? "scopeSettings" : "logicSettings";
-      const next: Schematic = { ...s, [key]: e.settings };
-      if (Object.keys(e.settings).length === 0) delete next[key];
+      const key = edit.type === "setScopeSettings" ? "scopeSettings" : "logicSettings";
+      const next: Schematic = { ...schematic, [key]: edit.settings };
+      if (Object.keys(edit.settings).length === 0) delete next[key];
       return next;
     }
     case "setProbes":
-      return withProbes(s, e.probes);
+      return withProbes(schematic, edit.probes);
     case "renamePart": {
-      if (!canRename(s, e.id, e.newId)) return s;
-      const renamed = mapPart(s, e.id, (p) => ({ ...p, id: e.newId }));
-      const layout = s.panels?.[e.id];
+      if (!canRename(schematic, edit.id, edit.newId)) return schematic;
+      const renamed = mapPart(schematic, edit.id, (part) => ({ ...part, id: edit.newId }));
+      const layout = schematic.panels?.[edit.id];
       if (!layout) return renamed;
-      const panels = { ...s.panels, [e.newId]: layout };
-      delete panels[e.id];
+      const panels = { ...schematic.panels, [edit.newId]: layout };
+      delete panels[edit.id];
       return { ...renamed, panels };
     }
     case "setName":
-      return { ...s, name: e.name };
+      return { ...schematic, name: edit.name };
     case "addNote":
-      if (s.notes?.some((n) => n.id === e.note.id)) return s;
-      return withNotes(s, [...(s.notes ?? []), e.note]);
+      if (schematic.notes?.some((note) => note.id === edit.note.id)) return schematic;
+      return withNotes(schematic, [...(schematic.notes ?? []), edit.note]);
     case "setNote":
-      if (!s.notes?.some((n) => n.id === e.note.id)) return s;
+      if (!schematic.notes?.some((note) => note.id === edit.note.id)) return schematic;
       return withNotes(
-        s,
-        s.notes.map((n) => (n.id === e.note.id ? e.note : n)),
+        schematic,
+        schematic.notes.map((note) => (note.id === edit.note.id ? edit.note : note)),
       );
     case "load":
-      return e.schematic;
+      return edit.schematic;
   }
 }

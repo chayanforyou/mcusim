@@ -18,7 +18,7 @@ use crate::bus::Bus;
 use crate::cpu::{Cause, Cpu, Exc};
 
 /// f64 result rounded to single precision.
-fn r32(x: f64) -> f64 {
+fn round_to_f32(x: f64) -> f64 {
     f64::from(x as f32)
 }
 
@@ -69,7 +69,7 @@ impl Cpu {
         (self.f[n] as f32).to_bits()
     }
 
-    fn b(&self, n: usize) -> bool {
+    fn bool_bit(&self, n: usize) -> bool {
         self.br >> n & 1 != 0
     }
 
@@ -83,17 +83,17 @@ impl Cpu {
         let (fs, ft) = (self.f[s], self.f[t]);
         let scale = 2f64.powi(t as i32);
         match op2 {
-            0 => self.f[r] = r32(fs + ft),
-            1 => self.f[r] = r32(fs - ft),
-            2 => self.f[r] = r32(fs * ft),
-            4 | 6 => self.f[r] = r32(fs.mul_add(ft, self.f[r])),
-            5 => self.f[r] = r32((-fs).mul_add(ft, self.f[r])),
+            0 => self.f[r] = round_to_f32(fs + ft),
+            1 => self.f[r] = round_to_f32(fs - ft),
+            2 => self.f[r] = round_to_f32(fs * ft),
+            4 | 6 => self.f[r] = round_to_f32(fs.mul_add(ft, self.f[r])),
+            5 => self.f[r] = round_to_f32((-fs).mul_add(ft, self.f[r])),
             7 => {
                 // DIVN: ft = 0 marks a special result already in fr.
                 self.f[r] = if ft == 0.0 {
-                    r32(self.f[r])
+                    round_to_f32(self.f[r])
                 } else {
-                    r32(fs.mul_add(ft, self.f[r]))
+                    round_to_f32(fs.mul_add(ft, self.f[r]))
                 };
             }
             8..=11 => {
@@ -106,8 +106,8 @@ impl Cpu {
                 };
                 self.a[r] = saturate(v, -2_147_483_648.0, 2_147_483_647.0) as u32;
             }
-            12 => self.f[r] = r32(f64::from(self.a[s] as i32) / scale),
-            13 => self.f[r] = r32(f64::from(self.a[s]) / scale),
+            12 => self.f[r] = round_to_f32(f64::from(self.a[s] as i32) / scale),
+            13 => self.f[r] = round_to_f32(f64::from(self.a[s]) / scale),
             14 => self.a[r] = saturate((fs * scale).trunc(), 0.0, 4_294_967_295.0) as u32,
             15 => self.fp1op(t, r, s)?,
             _ => return Err(Exc(Cause::IllegalInstruction, 0)),
@@ -133,18 +133,18 @@ impl Cpu {
                 if special(fs) {
                     1.0
                 } else {
-                    r32(-1.0 / nexp01(fs))
+                    round_to_f32(-1.0 / nexp01(fs))
                 }
             }
-            8 => r32(1.0 / fs),
+            8 => round_to_f32(1.0 / fs),
             9 => {
                 if special(fs) {
                     1.0
                 } else {
-                    r32(1.0 / (-nexp01(fs)).abs().sqrt())
+                    round_to_f32(1.0 / (-nexp01(fs)).abs().sqrt())
                 }
             }
-            10 => r32(1.0 / fs.sqrt()),
+            10 => round_to_f32(1.0 / fs.sqrt()),
             11 => nexp01(fs),
             12 => {
                 // MKSADJ: square root of fs.
@@ -217,8 +217,8 @@ impl Cpu {
                     9 => at != 0,
                     10 => (at as i32) < 0,
                     11 => (at as i32) >= 0,
-                    12 => !self.b(t),
-                    _ => self.b(t),
+                    12 => !self.bool_bit(t),
+                    _ => self.bool_bit(t),
                 };
                 if take {
                     self.f[r] = x;
@@ -261,7 +261,7 @@ impl Cpu {
 
     /// Boolean operations: ANDB, ANDBC, ORB, ORBC, XORB (op0 0, op1 2).
     pub(crate) fn bool_op(&mut self, op2: u32, r: usize, s: usize, t: usize) {
-        let (x, y) = (self.b(s), self.b(t));
+        let (x, y) = (self.bool_bit(s), self.bool_bit(t));
         let v = match op2 {
             0 => x && y,
             1 => x && !y,
@@ -286,6 +286,6 @@ impl Cpu {
 
     /// Boolean register `n` (BT / BF, MOVF / MOVT).
     pub(crate) fn boolean(&self, n: usize) -> bool {
-        self.b(n)
+        self.bool_bit(n)
     }
 }

@@ -12,8 +12,8 @@ import type { LiveParams, Netlist, Waveform } from "./protocol";
 const DEFAULT_SCALE = 5e-3;
 /** Time scale with a microcontroller: real time (firmware delays are meant for people). */
 const MCU_SCALE = 0.5;
-/** Chips that run firmware: ATmega328P, STM32, ESP8266 / ESP32, PIC and dsPIC. */
-const MCU_CHIP = /^(atmega328p|stm32|esp8266|esp32|pic1[026]f|dspic)/i;
+/** Chips that run firmware: ATmega328P, STM32, PY32, CH32, ESP8266 / ESP32, PIC, dsPIC, STC8 and STM8. */
+const MCU_CHIP = /^(atmega328p|stm32|py32|ch32|esp8266|esp32|pic1[026]f|dspic|stc8|stm8)/i;
 /** Real seconds per period of the fastest source. */
 const PERIODS_PER_SECOND = 2;
 /** Most simulated points per period. */
@@ -51,26 +51,32 @@ function period(w: Waveform): number | null {
 /** Shortest period among the circuit's sources (or the default scale). */
 export function timeScale(netlist: Netlist): number {
   let scale = Infinity;
-  if (netlist.elements.some((e) => e.kind === "logic" && MCU_CHIP.test(e.chip))) return MCU_SCALE;
-  for (const e of netlist.elements) {
-    if (e.kind === "logic" && e.chip.toLowerCase() === "clock") {
-      const key = Object.keys(e.model ?? {}).find((k) => k.toUpperCase() === "FREQ");
-      const freq = key ? e.model![key] : 1e3;
+  if (netlist.elements.some((element) => element.kind === "logic" && MCU_CHIP.test(element.chip)))
+    return MCU_SCALE;
+  for (const element of netlist.elements) {
+    if (element.kind === "logic" && element.chip.toLowerCase() === "clock") {
+      const key = Object.keys(element.model ?? {}).find((k) => k.toUpperCase() === "FREQ");
+      const freq = key ? element.model![key] : 1e3;
       if (freq > 0) scale = Math.min(scale, 1 / freq);
       continue;
     }
     // A pattern generator repeats once per pass through its words.
-    if (e.kind === "logic" && e.chip === "pattern") {
-      const words = parsePattern(e.firmware ?? "");
-      const rate = e.model?.RATE ?? 1e3;
+    if (element.kind === "logic" && element.chip === "pattern") {
+      const words = parsePattern(element.firmware ?? "");
+      const rate = element.model?.RATE ?? 1e3;
       if (typeof words !== "string" && rate > 0) scale = Math.min(scale, words.length / rate);
       continue;
     }
-    if (e.kind === "functionGenerator") {
-      if (e.freq > 0) scale = Math.min(scale, 1 / e.freq);
+    if (element.kind === "functionGenerator") {
+      if (element.freq > 0) scale = Math.min(scale, 1 / element.freq);
       continue;
     }
-    const src = e.kind === "voltageSource" ? e.volts : e.kind === "currentSource" ? e.amps : null;
+    const src =
+      element.kind === "voltageSource"
+        ? element.volts
+        : element.kind === "currentSource"
+          ? element.amps
+          : null;
     if (src && typeof src === "object") {
       const p = period(src);
       if (p) scale = Math.min(scale, p);
@@ -124,26 +130,26 @@ export const WAVES = ["sine", "square", "triangle", "sawtooth"] as const;
 
 /** The live inputs a netlist sets: switch positions, potentiometer wipers, generator settings. */
 export function liveInputs(netlist: Netlist): LiveInput[] {
-  return netlist.elements.flatMap((e): LiveInput[] => {
-    switch (e.kind) {
+  return netlist.elements.flatMap((element): LiveInput[] => {
+    switch (element.kind) {
       case "switch":
-        return [{ element: e.id, index: 0, value: e.closed ? 1 : 0 }];
+        return [{ element: element.id, index: 0, value: element.closed ? 1 : 0 }];
       case "changeover":
-        return [{ element: e.id, index: 0, value: e.on ? 1 : 0 }];
+        return [{ element: element.id, index: 0, value: element.on ? 1 : 0 }];
       case "potentiometer":
-        return [{ element: e.id, index: 0, value: e.position ?? 0.5 }];
+        return [{ element: element.id, index: 0, value: element.position ?? 0.5 }];
       case "variable":
-        return [{ element: e.id, index: 0, value: e.value }];
+        return [{ element: element.id, index: 0, value: element.value }];
       case "functionGenerator": {
         const values = [
-          WAVES.indexOf(e.wave),
-          e.freq,
-          e.amplitude,
-          e.offset ?? 0,
-          e.duty ?? 0.5,
-          e.phase ?? 0,
+          WAVES.indexOf(element.wave),
+          element.freq,
+          element.amplitude,
+          element.offset ?? 0,
+          element.duty ?? 0.5,
+          element.phase ?? 0,
         ];
-        return values.map((value, index) => ({ element: e.id, index, value }));
+        return values.map((value, index) => ({ element: element.id, index, value }));
       }
       default:
         return [];
@@ -154,20 +160,20 @@ export function liveInputs(netlist: Netlist): LiveInput[] {
 /** The netlist without its live inputs: what decides whether a run must restart. */
 export function withoutInputs(netlist: Netlist): Netlist {
   return {
-    elements: netlist.elements.map((e) => {
-      switch (e.kind) {
+    elements: netlist.elements.map((element) => {
+      switch (element.kind) {
         case "switch":
-          return { ...e, closed: undefined };
+          return { ...element, closed: undefined };
         case "changeover":
-          return { ...e, on: undefined };
+          return { ...element, on: undefined };
         case "potentiometer":
-          return { ...e, position: undefined };
+          return { ...element, position: undefined };
         case "variable":
-          return { ...e, value: 0 };
+          return { ...element, value: 0 };
         case "functionGenerator":
-          return { kind: e.kind, id: e.id, pos: e.pos, neg: e.neg } as typeof e;
+          return { kind: element.kind, id: element.id, pos: element.pos, neg: element.neg } as typeof element;
         default:
-          return e;
+          return element;
       }
     }),
   };

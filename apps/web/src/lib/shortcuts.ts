@@ -12,7 +12,6 @@ export type ShortcutId =
   | "ground"
   | "scopeProbe"
   | "logicProbe"
-  | "serialProbe"
   | "textNote"
   | "boxNote"
   | "ellipseNote"
@@ -67,87 +66,97 @@ export interface Shortcut {
   repeat?: boolean;
 }
 
-const k = (key: string, extra: Omit<Combo, "key"> = {}): Combo => ({ key, ...extra });
-const mod = (key: string, shift = false): Combo => ({ key, mod: true, shift });
+const combo = (key: string, extra: Omit<Combo, "key"> = {}): Combo => ({ key, ...extra });
+const modCombo = (key: string, shift = false): Combo => ({ key, mod: true, shift });
 
 export const SHORTCUTS: readonly Shortcut[] = [
-  { id: "select", label: "Select tool", group: "Tools", combos: [k("v")] },
-  { id: "cancel", label: "Cancel, back to select, clear selection", group: "Tools", combos: [k("escape")] },
-  { id: "wire", label: "Wire tool", group: "Tools", combos: [k("w")] },
-  { id: "label", label: "Place a net label", group: "Tools", combos: [k("l")] },
-  { id: "ground", label: "Place a ground", group: "Tools", combos: [k("g")] },
-  { id: "scopeProbe", label: "Scope probe", group: "Tools", combos: [k("p")] },
-  { id: "logicProbe", label: "Logic probe", group: "Tools", combos: [k("p", { shift: true })] },
-  { id: "serialProbe", label: "Serial probe", group: "Tools", combos: [k("u")] },
-  { id: "textNote", label: "Text note", group: "Tools", combos: [k("t")] },
-  { id: "boxNote", label: "Box note", group: "Tools", combos: [k("b")] },
-  { id: "ellipseNote", label: "Ellipse note", group: "Tools", combos: [k("e")] },
-  { id: "lineNote", label: "Line note", group: "Tools", combos: [k("n")] },
+  { id: "select", label: "Select tool", group: "Tools", combos: [combo("v")] },
+  {
+    id: "cancel",
+    label: "Cancel, back to select, clear selection",
+    group: "Tools",
+    combos: [combo("escape")],
+  },
+  { id: "wire", label: "Wire tool", group: "Tools", combos: [combo("w")] },
+  { id: "label", label: "Place a net label", group: "Tools", combos: [combo("l")] },
+  { id: "ground", label: "Place a ground", group: "Tools", combos: [combo("g")] },
+  { id: "scopeProbe", label: "Scope probe", group: "Tools", combos: [combo("p")] },
+  { id: "logicProbe", label: "Logic probe", group: "Tools", combos: [combo("p", { shift: true })] },
+  { id: "textNote", label: "Text note", group: "Tools", combos: [combo("t")] },
+  { id: "boxNote", label: "Box note", group: "Tools", combos: [combo("b")] },
+  { id: "ellipseNote", label: "Ellipse note", group: "Tools", combos: [combo("e")] },
+  { id: "lineNote", label: "Line note", group: "Tools", combos: [combo("n")] },
   {
     id: "rotate",
     label: "Rotate selection or the part being placed",
     group: "Edit",
-    combos: [k("r")],
+    combos: [combo("r")],
     repeat: true,
   },
   {
     id: "rotateLeft",
     label: "Rotate the other way",
     group: "Edit",
-    combos: [k("r", { shift: true })],
+    combos: [combo("r", { shift: true })],
     repeat: true,
   },
-  { id: "flipHorizontal", label: "Flip left to right", group: "Edit", combos: [k("x")] },
-  { id: "flipVertical", label: "Flip top to bottom", group: "Edit", combos: [k("y")] },
-  { id: "delete", label: "Delete selection", group: "Edit", combos: [k("delete"), k("backspace")] },
-  { id: "undo", label: "Undo", group: "Edit", combos: [mod("z")], repeat: true },
-  { id: "redo", label: "Redo", group: "Edit", combos: [mod("z", true), mod("y")], repeat: true },
-  { id: "copy", label: "Copy", group: "Edit", combos: [mod("c")] },
-  { id: "cut", label: "Cut", group: "Edit", combos: [mod("x")] },
-  { id: "paste", label: "Paste", group: "Edit", combos: [mod("v")], repeat: true },
-  { id: "duplicate", label: "Duplicate", group: "Edit", combos: [mod("d")] },
-  { id: "selectAll", label: "Select all", group: "Edit", combos: [mod("a")] },
+  { id: "flipHorizontal", label: "Flip left to right", group: "Edit", combos: [combo("x")] },
+  { id: "flipVertical", label: "Flip top to bottom", group: "Edit", combos: [combo("y")] },
+  { id: "delete", label: "Delete selection", group: "Edit", combos: [combo("delete"), combo("backspace")] },
+  { id: "undo", label: "Undo", group: "Edit", combos: [modCombo("z")], repeat: true },
+  { id: "redo", label: "Redo", group: "Edit", combos: [modCombo("z", true), modCombo("y")], repeat: true },
+  { id: "copy", label: "Copy", group: "Edit", combos: [modCombo("c")] },
+  { id: "cut", label: "Cut", group: "Edit", combos: [modCombo("x")] },
+  { id: "paste", label: "Paste", group: "Edit", combos: [modCombo("v")], repeat: true },
+  { id: "duplicate", label: "Duplicate", group: "Edit", combos: [modCombo("d")] },
+  { id: "selectAll", label: "Select all", group: "Edit", combos: [modCombo("a")] },
   {
     id: "nudgeLeft",
     label: "Move left one grid step",
     group: "Edit",
-    combos: [k("arrowleft")],
+    combos: [combo("arrowleft")],
     repeat: true,
   },
   {
     id: "nudgeRight",
     label: "Move right one grid step",
     group: "Edit",
-    combos: [k("arrowright")],
+    combos: [combo("arrowright")],
     repeat: true,
   },
-  { id: "nudgeUp", label: "Move up one grid step", group: "Edit", combos: [k("arrowup")], repeat: true },
+  { id: "nudgeUp", label: "Move up one grid step", group: "Edit", combos: [combo("arrowup")], repeat: true },
   {
     id: "nudgeDown",
     label: "Move down one grid step",
     group: "Edit",
-    combos: [k("arrowdown")],
+    combos: [combo("arrowdown")],
     repeat: true,
   },
-  { id: "open", label: "Open a file", group: "File", combos: [mod("o")] },
-  { id: "save", label: "Save to a file", group: "File", combos: [mod("s")] },
-  { id: "fit", label: "Fit to view", group: "View", combos: [k("f")] },
-  { id: "zoomIn", label: "Zoom in", group: "View", combos: [k("+"), k("=")], repeat: true },
-  { id: "zoomOut", label: "Zoom out", group: "View", combos: [k("-")], repeat: true },
-  { id: "searchParts", label: "Search parts", group: "View", combos: [k("/")] },
-  { id: "chipPicker", label: "Chip picker", group: "View", combos: [k("c")] },
+  { id: "open", label: "Open a file", group: "File", combos: [modCombo("o")] },
+  { id: "save", label: "Save to a file", group: "File", combos: [modCombo("s")] },
+  { id: "fit", label: "Fit to view", group: "View", combos: [combo("f")] },
+  { id: "zoomIn", label: "Zoom in", group: "View", combos: [combo("+"), combo("=")], repeat: true },
+  { id: "zoomOut", label: "Zoom out", group: "View", combos: [combo("-")], repeat: true },
+  { id: "searchParts", label: "Search parts", group: "View", combos: [combo("/")] },
+  { id: "chipPicker", label: "Chip picker", group: "View", combos: [combo("c")] },
   {
     id: "runPause",
     label: "Run, pause, resume (tap; hold and drag pans)",
     group: "Run",
-    combos: [k("space")],
+    combos: [combo("space")],
   },
-  { id: "step", label: "Step a paused run", group: "Run", combos: [k(".")], repeat: true },
-  { id: "stop", label: "Stop", group: "Run", combos: [k("s", { shift: true })] },
-  { id: "help", label: "Keyboard shortcuts", group: "Help", combos: [k("?")] },
+  { id: "step", label: "Step a paused run", group: "Run", combos: [combo(".")], repeat: true },
+  { id: "stop", label: "Stop", group: "Run", combos: [combo("s", { shift: true })] },
+  { id: "help", label: "Keyboard shortcuts", group: "Help", combos: [combo("?")] },
 ];
 
 export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = ["Tools", "Edit", "Run", "View", "File", "Help"];
+
+/** Shortcuts that change the circuit or take a tool in hand: off while it runs. */
+export const EDIT_SHORTCUTS: readonly ShortcutId[] = [
+  ...SHORTCUTS.filter((s) => s.group === "Tools" || s.group === "Edit").map((s) => s.id),
+  "chipPicker",
+];
 
 const BY_ID = new Map(SHORTCUTS.map((s) => [s.id, s]));
 export const shortcut = (id: ShortcutId): Shortcut => BY_ID.get(id)!;

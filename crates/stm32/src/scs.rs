@@ -1,7 +1,7 @@
 //! The System Control Space (0xE000_0000–0xE00F_FFFF): NVIC, System Control
 //! Block, SysTick, the DWT cycle counter and the FPU control registers.
 
-use crate::cpu::{Cpu, BUSFAULT, MEMMANAGE, NMI, PENDSV, SVCALL, SYSTICK, USAGEFAULT};
+use crate::cpu::{Core, Cpu, BUSFAULT, MEMMANAGE, NMI, PENDSV, SVCALL, SYSTICK, USAGEFAULT};
 
 /// Number of exception numbers modelled: 16 system + 96 IRQs.
 pub(crate) const EXCEPTIONS: usize = 112;
@@ -120,20 +120,27 @@ pub(crate) struct Scs {
 }
 
 impl Scs {
-    /// After reset, for a Cortex-M3 (`m4` false) or a Cortex-M4F.
-    pub fn new(m4: bool, irqs: u32, calib: u32) -> Self {
+    /// After reset, for `core`.
+    pub fn new(core: Core, irqs: u32, calib: u32) -> Self {
+        let m4 = core == Core::M4F;
         Self {
             pending: 0,
             active: 0,
             enabled: 0,
             prio: [0; EXCEPTIONS],
-            prio_mask: 0xf0,
+            // Implemented priority bits: 2 on the Cortex-M0+, 4 on the STM32s.
+            prio_mask: if core == Core::M0Plus { 0xc0 } else { 0xf0 },
             vtor: 0,
             prigroup: 0,
             scr: 0,
             // STKALIGN resets to 0 on the r1p1 Cortex-M3 of the STM32F1,
-            // to 1 on the Cortex-M4.
-            ccr: if m4 { 0x200 } else { 0 },
+            // to 1 on the Cortex-M4. ARMv6-M fixes STKALIGN and
+            // UNALIGN_TRP to 1: every unaligned access faults.
+            ccr: match core {
+                Core::M0Plus => 0x208,
+                Core::M3 => 0,
+                Core::M4F => 0x200,
+            },
             shcsr: 0,
             cfsr: 0,
             hfsr: 0,
@@ -145,7 +152,11 @@ impl Scs {
             fpcar: 0,
             fpdscr: 0,
             actlr: 0,
-            cpuid: if m4 { 0x410f_c241 } else { 0x411f_c231 },
+            cpuid: match core {
+                Core::M0Plus => 0x410c_c601,
+                Core::M3 => 0x411f_c231,
+                Core::M4F => 0x410f_c241,
+            },
             systick: SysTick {
                 calib,
                 ..Default::default()
@@ -284,8 +295,8 @@ impl Cpu {
             0xe000_ef38 => s.fpcar,
             0xe000_ef3c => s.fpdscr,
             // MVFR0/1 of the FPv4-SP (single precision only).
-            0xe000_ef40 if self.m4 => 0x1011_0021,
-            0xe000_ef44 if self.m4 => 0x1100_0011,
+            0xe000_ef40 if self.is_m4 => 0x1011_0021,
+            0xe000_ef44 if self.is_m4 => 0x1100_0011,
             _ => 0,
         }
     }
@@ -307,7 +318,7 @@ impl Cpu {
             }
             return;
         }
-        let v = value << ((addr & 3) * 8);
+        let shifted = value << ((addr & 3) * 8);
         let addr = addr & !3;
         let irq_mask = ((1u128 << self.scs.irqs) - 1) << 16;
         let irq_bits = move |a: u32, base: u32| -> u128 {
@@ -315,25 +326,25 @@ impl Cpu {
             if shift >= 128 {
                 0
             } else {
-                (u128::from(v) << shift) & irq_mask
+                (u128::from(shifted) << shift) & irq_mask
             }
         };
         match addr {
             0xe000_1000 => {
                 self.scs.cyccnt = self.scs.cycle_counter(self.cycles);
                 self.scs.cyccnt_at = self.cycles;
-                self.scs.dwt_ctrl = self.scs.dwt_ctrl & !1 | v & 1;
+                self.scs.dwt_ctrl = self.scs.dwt_ctrl & !1 | shifted & 1;
             }
             0xe000_1004 => {
-                self.scs.cyccnt = v;
+                self.scs.cyccnt = shifted;
                 self.scs.cyccnt_at = self.cycles;
             }
-            0xe000_e008 => self.scs.actlr = v & 7,
+            0xe000_e008 => self.scs.actlr = shifted & 7,
             0xe000_e010 => {
-                let st = &mut self.scs.systick;
-                st.ctrl = st.ctrl & 1 << 16 | v & 7;
+                let systick = &mut self.scs.systick;
+                systick.ctrl = systick.ctrl & 1 << 16 | shifted & 7;
             }
-            0xe000_e014 => self.scs.systick.load = v & 0x00ff_ffff,
+            0xe000_e014 => self.scs.systick.load = shifted & 0x00ff_ffff,
             0xe000_e018 => {
                 self.scs.systick.val = 0;
                 self.scs.systick.ctrl &= !(1 << 16);
@@ -343,52 +354,53 @@ impl Cpu {
             0xe000_e200..=0xe000_e21c => self.scs.pending |= irq_bits(addr, 0xe000_e200),
             0xe000_e280..=0xe000_e29c => self.scs.pending &= !irq_bits(addr, 0xe000_e280),
             0xe000_ed04 => {
-                let s = &mut self.scs;
-                if v & 1 << 31 != 0 {
-                    s.pending |= 1 << NMI;
+                let scs = &mut self.scs;
+                if shifted & 1 << 31 != 0 {
+                    scs.pending |= 1 << NMI;
                 }
-                if v & 1 << 28 != 0 {
-                    s.pending |= 1 << PENDSV;
-                } else if v & 1 << 27 != 0 {
-                    s.pending &= !(1 << PENDSV);
+                if shifted & 1 << 28 != 0 {
+                    scs.pending |= 1 << PENDSV;
+                } else if shifted & 1 << 27 != 0 {
+                    scs.pending &= !(1 << PENDSV);
                 }
-                if v & 1 << 26 != 0 {
-                    s.pending |= 1 << SYSTICK;
-                } else if v & 1 << 25 != 0 {
-                    s.pending &= !(1 << SYSTICK);
+                if shifted & 1 << 26 != 0 {
+                    scs.pending |= 1 << SYSTICK;
+                } else if shifted & 1 << 25 != 0 {
+                    scs.pending &= !(1 << SYSTICK);
                 }
             }
-            0xe000_ed08 => self.scs.vtor = v & 0xffff_ff80,
-            0xe000_ed0c if v >> 16 == 0x05fa => {
-                self.scs.prigroup = v >> 8 & 7;
-                if v & 4 != 0 {
+            0xe000_ed08 => self.scs.vtor = shifted & 0xffff_ff80,
+            0xe000_ed0c if shifted >> 16 == 0x05fa => {
+                self.scs.prigroup = shifted >> 8 & 7;
+                if shifted & 4 != 0 {
                     self.scs.reset_request = true;
                 }
             }
-            0xe000_ed10 => self.scs.scr = v & 0x16,
-            0xe000_ed14 => self.scs.ccr = v & 0x31b,
+            0xe000_ed10 => self.scs.scr = shifted & 0x16,
+            // Read-only on ARMv6-M.
+            0xe000_ed14 if self.core != Core::M0Plus => self.scs.ccr = shifted & 0x31b,
             0xe000_ed24 => {
-                self.scs.shcsr = v & 0x7_0000;
+                self.scs.shcsr = shifted & 0x7_0000;
             }
-            0xe000_ed28 => self.scs.cfsr &= !v,
-            0xe000_ed2c => self.scs.hfsr &= !v,
-            0xe000_ed34 => self.scs.mmfar = v,
-            0xe000_ed38 => self.scs.bfar = v,
-            0xe000_ed88 => self.scs.cpacr = v & 0x00f0_0000,
+            0xe000_ed28 => self.scs.cfsr &= !shifted,
+            0xe000_ed2c => self.scs.hfsr &= !shifted,
+            0xe000_ed34 => self.scs.mmfar = shifted,
+            0xe000_ed38 => self.scs.bfar = shifted,
+            0xe000_ed88 => self.scs.cpacr = shifted & 0x00f0_0000,
             0xe000_edfc => {
                 self.scs.cyccnt = self.scs.cycle_counter(self.cycles);
                 self.scs.cyccnt_at = self.cycles;
-                self.scs.demcr = v;
+                self.scs.demcr = shifted;
             }
             0xe000_ef00 => {
-                let n = v & 0x1ff;
+                let n = shifted & 0x1ff;
                 if n < self.scs.irqs {
                     self.scs.pending |= 1 << (16 + n);
                 }
             }
-            0xe000_ef34 => self.scs.fpccr = self.scs.fpccr & 0x3fff_ffff | v & 0xc000_0000,
-            0xe000_ef38 => self.scs.fpcar = v & !7,
-            0xe000_ef3c => self.scs.fpdscr = v & 0x07c0_0000,
+            0xe000_ef34 => self.scs.fpccr = self.scs.fpccr & 0x3fff_ffff | shifted & 0xc000_0000,
+            0xe000_ef38 => self.scs.fpcar = shifted & !7,
+            0xe000_ef3c => self.scs.fpdscr = shifted & 0x07c0_0000,
             _ => {}
         }
     }

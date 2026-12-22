@@ -69,7 +69,7 @@ impl std::fmt::Display for SimError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinEvent {
     /// Time in oscillator periods since reset.
-    pub t: u64,
+    pub time: u64,
     /// Pin index (see [`Device::pins`]).
     pub pin: usize,
     /// What it drives.
@@ -88,7 +88,7 @@ pub(crate) struct Fields {
 /// A PIC midrange microcontroller.
 #[derive(Clone, Debug)]
 pub struct Pic {
-    pub(crate) dev: Arc<Device>,
+    pub(crate) device: Arc<Device>,
     /// Model parameters (set before running).
     pub params: Params,
     /// Oscillator frequency (Hz).
@@ -112,8 +112,8 @@ pub struct Pic {
     /// Cycle in which a pending enabled interrupt is recognized.
     irq_at: Option<u64>,
     wdt: u64,
-    pub(crate) f: Fields,
-    pub(crate) p: Periph,
+    pub(crate) fields: Fields,
+    pub(crate) periph: Periph,
     /// Pin events since the last [`Pic::take_events`].
     pub(crate) events: Vec<PinEvent>,
     /// Warnings (cycle, message), each message once.
@@ -176,7 +176,7 @@ pub fn parse_hex(text: &str) -> Result<Image, String> {
 impl Pic {
     /// A device running `image` with oscillator `fosc` (Hz).
     pub fn new(data: &'static DeviceData, image: &Image, fosc: f64) -> Self {
-        let dev = Arc::new(Device::new(data));
+        let device = Arc::new(Device::new(data));
         let n = usize::from(data.code_words);
         let mut prog = vec![0x3FFFu16; n];
         for &(a, w) in &image.0 {
@@ -185,7 +185,8 @@ impl Pic {
             }
         }
         // Factory oscillator calibration (RETLW at the last word) when the image has none.
-        if dev.sfr("OSCCAL").is_some() && !image.0.iter().any(|&(a, _)| usize::from(a) == n - 1) {
+        if device.sfr("OSCCAL").is_some() && !image.0.iter().any(|&(a, _)| usize::from(a) == n - 1)
+        {
             prog[n - 1] = 0x3480;
         }
         let mut eeprom = vec![0xFFu8; usize::from(data.eeprom)];
@@ -216,22 +217,22 @@ impl Pic {
             pc_written: false,
             irq_at: None,
             wdt: 0,
-            f: Fields::default(),
-            p: Periph::new(&dev, data.map.len()),
+            fields: Fields::default(),
+            periph: Periph::new(&device, data.map.len()),
             events: Vec::new(),
             warnings: Vec::new(),
             instructions: 0,
             stop_on_sample: false,
             sample_hit: false,
-            dev,
+            device,
         };
-        pic.f = pic.resolve_fields();
+        pic.fields = pic.resolve_fields();
         pic.power_on();
         pic
     }
 
     fn resolve_fields(&self) -> Fields {
-        let d = &self.dev;
+        let d = &self.device;
         let mut irqs = Vec::new();
         for &(name, addr, bit, width) in d.data.fields {
             if width != 1 || addr == INTCON || !name.ends_with("IF") {
@@ -250,7 +251,7 @@ impl Pic {
 
     /// The device.
     pub fn device(&self) -> &Device {
-        &self.dev
+        &self.device
     }
 
     /// Current instruction cycle.
@@ -271,7 +272,7 @@ impl Pic {
     /// Data memory at `addr` (any bank address; unimplemented reads 0).
     pub fn peek(&self, addr: u16) -> u8 {
         match self.map.get(usize::from(addr)) {
-            Some(&c) if c != 0xFFFF => match self.dev.ports.iter().position(|p| p.port == c) {
+            Some(&c) if c != 0xFFFF => match self.device.ports.iter().position(|p| p.port == c) {
                 Some(k) => self.read_port(k),
                 None => self.ram[usize::from(c)],
             },
@@ -297,7 +298,7 @@ impl Pic {
 
     /// Power-on reset.
     pub fn power_on(&mut self) {
-        for s in self.dev.data.sfrs {
+        for s in self.device.data.sfrs {
             self.ram[usize::from(s.0)] = s.5;
         }
         self.reset_common();
@@ -305,7 +306,7 @@ impl Pic {
 
     /// Reset (MCLR or watchdog): SFRs to their MCLR values except unchanged bits.
     pub fn reset(&mut self, watchdog: bool) {
-        for s in self.dev.data.sfrs {
+        for s in self.device.data.sfrs {
             let r = &mut self.ram[usize::from(s.0)];
             *r = (*r & s.7) | (s.6 & !s.7);
         }
@@ -320,7 +321,7 @@ impl Pic {
         self.sp = 0;
         self.sleeping = false;
         self.wdt = 0;
-        self.p.reset();
+        self.periph.reset();
         self.update_pins();
     }
 
@@ -348,7 +349,7 @@ impl Pic {
         if c == INDF {
             return 0;
         }
-        if self.p.is_hooked(c) {
+        if self.periph.is_hooked(c) {
             return self.read_hook(c);
         }
         self.ram[usize::from(c)]
@@ -369,7 +370,7 @@ impl Pic {
                 self.pc = u16::from(self.ram[usize::from(PCLATH)] & 0x1F) << 8 | u16::from(v);
                 self.pc_written = true;
             }
-            _ if self.p.is_hooked(c) => self.write_hook(c, old, new, v),
+            _ if self.periph.is_hooked(c) => self.write_hook(c, old, new, v),
             _ => self.ram[i] = new,
         }
     }
@@ -391,7 +392,7 @@ impl Pic {
         *s = (*s & !mask) | (v & mask);
     }
 
-    fn z(v: u8) -> u8 {
+    fn zero_flag(v: u8) -> u8 {
         if v == 0 {
             Z
         } else {
@@ -418,11 +419,11 @@ impl Pic {
             0
         };
         let v = r as u8;
-        (v, Self::z(v) | dc | if r > 0xFF { C } else { 0 })
+        (v, Self::zero_flag(v) | dc | if r > 0xFF { C } else { 0 })
     }
 
     /// Execute one instruction; returns its cycles.
-    fn exec(&mut self) -> u64 {
+    fn execute(&mut self) -> u64 {
         let op = self.prog[usize::from(self.pc) % self.prog.len()];
         let pc = self.pc;
         self.pc = (pc + 1) & 0x1FFF;
@@ -430,10 +431,10 @@ impl Pic {
         self.ram[usize::from(PCL)] = self.pc as u8;
         self.pc_written = false;
         self.instructions += 1;
-        let f = (op & 0x7F) as u8;
-        let d = op & 0x80 != 0;
-        let a = self.addr(f);
-        let k = op as u8;
+        let file = (op & 0x7F) as u8;
+        let to_file = op & 0x80 != 0;
+        let address = self.addr(file);
+        let literal = op as u8;
         let mut cycles = 1;
         match op >> 12 {
             0 => {
@@ -450,8 +451,8 @@ impl Pic {
                             cycles = 2;
                         }
                         0x0062 => {
-                            let w = self.w;
-                            self.write(OPTION, w);
+                            let w_before = self.w;
+                            self.write(OPTION, w_before);
                         }
                         0x0063 => self.sleep(),
                         0x0064 => {
@@ -460,62 +461,88 @@ impl Pic {
                         }
                         0x0065..=0x0067 => {
                             let port = op & 7;
-                            let w = self.w;
-                            self.write(port | 0x80, w);
+                            let w_before = self.w;
+                            self.write(port | 0x80, w_before);
                         }
                         _ if op & 0x80 != 0 => {
-                            let w = self.w;
-                            self.write(a, w);
+                            let w_before = self.w;
+                            self.write(address, w_before);
                         }
                         _ => {}
                     },
                     1 => {
-                        if d {
-                            self.write(a, 0);
+                        if to_file {
+                            self.write(address, 0);
                         } else {
                             self.w = 0;
                         }
                         self.set_flags(Z, Z);
                     }
                     _ => {
-                        let v = self.read(a);
-                        let w = self.w;
+                        let value = self.read(address);
+                        let w_before = self.w;
                         let c = self.ram[usize::from(STATUS)] & C;
                         match sub {
                             0x2 => {
-                                let (r, fl) = self.add(v, !w, 1);
-                                self.store(d, a, r, Z | DC | C, fl);
+                                let (result, flags) = self.add(value, !w_before, 1);
+                                self.store(to_file, address, result, Z | DC | C, flags);
                             }
-                            0x3 => {
-                                self.store(d, a, v.wrapping_sub(1), Z, Self::z(v.wrapping_sub(1)))
-                            }
-                            0x4 => self.store(d, a, v | w, Z, Self::z(v | w)),
-                            0x5 => self.store(d, a, v & w, Z, Self::z(v & w)),
-                            0x6 => self.store(d, a, v ^ w, Z, Self::z(v ^ w)),
+                            0x3 => self.store(
+                                to_file,
+                                address,
+                                value.wrapping_sub(1),
+                                Z,
+                                Self::zero_flag(value.wrapping_sub(1)),
+                            ),
+                            0x4 => self.store(
+                                to_file,
+                                address,
+                                value | w_before,
+                                Z,
+                                Self::zero_flag(value | w_before),
+                            ),
+                            0x5 => self.store(
+                                to_file,
+                                address,
+                                value & w_before,
+                                Z,
+                                Self::zero_flag(value & w_before),
+                            ),
+                            0x6 => self.store(
+                                to_file,
+                                address,
+                                value ^ w_before,
+                                Z,
+                                Self::zero_flag(value ^ w_before),
+                            ),
                             0x7 => {
-                                let (r, fl) = self.add(v, w, 0);
-                                self.store(d, a, r, Z | DC | C, fl);
+                                let (result, flags) = self.add(value, w_before, 0);
+                                self.store(to_file, address, result, Z | DC | C, flags);
                             }
-                            0x8 => self.store(d, a, v, Z, Self::z(v)),
-                            0x9 => self.store(d, a, !v, Z, Self::z(!v)),
-                            0xA => {
-                                self.store(d, a, v.wrapping_add(1), Z, Self::z(v.wrapping_add(1)))
-                            }
+                            0x8 => self.store(to_file, address, value, Z, Self::zero_flag(value)),
+                            0x9 => self.store(to_file, address, !value, Z, Self::zero_flag(!value)),
+                            0xA => self.store(
+                                to_file,
+                                address,
+                                value.wrapping_add(1),
+                                Z,
+                                Self::zero_flag(value.wrapping_add(1)),
+                            ),
                             0xB | 0xF => {
-                                let r = if sub == 0xB {
-                                    v.wrapping_sub(1)
+                                let result = if sub == 0xB {
+                                    value.wrapping_sub(1)
                                 } else {
-                                    v.wrapping_add(1)
+                                    value.wrapping_add(1)
                                 };
-                                self.store(d, a, r, 0, 0);
-                                if r == 0 {
+                                self.store(to_file, address, result, 0, 0);
+                                if result == 0 {
                                     self.pc = (self.pc + 1) & 0x1FFF;
                                     cycles = 2;
                                 }
                             }
-                            0xC => self.store(d, a, v >> 1 | c << 7, C, v & 1),
-                            0xD => self.store(d, a, v << 1 | c, C, v >> 7),
-                            _ => self.store(d, a, v.rotate_left(4), 0, 0),
+                            0xC => self.store(to_file, address, value >> 1 | c << 7, C, value & 1),
+                            0xD => self.store(to_file, address, value << 1 | c, C, value >> 7),
+                            _ => self.store(to_file, address, value.rotate_left(4), 0, 0),
                         }
                     }
                 }
@@ -524,15 +551,15 @@ impl Pic {
                 let bit = 1u8 << (op >> 7 & 7);
                 match op >> 10 & 3 {
                     0 => {
-                        let v = self.read(a);
-                        self.write(a, v & !bit);
+                        let value = self.read(address);
+                        self.write(address, value & !bit);
                     }
                     1 => {
-                        let v = self.read(a);
-                        self.write(a, v | bit);
+                        let value = self.read(address);
+                        self.write(address, value | bit);
                     }
                     s => {
-                        let set = self.read(a) & bit != 0;
+                        let set = self.read(address) & bit != 0;
                         if set == (s == 3) {
                             self.pc = (self.pc + 1) & 0x1FFF;
                             cycles = 2;
@@ -548,35 +575,35 @@ impl Pic {
                 cycles = 2;
             }
             _ => {
-                let w = self.w;
+                let w_before = self.w;
                 match op >> 8 & 0xF {
-                    0..=3 => self.w = k,
+                    0..=3 => self.w = literal,
                     4..=7 => {
-                        self.w = k;
+                        self.w = literal;
                         self.pc = self.pop();
                         cycles = 2;
                     }
                     8 => {
-                        self.w = w | k;
-                        self.set_flags(Z, Self::z(self.w));
+                        self.w = w_before | literal;
+                        self.set_flags(Z, Self::zero_flag(self.w));
                     }
                     9 => {
-                        self.w = w & k;
-                        self.set_flags(Z, Self::z(self.w));
+                        self.w = w_before & literal;
+                        self.set_flags(Z, Self::zero_flag(self.w));
                     }
                     0xA => {
-                        self.w = w ^ k;
-                        self.set_flags(Z, Self::z(self.w));
+                        self.w = w_before ^ literal;
+                        self.set_flags(Z, Self::zero_flag(self.w));
                     }
                     0xC | 0xD => {
-                        let (r, fl) = self.add(k, !w, 1);
-                        self.w = r;
-                        self.set_flags(Z | DC | C, fl);
+                        let (result, flags) = self.add(literal, !w_before, 1);
+                        self.w = result;
+                        self.set_flags(Z | DC | C, flags);
                     }
                     0xE | 0xF => {
-                        let (r, fl) = self.add(k, w, 0);
-                        self.w = r;
-                        self.set_flags(Z | DC | C, fl);
+                        let (result, flags) = self.add(literal, w_before, 0);
+                        self.w = result;
+                        self.set_flags(Z | DC | C, flags);
                     }
                     _ => {}
                 }
@@ -598,15 +625,15 @@ impl Pic {
     pub(crate) fn clear_wdt(&mut self) {
         self.wdt = 0;
         let opt = self.ram[usize::from(OPTION)];
-        self.p.clear_wdt_prescaler(opt);
+        self.periph.clear_wdt_prescaler(opt);
     }
 
     fn wdt_enabled(&self) -> bool {
         let swdt = self
-            .f
+            .fields
             .swdten
             .is_some_and(|f| self.ram[usize::from(f.addr)] >> f.bit & 1 == 1);
-        self.config >> self.dev.data.wdte_bit & 1 == 1 || swdt
+        self.config >> self.device.data.wdte_bit & 1 == 1 || swdt
     }
 
     /// Watchdog period in cycles (with the prescaler when assigned to it).
@@ -629,7 +656,7 @@ impl Pic {
             return true;
         }
         let peie = ic & 0x40 != 0;
-        self.f.irqs.iter().any(|(fl, en, gated)| {
+        self.fields.irqs.iter().any(|(fl, en, gated)| {
             (!gated || peie)
                 && self.ram[usize::from(fl.addr)] >> fl.bit & 1 == 1
                 && self.ram[usize::from(en.addr)] >> en.bit & 1 == 1
@@ -670,7 +697,7 @@ impl Pic {
             if let Some(s) = steps.as_deref_mut() {
                 s.push((self.cycle, self.pc));
             }
-            let n = self.exec();
+            let n = self.execute();
             self.tick(n);
             // Interrupt entry, as the MPLAB simulator does it: recognized in
             // cycle R (the cycle after the flag is set with GIE on), the
@@ -682,7 +709,7 @@ impl Pic {
                     if let Some(s) = steps.as_deref_mut() {
                         s.push((self.cycle, self.pc));
                     }
-                    let m = self.exec();
+                    let m = self.execute();
                     self.tick(m + 1);
                 } else if r + 3 > self.cycle {
                     self.tick(r + 3 - self.cycle);
@@ -752,12 +779,12 @@ impl Pic {
 
     /// What every pin drives now.
     pub fn drives(&self) -> &[Drive] {
-        &self.p.drives
+        &self.periph.drives
     }
 
     /// Supply voltage (ADC reference when VDD is selected).
     pub fn set_vdd(&mut self, vdd: f64) {
-        self.p.vdd = vdd;
+        self.periph.vdd = vdd;
     }
 }
 

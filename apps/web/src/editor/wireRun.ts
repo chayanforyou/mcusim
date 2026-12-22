@@ -2,7 +2,7 @@
  * A wire as the user sees it: the run of straight pieces between two connections (pins,
  * junctions or open ends), and moving its pieces, corners and ends by their handles.
  */
-import { add, eq, key, onSegmentInterior, type Pt } from "./geometry";
+import { addPoints, samePoint, pointKey, onSegmentInterior, type Pt } from "./geometry";
 import type { Schematic, Selection, Wire } from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { nextId } from "./ids";
@@ -22,38 +22,42 @@ export interface RunHandle {
   index: number;
 }
 
-const onSegment = (p: Pt, [a, b]: Seg) => eq(p, a) || eq(p, b) || onSegmentInterior(p, a, b);
+const onSegment = (p: Pt, [a, b]: Seg) => samePoint(p, a) || samePoint(p, b) || onSegmentInterior(p, a, b);
 const pieces = (points: Pt[]): Seg[] => points.slice(1).map((p, i): Seg => [points[i], p]);
 
 /** `points` without repeats and points on a straight line (also where the line doubles back). */
 function simplify(points: Pt[]): Pt[] {
   const out: Pt[] = [];
   for (const p of points) {
-    if (out.length && eq(out[out.length - 1], p)) continue;
+    if (out.length && samePoint(out[out.length - 1], p)) continue;
     const [a, b] = out.slice(-2);
     if (b && ((a[0] === b[0] && b[0] === p[0]) || (a[1] === b[1] && b[1] === p[1]))) out.pop();
-    if (!out.length || !eq(out[out.length - 1], p)) out.push(p);
+    if (!out.length || !samePoint(out[out.length - 1], p)) out.push(p);
   }
   return out;
 }
 
 /** The run wire `id` belongs to: followed through every joint of just two wires. */
-export function wireRun(s: Schematic, id: string): WireRun | undefined {
-  const first = s.wires.find((w) => w.id === id);
+export function wireRun(schematic: Schematic, id: string): WireRun | undefined {
+  const first = schematic.wires.find((wire) => wire.id === id);
   if (!first) return undefined;
-  const pins = new Set(s.parts.flatMap(pinPositions).map(key));
+  const pins = new Set(schematic.parts.flatMap(pinPositions).map(pointKey));
   const ends = new Map<string, Wire[]>();
-  for (const w of s.wires) for (const p of [w.a, w.b]) ends.set(key(p), [...(ends.get(key(p)) ?? []), w]);
+  for (const wire of schematic.wires)
+    for (const p of [wire.a, wire.b]) ends.set(pointKey(p), [...(ends.get(pointKey(p)) ?? []), wire]);
 
   const ids = [id];
   /** Points beyond `at`, walking away from `from`. */
   const walk = (from: Wire, at: Pt): Pt[] => {
-    const met = ends.get(key(at))!;
-    const next = met.find((w) => w !== from);
-    const joint = met.length > 2 || pins.has(key(at)) || s.wires.some((w) => onSegmentInterior(at, w.a, w.b));
+    const met = ends.get(pointKey(at))!;
+    const next = met.find((wire) => wire !== from);
+    const joint =
+      met.length > 2 ||
+      pins.has(pointKey(at)) ||
+      schematic.wires.some((wire) => onSegmentInterior(at, wire.a, wire.b));
     if (!next || joint || ids.includes(next.id)) return [];
     ids.push(next.id);
-    const far = eq(next.a, at) ? next.b : next.a;
+    const far = samePoint(next.a, at) ? next.b : next.a;
     return [far, ...walk(next, far)];
   };
   const after = walk(first, first.b);
@@ -62,9 +66,9 @@ export function wireRun(s: Schematic, id: string): WireRun | undefined {
 }
 
 /** The run `sel` consists of, if it is exactly one. */
-export function selectedRun(s: Schematic, sel: Selection): WireRun | undefined {
+export function selectedRun(schematic: Schematic, sel: Selection): WireRun | undefined {
   if (sel.parts.length || sel.notes?.length || !sel.wires.length) return undefined;
-  const run = wireRun(s, sel.wires[0]);
+  const run = wireRun(schematic, sel.wires[0]);
   return run?.ids.length === sel.wires.length && run.ids.every((id) => sel.wires.includes(id))
     ? run
     : undefined;
@@ -85,9 +89,9 @@ export function runHandles({ points }: WireRun): { handle: RunHandle; at: Pt }[]
 function sameWiring(a: Schematic, b: Schematic): boolean {
   const [na, nb] = [connectivity(a).nets, connectivity(b).nets];
   const [there, back] = [new Map<string, string>(), new Map<string, string>()];
-  return a.parts.every((p) =>
-    na[p.id].every((n, i) => {
-      const m = nb[p.id][i];
+  return a.parts.every((part) =>
+    na[part.id].every((n, i) => {
+      const m = nb[part.id][i];
       if (!there.has(n) && !back.has(m)) {
         there.set(n, m);
         back.set(m, n);
@@ -107,9 +111,11 @@ function movedPoints(points: Pt[], handle: RunHandle, delta: Pt): Pt[] {
     return a[1] === b[1] ? [0, delta[1]] : [delta[0], 0];
   });
   const isMoved = (i: number) => handle.kind === "point" && handle.index === i;
-  const inner = points.map((p, i): Pt => add(add(p, shifts[i - 1] ?? [0, 0]), shifts[i] ?? [0, 0]));
-  const head = isMoved(0) ? [add(points[0], delta)] : [points[0]];
-  const tail = isMoved(last) ? [add(points[last], delta)] : [points[last]];
+  const inner = points.map((p, i): Pt =>
+    addPoints(addPoints(p, shifts[i - 1] ?? [0, 0]), shifts[i] ?? [0, 0]),
+  );
+  const head = isMoved(0) ? [addPoints(points[0], delta)] : [points[0]];
+  const tail = isMoved(last) ? [addPoints(points[last], delta)] : [points[last]];
   return simplify([...head, ...inner, ...tail]);
 }
 
@@ -129,27 +135,31 @@ export function reshapeRun(s: Schematic, run: WireRun, handle: RunHandle, delta:
   const path = pieces(movedPoints(points, handle, delta));
   if (path.length === 0) return null;
 
-  const taken = s.wires.map((w) => w.id);
+  const taken = s.wires.map((wire) => wire.id);
   const spare = [...run.ids];
   const wire = ([a, b]: Seg): Wire => {
     const id = spare.shift() ?? nextId("w", taken);
     taken.push(id);
     return { id, a, b };
   };
-  const others = s.wires.filter((w) => !run.ids.includes(w.id));
+  const others = s.wires.filter((wire) => !run.ids.includes(wire.id));
   const pins = s.parts.flatMap(pinPositions);
   const wires = [...others, ...path.map(wire)];
 
   // Pins and wire ends that sat on the run get a wire to where it runs now.
   const { netAt } = connectivity(s);
-  const net = netAt.get(key(points[0]));
-  const foreign = others.filter((w) => netAt.get(key(w.a)) !== net).map((w): Seg => [w.a, w.b]);
+  const net = netAt.get(pointKey(points[0]));
+  const foreign = others
+    .filter((wire) => netAt.get(pointKey(wire.a)) !== net)
+    .map((wire): Seg => [wire.a, wire.b]);
   const obstacles = {
-    points: [...pins.filter((p) => netAt.get(key(p)) !== net), ...foreign.flat()],
+    points: [...pins.filter((p) => netAt.get(pointKey(p)) !== net), ...foreign.flat()],
     wires: foreign,
     bodies: [],
   };
-  const joints = new Map([...pins, ...others.flatMap((w) => [w.a, w.b])].map((p) => [key(p), p]));
+  const joints = new Map(
+    [...pins, ...others.flatMap((wire) => [wire.a, wire.b])].map((p) => [pointKey(p), p]),
+  );
   for (const p of joints.values()) {
     if (!pieces(points).some(([a, b]) => onSegmentInterior(p, a, b)) || path.some((l) => onSegment(p, l)))
       continue;
@@ -163,7 +173,7 @@ export function reshapeRun(s: Schematic, run: WireRun, handle: RunHandle, delta:
   if (!isEnd && !sameWiring(s, schematic)) return null;
   const [a, b] = pieces(points)[Math.min(handle.index, points.length - 2)];
   const from: Pt = handle.kind === "point" ? points[handle.index] : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  return { schematic, at: nearest(add(from, delta), path) };
+  return { schematic, at: nearest(addPoints(from, delta), path) };
 }
 
 /** The point on the orthogonal `path` closest to `p`. */
@@ -175,7 +185,7 @@ function nearest(p: Pt, path: Seg[]): Pt {
 }
 
 /** The run that passes through `at`. */
-export function runAt(s: Schematic, at: Pt): WireRun | undefined {
-  const w = s.wires.find((q) => onSegment(at, [q.a, q.b]));
-  return w && wireRun(s, w.id);
+export function runAt(schematic: Schematic, at: Pt): WireRun | undefined {
+  const w = schematic.wires.find((q) => onSegment(at, [q.a, q.b]));
+  return w && wireRun(schematic, w.id);
 }

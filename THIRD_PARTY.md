@@ -15,6 +15,28 @@ syn, wasm-bindgen-macro(-support), wasm-bindgen-shared (all MIT OR Apache-2.0); 
 memchr (Unlicense OR MIT, used under MIT); unicode-ident ((MIT OR Apache-2.0) AND Unicode-3.0,
 compile-time only, not shipped).
 
+uCsim (GPL) checks the STC8 and STM8 cores from outside: `tools/gen_reference.py` in `crates/stc8`
+and `crates/stm8` runs it as a separate program and keeps only the results. None of its code is used or shipped.
+
+PY32F002A references, read only (no code or text copied): Puya's PY32F002A datasheet (Rev 0.1
+from the decaday/PY32_Docs GitHub copy, Rev 0.2 from LCSC) and reference manual (v1.0); the
+Arduino-PY32 core's pin and HAL headers for the HSI trim addresses.
+
+CH32V003 references, read only (no code or text copied): WCH's CH32V003 datasheet (V1.8) and
+reference manual (V1.9) and the QingKe V2 processor manual (V1.3), from the ch32-riscv-ug GitHub
+pages. The encoding of WCH's own compressed instructions, which these leave out, was read from
+the output of LLVM's assembler (`crates/stm32/tools/gen_rvc.py` runs it as a separate program).
+The EVT board's circuit was read from WCH's schematic CH32V003F4P6-R0-1v1 (openwch/ch32v003 on GitHub).
+
+ST references, read only (no code or text copied; `crates/stm8/tests/golden/cycles.txt` lists the
+opcodes, cycles and lengths of the instructions as facts): STM8S003F3 datasheet (DS7147 Rev 10),
+STM8S reference manual (RM0016 Rev 14), STM8 CPU programming manual (PM0044 Rev 3), STM32F446
+datasheet (DS10693 Rev 11) and reference manual (RM0390 Rev 9), Nucleo-64 user manual (UM1724
+Rev 17), whose figure 3 the board drawing follows; ST's logo is not drawn.
+
+SSD1306 reference, read only (no code or text copied): Solomon Systech's SSD1306 datasheet
+(Rev 1.1).
+
 ## npm (runtime, shipped to the browser)
 
 | Package          | Licence | Used for           |

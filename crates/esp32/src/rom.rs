@@ -122,7 +122,7 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
         eprintln!(
             "{:>10} cpu{} {fname} ({:x}, {:x}, {:x}, {:x}) from {:08x}",
             cpu.cycles,
-            sys.cur,
+            sys.active_core,
             a[0],
             a[1],
             a[2],
@@ -142,7 +142,7 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
     let mut cycles = 20;
     let ret = match fname {
         "ets_printf" => {
-            let fmt = rt::cstr(sys, a[0])?;
+            let fmt = rt::c_string(sys, a[0])?;
             let mut k = 1;
             let text = rt::format(sys, &fmt, &mut |bus| {
                 k += 1;
@@ -205,12 +205,12 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             Ret::Void
         }
         "ets_intr_lock" => {
-            sys.saved_ps[sys.cur] = cpu.ps();
+            sys.saved_ps[sys.active_core] = cpu.ps();
             cpu.set_ps(cpu.ps() & !15 | 3);
             Ret::Void
         }
         "ets_intr_unlock" => {
-            cpu.set_ps(cpu.ps() & !15 | sys.saved_ps[sys.cur] & 15);
+            cpu.set_ps(cpu.ps() & !15 | sys.saved_ps[sys.active_core] & 15);
             Ret::Void
         }
         "_xtos_set_intlevel" | "_xtos_set_min_intlevel" => {
@@ -448,7 +448,7 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
 fn delay(cpu: &mut Cpu, sys: &mut System, limit: u64, n: u64, args: &Args) -> Step {
     let now = cpu.cycles;
     let key = u64::from(cpu.reg(1)) << 32 | u64::from(cpu.reg(args.base - 2));
-    let delays = &mut sys.delays[sys.cur];
+    let delays = &mut sys.delays[sys.active_core];
     let k = delays.iter().position(|d| d.0 == key).unwrap_or_else(|| {
         // A call abandoned for good (its task deleted) leaves an entry:
         // keep only the latest few.

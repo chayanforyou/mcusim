@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 ihex.workspace = true
+st-periph.workspace = true
 
 [lints]
 workspace = true

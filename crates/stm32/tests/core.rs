@@ -1,7 +1,7 @@
 //! The core on a plain bus (flash, RAM and an output port), running test
 //! programs built with clang (`tests/firmware`, rebuilt by `build.sh`).
 
-use stm32::{Bus, Cpu, Halt, Image};
+use stm32::{Bus, Core, Cpu, Halt, Image, Rv};
 
 /// Flash at 0x0800_0000 (aliased at 0), RAM at 0x2000_0000 and a byte
 /// output port at 0x4000_0000; anything else is a bus error.
@@ -59,7 +59,7 @@ fn run(name: &str, m4: bool) -> (String, Cpu) {
         out: Vec::new(),
     };
     image.load_into(0x0800_0000, &mut bus.flash);
-    let mut cpu = Cpu::new(m4, 32, 9000);
+    let mut cpu = Cpu::new(if m4 { Core::M4F } else { Core::M3 }, 32, 9000);
     cpu.reset(&mut bus);
     let mut cycles = 0u64;
     while cpu.halted().is_none() && cycles < 50_000_000 {
@@ -91,4 +91,29 @@ fn cortex_m3_self_test_matches_the_host() {
 #[test]
 fn cortex_m4f_self_test_matches_the_host() {
     check("selftest-m4", true);
+}
+
+/// The RISC-V core against the host: plain RV32EC, with WCH's compressed
+/// instructions, and unoptimised (more loads, stores and branches).
+#[test]
+fn qingke_v2a_self_test_matches_the_host() {
+    let dir = format!("{}/tests/firmware", env!("CARGO_MANIFEST_DIR"));
+    let expected = std::fs::read_to_string(format!("{dir}/selftest-rv.expected")).unwrap();
+    for name in ["selftest-rv", "selftest-rvx", "selftest-rv0"] {
+        let elf = std::fs::read(format!("{dir}/{name}.elf")).unwrap();
+        let mut bus = TestBus {
+            flash: vec![0xff; 0x8_0000],
+            ram: vec![0; 0x1_0000],
+            out: Vec::new(),
+        };
+        let image = Image::parse(&elf, 0x0800_0000).unwrap();
+        image.load_into(0, &mut bus.flash);
+        let mut core = Rv::new();
+        while core.halted().is_none() && core.cycles < 50_000_000 && bus.out.len() < expected.len()
+        {
+            core.step(&mut bus, u64::MAX);
+        }
+        assert_eq!(core.halted(), None, "{name}");
+        assert_eq!(String::from_utf8_lossy(&bus.out), expected, "{name}");
+    }
 }

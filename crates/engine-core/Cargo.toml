@@ -14,6 +14,8 @@ esp8266.workspace = true
 esp32.workspace = true
 pic.workspace = true
 serde.workspace = true
+stc8.workspace = true
+stm8.workspace = true
 stm32.workspace = true
 
 [dev-dependencies]

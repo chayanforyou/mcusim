@@ -20,7 +20,7 @@ fn times(events: &[esp32::PinEvent], pin: usize, drive: Drive) -> Vec<f64> {
     events
         .iter()
         .filter(|e| e.pin == pin && e.drive == drive)
-        .map(|e| e.t)
+        .map(|e| e.time)
         .collect()
 }
 
@@ -95,13 +95,16 @@ fn runs_the_app_image() {
     assert_eq!((cs.len(), cs_up.len()), (1, 1), "{cs:?} {cs_up:?}");
     let (mut mosi, mut sck) = (false, false);
     let (mut bits, mut rises) = (Vec::new(), Vec::new());
-    for e in events.iter().filter(|e| e.t >= cs[0] && e.t <= cs_up[0]) {
+    for e in events
+        .iter()
+        .filter(|e| e.time >= cs[0] && e.time <= cs_up[0])
+    {
         match e.pin {
             26 => mosi = e.drive == Drive::High,
             25 => {
                 if e.drive == Drive::High && !sck {
                     bits.push(mosi);
-                    rises.push(e.t);
+                    rises.push(e.time);
                 }
                 sck = e.drive == Drive::High;
             }

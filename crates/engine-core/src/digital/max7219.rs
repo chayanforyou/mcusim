@@ -24,9 +24,13 @@
 //! are not modelled.
 
 use super::{ChipDef, DotScreen, Io, Logic, PinKind, Screen, SegmentScreen, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const PARAMS: [Param; 3] = [p(&["MODULES"], 1.0), p(&["LAYOUT"], 0.0), p(&["VCC"], 5.0)];
+const PARAMS: [Param; 3] = [
+    param(&["MODULES"], 1.0),
+    param(&["LAYOUT"], 0.0),
+    param(&["VCC"], 5.0),
+];
 
 const DIN: usize = 0;
 const CS: usize = 1;
@@ -66,8 +70,8 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
             vcc,
             vil: 0.16 * vcc,
             vih: 0.7 * vcc,
-            tpd: 25e-9,
-            tr: 10e-9,
+            delay: 25e-9,
+            transition: 10e-9,
             rout: 200.0,
             rin: 1e9,
             rpull: 35e3,
@@ -220,7 +224,7 @@ mod tests {
         let mut step = |m: &mut Max7219, inputs: [bool; 3]| {
             *t += 1e-6;
             let mut io = Io {
-                t: *t,
+                time: *t,
                 inputs: &inputs,
                 prev: &prev,
                 analog: &[],
@@ -229,6 +233,7 @@ mod tests {
                 switches: &mut [],
                 wake: None,
                 forecast: None,
+                bursts: None,
             };
             m.eval(&mut io);
             prev = inputs;

@@ -64,7 +64,7 @@ fn frames(events: &[PinEvent]) -> Vec<Frame> {
                 if rise && open {
                     let f = out.last_mut().unwrap();
                     f.bits.push(mosi);
-                    f.rises.push(e.t);
+                    f.rises.push(e.time);
                 }
             }
             _ => {}

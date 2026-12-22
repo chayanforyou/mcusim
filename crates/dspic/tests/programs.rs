@@ -92,7 +92,7 @@ fn arithmetic_div_repeat_calls_and_stack() {
     let mut d = Dspic::new(&DSPIC30F2010, &image(ARITH), None);
     let mut steps = Vec::new();
     d.run_steps(10_000, Some(&mut steps), 60).unwrap();
-    let w = |k: usize| d.m[k];
+    let w = |k: usize| d.memory[k];
     // 1000 / 7 = 142 r 6, doubled by the subroutine
     assert_eq!((w(0), w(1)), (284, 6));
     assert_eq!(w(4), 0x3412);
@@ -103,7 +103,11 @@ fn arithmetic_div_repeat_calls_and_stack() {
     assert_eq!((w(10), w(11)), (284, 274));
     assert_eq!(w(15), 0x800, "stack balanced");
     assert_eq!(
-        (d.m[0x900 / 2], d.m[0x902 / 2], d.m[0x904 / 2] & 0xFF),
+        (
+            d.memory[0x900 / 2],
+            d.memory[0x902 / 2],
+            d.memory[0x904 / 2] & 0xFF
+        ),
         (0x3412, p as u16, 0xAB)
     );
     // REPEAT #17 runs DIV 18 times: 18 consecutive steps at the same PC.
@@ -137,7 +141,7 @@ fn pwm_interrupt_is_taken_every_period() {
     for (ptcon, every) in [(0x8000, 100), (0x8030, 400)] {
         let mut d = Dspic::new(&DSPIC30F2010, &pwm_isr(ptcon), None);
         d.run(10_000).unwrap();
-        let n = u64::from(d.m[0x850 / 2]);
+        let n = u64::from(d.memory[0x850 / 2]);
         assert!(
             (10_000 / every - 1..=10_000 / every).contains(&n),
             "PTCON 0x{ptcon:04X}: {n} entries"

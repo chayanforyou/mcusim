@@ -10,6 +10,7 @@ import type {
   Netlist,
   TranParams,
   TranResult,
+  Watched,
 } from "./protocol";
 
 /** The part of the Worker API the client needs (lets tests use a fake). */
@@ -93,13 +94,13 @@ export class EngineClient {
   }
 
   /** Start a live run, replacing the current one. Events arrive on `onLive`. */
-  async startLive(netlist: Netlist, params: LiveParams, speed: number, probes: string[]): Promise<void> {
+  async startLive(netlist: Netlist, params: LiveParams, speed: number, watched: Watched): Promise<void> {
     const run = this.nextRun++;
     this.liveRun = run;
     // RTCs on the computer's clock start at the local time now.
     const clocked = stampClock(netlist, Date.now());
     expect(
-      await this.call({ type: "liveStart", run, netlist: clocked, params, speed, probes }),
+      await this.call({ type: "liveStart", run, netlist: clocked, params, speed, watched }),
       "liveStarted",
     );
   }
@@ -113,8 +114,8 @@ export class EngineClient {
     expect(await this.call({ type: "liveSpeed", speed }), "ok");
   }
 
-  async setLiveProbes(probes: string[]): Promise<void> {
-    expect(await this.call({ type: "liveProbes", probes }), "ok");
+  async setLiveWatched(watched: Watched): Promise<void> {
+    expect(await this.call({ type: "liveWatch", watched }), "ok");
   }
 
   /** Set input `index` of `element` in the running circuit (no-op when nothing runs). */

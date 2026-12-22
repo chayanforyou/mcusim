@@ -18,8 +18,11 @@
 
 use crate::device::{Ctx, Device, Node, Slots, Stamper};
 
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 use super::smooth::sigmoid;
+
+/// Pins the latch's state depends on.
+const LATCH_PINS: usize = 6;
 
 /// Reset pin threshold above the ground pin (V).
 const RESET_LEVEL: f64 = 0.7;
@@ -54,13 +57,13 @@ pub struct TimerParams {
 }
 
 const TABLE: [Param; 7] = [
-    p(&["RDIV"], 5e3),
-    p(&["VOH_DROP"], 1.7),
-    p(&["ROUT"], 10.0),
-    p(&["RDIS"], 15.0),
-    p(&["RQ"], 2e3),
-    p(&["TL"], 20e-9),
-    p(&["VW"], 1e-3),
+    param(&["RDIV"], 5e3),
+    param(&["VOH_DROP"], 1.7),
+    param(&["ROUT"], 10.0),
+    param(&["RDIS"], 15.0),
+    param(&["RQ"], 2e3),
+    param(&["TL"], 20e-9),
+    param(&["VW"], 1e-3),
 ];
 
 impl TimerParams {
@@ -87,13 +90,13 @@ impl TimerParams {
 pub struct Timer555 {
     id: String,
     pins: [Node; 8],
-    p: TimerParams,
+    params: TimerParams,
 }
 
 impl Timer555 {
     /// A 555 on pins `[gnd, trig, out, reset, ctrl, thr, dis, vcc]`.
-    pub fn new(id: String, pins: [Node; 8], p: TimerParams) -> Self {
-        Self { id, pins, p }
+    pub fn new(id: String, pins: [Node; 8], params: TimerParams) -> Self {
+        Self { id, pins, params }
     }
 }
 
@@ -118,21 +121,21 @@ impl Device for Timer555 {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let p = &self.p;
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let params = &self.params;
         let [gnd, trig, out, reset, ctrl, thr, dis, vcc] = self.pins;
-        let low = s.internal(at, 0);
-        let g = 1.0 / p.rdiv;
-        s.conductance(vcc, ctrl, g);
-        s.conductance(ctrl, low, g);
-        s.conductance(low, gnd, g);
-        s.conductance(vcc, gnd, 1.0 / p.rq);
+        let low = stamper.internal(slots, 0);
+        let divider_conductance = 1.0 / params.rdiv;
+        stamper.conductance(vcc, ctrl, divider_conductance);
+        stamper.conductance(ctrl, low, divider_conductance);
+        stamper.conductance(low, gnd, divider_conductance);
+        stamper.conductance(vcc, gnd, 1.0 / params.rq);
 
-        let x = ctx.x;
-        let v = |n: Node| n.0.map_or(0.0, |i| x[i]);
+        let iterate = ctx.iterate;
+        let v = |n: Node| n.0.map_or(0.0, |i| iterate[i]);
         let (vw, snap) = match ctx.step() {
-            Some(_) => (p.vw, SNAP),
-            None => (p.vw.max(DC_VW), DC_SNAP),
+            Some(_) => (params.vw, SNAP),
+            None => (params.vw.max(DC_VW), DC_SNAP),
         };
         // Comparators: set (trigger), reset by threshold, reset pin.
         let (set, ds) = sigmoid((v(low) - v(trig)) / vw);
@@ -141,19 +144,19 @@ impl Device for Timer555 {
         let (ds, dr, dp) = (ds / vw, dr / vw, dp / vw);
 
         // Latch target from the previous accepted q, pushed towards 0 or 1.
-        let q_prev = ctx.states.hist[0][at.state];
+        let q_prev = ctx.states.history[0][slots.state];
         let held = sigmoid((q_prev - 0.5) / HOLD).0;
         let inner = set + (1.0 - set) * (1.0 - rth) * held;
         let target = (1.0 - rpin) * inner;
         // Relax towards it over this step (straight to it in DC).
-        let w = ctx.step().map_or(1.0, |h| 1.0 - (-h / p.tl).exp());
-        let q = q_prev + w * (target - q_prev);
-        ctx.states.now[at.state] = q;
+        let settling = ctx.step().map_or(1.0, |h| 1.0 - (-h / params.tl).exp());
+        let q = q_prev + settling * (target - q_prev);
+        ctx.states.now[slots.state] = q;
         // ∂q/∂V for each input pin.
-        let d_set = w * (1.0 - rpin) * (1.0 - (1.0 - rth) * held);
-        let d_rth = -w * (1.0 - rpin) * (1.0 - set) * held;
-        let d_rpin = -w * inner;
-        let dq = [
+        let d_set = settling * (1.0 - rpin) * (1.0 - (1.0 - rth) * held);
+        let d_rth = -settling * (1.0 - rpin) * (1.0 - set) * held;
+        let d_rpin = -settling * inner;
+        let dq: [(Node, f64); LATCH_PINS] = [
             (low, d_set * ds),
             (trig, -d_set * ds),
             (thr, d_rth * dr),
@@ -164,17 +167,19 @@ impl Device for Timer555 {
 
         // A current i = a·b where a depends on q and b = V(x) − V(y): add the
         // q partials (scaled by ∂a/∂q · b) to b's own.
-        let product = |s: &mut Stamper<'_>,
+        let product = |stamper: &mut Stamper<'_>,
                        from: Node,
                        to: Node,
                        a: f64,
                        da_dq: f64,
                        b: f64,
                        pins: [(Node, f64); 2]| {
-            let mut partials: Vec<(Node, f64, f64)> =
-                pins.iter().map(|&(n, sign)| (n, a * sign, v(n))).collect();
-            partials.extend(dq.iter().map(|&(n, d)| (n, da_dq * d * b, v(n))));
-            s.flow(from, to, a * b, &partials);
+            // `b`'s two pins, then the latch's.
+            let mut partials = [(Node::GROUND, 0.0, 0.0); 2 + LATCH_PINS];
+            let own = pins.iter().map(|&(n, sign)| (n, a * sign, v(n)));
+            let latch = dq.iter().map(|&(n, d)| (n, da_dq * d * b, v(n)));
+            (partials.iter_mut().zip(own.chain(latch))).for_each(|(slot, p)| *slot = p);
+            stamper.flow(from, to, a * b, &partials);
         };
         // The stages see q snapped to 0 or 1, so a nearly set latch does not
         // leak through the discharge transistor (which could otherwise
@@ -182,37 +187,37 @@ impl Device for Timer555 {
         // tripping).
         let (on, d_on) = sigmoid((q - 0.5) / snap);
         let d_on = d_on / snap;
-        let go = 1.0 / p.rout;
+        let out_conductance = 1.0 / params.rout;
         // High side: vcc − VOH_DROP − out, from vcc.
-        let b_hi = v(vcc) - p.voh_drop - v(out);
+        let b_hi = v(vcc) - params.voh_drop - v(out);
         product(
-            s,
+            stamper,
             vcc,
             out,
-            on * go,
-            go * d_on,
+            on * out_conductance,
+            out_conductance * d_on,
             b_hi,
             [(vcc, 1.0), (out, -1.0)],
         );
         // Low side and discharge: to gnd while q is low.
         let b_lo = v(out) - v(gnd);
         product(
-            s,
+            stamper,
             out,
             gnd,
-            (1.0 - on) * go,
-            -go * d_on,
+            (1.0 - on) * out_conductance,
+            -out_conductance * d_on,
             b_lo,
             [(out, 1.0), (gnd, -1.0)],
         );
-        let gd = 1.0 / p.rdis;
+        let discharge_conductance = 1.0 / params.rdis;
         let b_dis = v(dis) - v(gnd);
         product(
-            s,
+            stamper,
             dis,
             gnd,
-            (1.0 - on) * gd,
-            -gd * d_on,
+            (1.0 - on) * discharge_conductance,
+            -discharge_conductance * d_on,
             b_dis,
             [(dis, 1.0), (gnd, -1.0)],
         );

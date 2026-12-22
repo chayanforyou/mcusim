@@ -1,8 +1,9 @@
 "use client";
 
+import { isNetName, labelEffect } from "@/editor/labelNames";
 import { RotateCcw, RotateCw, SlidersHorizontal, Spline, SquareDashed, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { key } from "@/editor/geometry";
+import { pointKey } from "@/editor/geometry";
 import { selectedRun } from "@/editor/wireRun";
 import { NOTHING, onlyPart, type Part, type Schematic, type Selection } from "@/editor/model";
 import type { Connectivity } from "@/editor/netlist";
@@ -40,8 +41,8 @@ interface Props {
   selection: Selection;
   /** Values at the latest simulated point while running. */
   live: LiveValues | null;
-  onEdit(e: Edit): void;
-  onSelect(s: Selection): void;
+  onEdit(edit: Edit): void;
+  onSelect(selection: Selection): void;
 }
 
 /** Voltage of net `n`, or undefined if the net was not simulated. */
@@ -53,11 +54,11 @@ export function PropertiesPanel({ doc, conn, lib, selection, live, onEdit, onSel
   // Key names come from the shortcut table, so the help agrees with it on every platform.
   const keys = (...ids: Parameters<typeof keyHint>[0][]) => ids.map((id) => keyHint(id, mac)).join(" / ");
   const count = selection.parts.length + selection.wires.length + (selection.notes?.length ?? 0);
-  const note = count === 1 ? doc.notes?.find((n) => n.id === selection.notes?.[0]) : undefined;
-  const part = count === 1 ? doc.parts.find((p) => p.id === selection.parts[0]) : undefined;
+  const note = count === 1 ? doc.notes?.find((note) => note.id === selection.notes?.[0]) : undefined;
+  const part = count === 1 ? doc.parts.find((part) => part.id === selection.parts[0]) : undefined;
   // A wire is one thing however many corners it has.
   const run = selectedRun(doc, selection);
-  const wire = run && doc.wires.find((w) => w.id === run.ids[0]);
+  const wire = run && doc.wires.find((wire) => wire.id === run.ids[0]);
 
   if (count > 1 && !run) {
     return (
@@ -100,6 +101,7 @@ export function PropertiesPanel({ doc, conn, lib, selection, live, onEdit, onSel
           lib={lib}
           nets={conn.nets[part.id] ?? []}
           elements={conn.netlist.elements}
+          supply={conn.supplies[part.id]}
           live={live}
           onEdit={onEdit}
           onSelect={onSelect}
@@ -123,7 +125,7 @@ export function PropertiesPanel({ doc, conn, lib, selection, live, onEdit, onSel
     );
   }
   if (wire) {
-    const net = conn.netAt.get(key(wire.a)) ?? "–";
+    const net = conn.netAt.get(pointKey(wire.a)) ?? "–";
     const rows: [string, string][] = [["Net", net]];
     const v = live && netV(live, net);
     if (v !== undefined && v !== null) rows.push(["Voltage", formatSI(v, "V")]);
@@ -187,8 +189,18 @@ function PartEditor({
   onEdit,
   onSelect,
   elements,
-}: Omit<Props, "conn" | "selection"> & { part: Part; nets: string[]; elements: ElementSpec[] }) {
+  supply,
+}: Omit<Props, "conn" | "selection"> & {
+  part: Part;
+  nets: string[];
+  elements: ElementSpec[];
+  /** Volts a net label supplies. */
+  supply?: number;
+}) {
+  const effect = labelEffect(part.text?.trim() ?? "", supply);
   const def = PARTS[part.kind];
+  const type = part.model ?? def.types?.[0]?.name;
+  const shownParams = def.params.filter((p) => !p.types || (type !== undefined && p.types.includes(type)));
   const clock = clockInUse(part, elements);
   const results: [string, string][] = [];
   const [va, vb] = live ? nets.map((n) => netV(live, n)) : [];
@@ -211,14 +223,17 @@ function PartEditor({
       <PanelTitle icon={<SymbolIcon kind={part.kind} />}>{def.label}</PanelTitle>
       <div className="space-y-3 px-3 text-sm">
         {def.netLabel ? (
-          <TextField
-            key={part.text}
-            label="Net name"
-            value={part.text ?? ""}
-            valid={(t) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(t)}
-            hint="Letters, digits and _, not starting with a digit"
-            onCommit={(text) => onEdit({ type: "setText", id: part.id, text })}
-          />
+          <>
+            <TextField
+              key={part.text}
+              label="Net name"
+              value={part.text ?? ""}
+              valid={isNetName}
+              hint="Letters, digits and _, not starting with a digit, or a voltage: 5V, 3.3V"
+              onCommit={(text) => onEdit({ type: "setText", id: part.id, text })}
+            />
+            {effect && <p className="text-xs text-muted">{effect}</p>}
+          </>
         ) : (
           <TextField
             label="Name"
@@ -261,17 +276,17 @@ function PartEditor({
             </select>
           </FieldRow>
         )}
-        {def.params.map((d) =>
-          d.choices ? (
-            <FieldRow key={d.key} label={d.name}>
+        {shownParams.map((param) =>
+          param.choices ? (
+            <FieldRow key={param.key} label={param.name}>
               <select
-                value={part.params[d.key]}
+                value={part.params[param.key]}
                 onChange={(e) =>
-                  onEdit({ type: "setParam", id: part.id, key: d.key, value: Number(e.target.value) })
+                  onEdit({ type: "setParam", id: part.id, key: param.key, value: Number(e.target.value) })
                 }
                 className={selectClass}
               >
-                {d.choices.map((c) => (
+                {param.choices.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -280,10 +295,10 @@ function PartEditor({
             </FieldRow>
           ) : (
             <ParamField
-              key={`${d.key}:${part.params[d.key]}`}
-              def={d}
-              value={part.params[d.key]}
-              onCommit={(value) => onEdit({ type: "setParam", id: part.id, key: d.key, value })}
+              key={`${param.key}:${part.params[param.key]}`}
+              def={param}
+              value={part.params[param.key]}
+              onCommit={(value) => onEdit({ type: "setParam", id: part.id, key: param.key, value })}
             />
           ),
         )}
@@ -360,7 +375,7 @@ function ModelEditor({
   def: PartDef;
   part: Part;
   lib: ImportedLibrary | null;
-  onEdit(e: Edit): void;
+  onEdit(edit: Edit): void;
 }) {
   const family = def.family!;
   const choices = modelChoices(family, lib);
@@ -436,7 +451,7 @@ function SubcktPicker({
 }: {
   part: Part;
   lib: ImportedLibrary | null;
-  onEdit(e: Edit): void;
+  onEdit(edit: Edit): void;
 }) {
   const subs = lib?.subcircuits ?? [];
   if (subs.length === 0 && !part.model) {

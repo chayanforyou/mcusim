@@ -11,7 +11,7 @@ import {
 } from "@/editor/model";
 import { formatSI } from "@/lib/units";
 import type { ParamDef } from "@/parts/registry";
-import { BAUDS } from "@/lib/serialLink";
+import { BAUDS } from "@/lib/uart";
 import { defaultInputs, VOLT_DIVS } from "./dockSettings";
 import { ParamField } from "./PropertiesPanel";
 

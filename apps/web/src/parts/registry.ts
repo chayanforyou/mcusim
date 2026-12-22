@@ -25,9 +25,19 @@ import {
   ESP8266_PORTS,
   STM32F103C8_PACKAGE,
   STM32F103C8_PINS,
+  PY32F002A_PACKAGE,
+  PY32F002A_PINS,
+  PY32F002AL15S_PACKAGE,
+  PY32F002AL15S_PINS,
+  ch32Pins,
+  type Ch32Kind,
   boxPins,
   dipPins,
   dipX,
+  STC8G1K08A_PACKAGE,
+  STC8G1K08A_PINS,
+  STM8S003_PACKAGE,
+  STM8S003_PINS,
   packagePins,
   CHIPS,
   chipByName,
@@ -37,12 +47,14 @@ import {
 } from "./chips";
 import { darlington, opto, ssr, uln } from "./discrete";
 import { patternGen } from "./pattern";
+import { virtualTerminal } from "./virtualTerminal";
 import { max7219 } from "./max7219";
 import { supplyPins } from "./supplyPins";
 import { tft } from "./tft";
 import { rtc } from "./rtc";
 import { dcMotor, servo, solenoid, stepper } from "./motors";
 import { glcd } from "./glcd";
+import { oled } from "./oled";
 import { hub75 } from "./hub75";
 import { diac, put, scr, triac } from "./thyristors";
 import { igbt, tunnel, ujt } from "./special";
@@ -69,6 +81,8 @@ import type { Slider } from "./slider";
 const presetNames = (f: ModelFamily) => PRESETS[f].map((p) => p.name).join(" ");
 import {
   BLACK_PILL,
+  CH32V003_EVT,
+  NUCLEO_F446,
   BLUE_PILL,
   D1_MINI,
   ESP01,
@@ -139,16 +153,23 @@ export type PartKind =
   | "arduinoProMini"
   | "bluePill"
   | "blackPill"
+  | "nucleoF446"
+  | "ch32v003evt"
   | "nodemcu"
   | "esp32devkit"
   | "d1mini"
   | "esp01"
   | "esp01s"
   | "stm32f103c8"
+  | "py32f002a"
+  | "py32f002al15s"
+  | Ch32Kind
   | "esp12f"
   | "esp32wroom"
   | "atmega328p"
   | "dspic30f2010"
+  | "stc8g1k08a"
+  | "stm8s003f3p6"
   | "dspic30f4013"
   | "picmid"
   | "tlp250"
@@ -161,6 +182,7 @@ export type PartKind =
   | "uln"
   | "opto"
   | "patternGen"
+  | "virtualTerminal"
   | "max7219"
   | "tft"
   | "rtc"
@@ -168,6 +190,7 @@ export type PartKind =
   | "servo"
   | "stepper"
   | "glcd"
+  | "oled"
   | "hub75"
   | "scr"
   | "triac"
@@ -225,6 +248,8 @@ export interface ParamDef {
   max?: number;
   /** Offer these values in a list instead of a text field. */
   choices?: { value: number; label: string }[];
+  /** The types (`part.model`) that have this parameter; all when absent. */
+  types?: string[];
   /**
    * A parameter added, or whose default changed, at pin-layout `revision`
    * (storage.ts `GEOMETRY`) in a way that changes what older parts did: a
@@ -262,19 +287,21 @@ export interface PartDef {
   /** Prefix for generated ids (R1, C2, ...). */
   prefix: string;
   /** Pin offsets from the origin, before rotation (per part for subcircuits). */
-  pins: Pt[] | ((p: Part) => Pt[]);
+  pins: Pt[] | ((part: Part) => Pt[]);
   /** Pin names, in pin order (shown in the properties panel and on chip boxes). */
-  pinNames?: string[] | ((p: Part) => string[]);
+  pinNames?: string[] | ((part: Part) => string[]);
   /** A fixed list of types to pick from (`part.model`), first = default: gate types, chips. */
   types?: { name: string; title: string }[];
   /** Kinds with the same pins that the properties panel can turn the part into (itself included). */
   variants?: { kind: PartKind; title: string }[];
+  /** An instrument that only reads and drives through the app: no element in the netlist, no current. */
+  offCircuit?: boolean;
   /** Pins may be left unconnected (unused IC pins, display segments, a spare contact). */
   openPins?: boolean;
   /** Drawn as its package, with an older port-only layout kept for old files (`Part.pinout`). */
   portsLayout?: boolean;
   /** Runs a program: `part.text` holds its firmware (Intel HEX), loaded in the properties panel. */
-  firmware?: Firmware | ((p: Part) => Firmware);
+  firmware?: Firmware | ((part: Part) => Firmware);
   /** Operated on the canvas while running: pressed while held, flipped per click, or dragged. */
   interactive?: "button" | "toggle" | "slider";
   /** What a "slider" part's drag changes (default: `position`, 0 to 1); `log` drags on a log scale. */
@@ -285,7 +312,7 @@ export interface PartDef {
   /** The part takes a model of this family (`part.model`; overrides in `part.params`). */
   family?: ModelFamily;
   /** Short value shown under the symbol (default: the first parameter). */
-  summary?(p: Part): string;
+  summary?(part: Part): string;
   /** Ground ties its pin to the reference net. */
   ground?: boolean;
   /** The part references the circuit to ground itself (a board with GND pins). */
@@ -296,13 +323,13 @@ export interface PartDef {
    * Engine elements for this part, given the net name at each pin.
    * Throws (with a message for the user) if the part cannot be built.
    */
-  toElements(p: Part, nets: string[], env: BuildEnv): ElementSpec[];
+  toElements(part: Part, nets: string[], env: BuildEnv): ElementSpec[];
   /**
    * Current into each pin, from the engine's terminal currents by device id
    * (default: the device with the part's id, terminals in pin order). Values
    * past the pins are for the symbol (an LED matrix's per-LED currents).
    */
-  pinCurrents?(p: Part, devices: Record<string, number[]>): number[] | undefined;
+  pinCurrents?(part: Part, devices: Record<string, number[]>): number[] | undefined;
   /**
    * Parts read straight from their engine element (no `pinCurrents`): the
    * pins that carry the current when several pins share one net, first
@@ -341,7 +368,7 @@ const VOLTAGE_SOURCES: PartDef["variants"] = [
   { kind: "pwlVoltage", title: "PWL (points)" },
 ];
 
-const modelName = (p: Part) => p.model ?? "";
+const modelName = (part: Part) => part.model ?? "";
 
 /** Three-terminal transistors: pins [c/d, b/g, e/s], base or gate on the left. */
 const TRANSISTOR: Pt[] = [
@@ -350,7 +377,7 @@ const TRANSISTOR: Pt[] = [
   [20, 40],
 ];
 
-function bjt(kind: "npn" | "pnp", label: string): PartDef {
+function bjtPart(kind: "npn" | "pnp", label: string): PartDef {
   return {
     kind,
     label,
@@ -360,7 +387,9 @@ function bjt(kind: "npn" | "pnp", label: string): PartDef {
     params: [],
     family: kind,
     summary: modelName,
-    toElements: (p, [c, b, e], { model }) => [{ kind: "bjt", id: p.id, c, b, e, pnp: kind === "pnp", model }],
+    toElements: (part, [c, b, e], { model }) => [
+      { kind: "bjt", id: part.id, c, b, e, pnp: kind === "pnp", model },
+    ],
   };
 }
 
@@ -375,17 +404,17 @@ function mosfet(kind: "nmos" | "pmos", label: string): PartDef {
     family: kind,
     summary: modelName,
     // Discrete parts: the body is tied to the source.
-    toElements: (p, [d, g, s], { model }) => [
-      { kind: "mosfet", id: p.id, d, g, s, b: s, pmos: kind === "pmos", model },
+    toElements: (part, [d, g, s], { model }) => [
+      { kind: "mosfet", id: part.id, d, g, s, b: s, pmos: kind === "pmos", model },
     ],
-    pinCurrents: (p, dev) => {
-      const i = dev[p.id];
+    pinCurrents: (part, dev) => {
+      const i = dev[part.id];
       return i && [i[0], i[1], i[2] + i[3]];
     },
   };
 }
 
-function jfet(kind: "njf" | "pjf", label: string): PartDef {
+function jfetPart(kind: "njf" | "pjf", label: string): PartDef {
   return {
     kind,
     label,
@@ -395,8 +424,8 @@ function jfet(kind: "njf" | "pjf", label: string): PartDef {
     params: [],
     family: kind,
     summary: modelName,
-    toElements: (p, [d, g, s], { model }) => [
-      { kind: "jfet", id: p.id, d, g, s, pjf: kind === "pjf", model },
+    toElements: (part, [d, g, s], { model }) => [
+      { kind: "jfet", id: part.id, d, g, s, pjf: kind === "pjf", model },
     ],
   };
 }
@@ -420,8 +449,8 @@ function amplifier(kind: "opamp" | "comparator", label: string, prefix: string):
     params: [],
     family: kind,
     summary: modelName,
-    toElements: (p, [inp, inn, out, vcc, vee], { model }) => [
-      { kind: kind === "opamp" ? "opAmp" : "comparator", id: p.id, inp, inn, out, vcc, vee, model },
+    toElements: (part, [inp, inn, out, vcc, vee], { model }) => [
+      { kind: kind === "opamp" ? "opAmp" : "comparator", id: part.id, inp, inn, out, vcc, vee, model },
     ],
   };
 }
@@ -445,11 +474,11 @@ function controlled(
     ],
     pinNames: ["out +", "out −", "control +", "control −"],
     params: [{ key: "gain", name, unit, default: kind === "vcvs" ? 10 : 1e-3 }],
-    toElements: (p, [pos, neg, cpos, cneg]) => [
-      { kind, id: p.id, pos, neg, cpos, cneg, gain: p.params.gain },
+    toElements: (part, [pos, neg, cpos, cneg]) => [
+      { kind, id: part.id, pos, neg, cpos, cneg, gain: part.params.gain },
     ],
-    pinCurrents: (p, dev) => {
-      const i = dev[p.id];
+    pinCurrents: (part, dev) => {
+      const i = dev[part.id];
       return i && [i[0], i[1], 0, 0];
     },
   };
@@ -471,14 +500,14 @@ function behavioral(kind: "bVoltage" | "bCurrent", label: string): PartDef {
       hint: "Like 2*V(in) or V(a,b)*I(R1); functions sin, exp, tanh, min, max, if(c,a,b), ...",
       validate: (t) => (t.trim() ? null : "enter an expression"),
     },
-    summary: (p) => (p.text ?? "").slice(0, 18),
-    toElements: (p, [pos, neg]) => [
+    summary: (part) => (part.text ?? "").slice(0, 18),
+    toElements: (part, [pos, neg]) => [
       {
         kind: kind === "bVoltage" ? "behavioralVoltage" : "behavioralCurrent",
-        id: p.id,
+        id: part.id,
         pos,
         neg,
-        expr: p.text ?? "",
+        expr: part.text ?? "",
       },
     ],
   };
@@ -493,9 +522,9 @@ export function subcktPins(n: number): Pt[] {
 }
 
 /** Pin names of `p`, if the part names its pins. */
-export const pinNamesOf = (p: Part): string[] | undefined => {
-  const names = PARTS[p.kind].pinNames;
-  return typeof names === "function" ? names(p) : names;
+export const pinNamesOf = (part: Part): string[] | undefined => {
+  const names = PARTS[part.kind].pinNames;
+  return typeof names === "function" ? names(part) : names;
 };
 
 const VCC: ParamDef = { key: "vcc", name: "Supply (VCC)", unit: "V", default: 5, positive: true };
@@ -509,19 +538,19 @@ const BITS: ParamDef = {
 const VREF: ParamDef = { key: "vref", name: "Reference (full scale)", unit: "V", default: 5, positive: true };
 
 /** Digital part: one engine `logic` element, pins in the chip's order. */
-function logic(p: Part, chip: string, nets: string[], model: ModelParams): ElementSpec[] {
-  return [{ kind: "logic", id: p.id, chip, pins: nets, model: { VCC: p.params.vcc, ...model } }];
+function logic(part: Part, chip: string, nets: string[], model: ModelParams): ElementSpec[] {
+  return [{ kind: "logic", id: part.id, chip, pins: nets, model: { VCC: part.params.vcc, ...model } }];
 }
 
 /**
  * Current into each digital pin: its bridges' (output driver, and on I/O pins
  * the pull-up and the input; switch ends: none).
  */
-const bridgeCurrents = (pins: (p: Part) => ChipPin[]) => (p: Part, dev: Record<string, number[]>) =>
-  pins(p).map((q) =>
+const bridgeCurrents = (pins: (part: Part) => ChipPin[]) => (part: Part, dev: Record<string, number[]>) =>
+  pins(part).map((q) =>
     q.kind === "switch"
       ? 0
-      : ["", ":pu", ":in"].reduce((sum, s) => sum + (dev[`${p.id}:${q.name}${s}`]?.[0] ?? 0), 0),
+      : ["", ":pu", ":in"].reduce((sum, s) => sum + (dev[`${part.id}:${q.name}${s}`]?.[0] ?? 0), 0),
   );
 
 /**
@@ -532,30 +561,30 @@ const bridgeCurrents = (pins: (p: Part) => ChipPin[]) => (p: Part, dev: Record<s
  * the engine element through `power` and passive circuitry through `extras`.
  */
 function mcuBox(
-  ports: (p: Part) => ChipPin[],
-  pkg: (p: Part) => ChipPin[],
+  ports: (part: Part) => ChipPin[],
+  pkg: (part: Part) => ChipPin[],
   model: PackageModel,
-  osc?: (p: Part) => [number, number],
+  osc?: (part: Part) => [number, number],
 ): Pick<PartDef, "pins" | "pinNames" | "pinCurrents" | "openPins" | "portsLayout"> & {
-  extras: (p: Part, nets: string[], open: number[]) => ElementSpec[];
-  power: (p: Part, nets: string[], open: number[]) => { power?: PowerPins };
+  extras: (part: Part, nets: string[], open: number[]) => ElementSpec[];
+  power: (part: Part, nets: string[], open: number[]) => { power?: PowerPins };
 } {
-  const packaged = (p: Part) => p.pinout !== "ports";
-  const shown = (p: Part) => (packaged(p) ? pkg(p) : ports(p));
+  const packaged = (part: Part) => part.pinout !== "ports";
+  const shown = (part: Part) => (packaged(part) ? pkg(part) : ports(part));
   return {
     openPins: true,
     portsLayout: true,
-    pins: (p) => (packaged(p) ? dipPins(pkg(p).length, dipX(pkg(p))) : boxPins(ports(p))),
-    pinNames: (p) => shown(p).map((q) => q.name),
-    pinCurrents: (p, dev) => {
-      const engine = ports(p).map((q) => q.name);
-      const current = bridgeCurrents(ports)(p, dev);
-      const passive = packaged(p) ? packageCurrents(p, pkg(p), dev) : [];
-      return shown(p).map((q, k) => (q.nc ? (passive[k] ?? 0) : (current[engine.indexOf(q.name)] ?? 0)));
+    pins: (part) => (packaged(part) ? dipPins(pkg(part).length, dipX(pkg(part))) : boxPins(ports(part))),
+    pinNames: (part) => shown(part).map((q) => q.name),
+    pinCurrents: (part, dev) => {
+      const engine = ports(part).map((q) => q.name);
+      const current = bridgeCurrents(ports)(part, dev);
+      const passive = packaged(part) ? packageCurrents(part, pkg(part), dev) : [];
+      return shown(part).map((q, k) => (q.nc ? (passive[k] ?? 0) : (current[engine.indexOf(q.name)] ?? 0)));
     },
-    extras: (p, nets, open) => (packaged(p) ? packageElements(p, pkg(p), nets, open, model) : []),
-    power: (p, nets, open) => {
-      const power = packaged(p) ? packagePower(pkg(p), nets, open, osc?.(p)) : undefined;
+    extras: (part, nets, open) => (packaged(part) ? packageElements(part, pkg(part), nets, open, model) : []),
+    power: (part, nets, open) => {
+      const power = packaged(part) ? packagePower(pkg(part), nets, open, osc?.(part)) : undefined;
       return power ? { power } : {};
     },
   };
@@ -566,8 +595,8 @@ function mcuBox(
  * its drawn pins; open pins and pins the engine lacks are "" (not connected).
  * Supply, reset and oscillator pins of a package reach no engine pin.
  */
-function portNets(p: Part, ports: ChipPin[], nets: string[], open: number[]): string[] {
-  const names = pinNamesOf(p) ?? [];
+function portNets(part: Part, ports: ChipPin[], nets: string[], open: number[]): string[] {
+  const names = pinNamesOf(part) ?? [];
   return ports.map((q) => {
     const k = names.indexOf(q.name);
     return k < 0 || open.includes(k) ? "" : nets[k];
@@ -575,10 +604,10 @@ function portNets(p: Part, ports: ChipPin[], nets: string[], open: number[]): st
 }
 
 /** Box part for a digital chip: pins from `pins`, laid out by `boxPins`. */
-function box(pins: (p: Part) => ChipPin[]): Pick<PartDef, "pins" | "pinNames" | "pinCurrents"> {
+function portBox(pins: (part: Part) => ChipPin[]): Pick<PartDef, "pins" | "pinNames" | "pinCurrents"> {
   return {
-    pins: (p) => boxPins(pins(p)),
-    pinNames: (p) => pins(p).map((q) => q.name),
+    pins: (part) => boxPins(pins(part)),
+    pinNames: (part) => pins(part).map((q) => q.name),
     pinCurrents: bridgeCurrents(pins),
   };
 }
@@ -587,15 +616,15 @@ export const GATE_TYPES = ["nand", "and", "nor", "or", "xor", "xnor", "not", "bu
   name,
   title: name === "buf" ? "Buffer" : name === "not" ? "Inverter (NOT)" : `${name.toUpperCase()} gate`,
 }));
-const gateType = (p: Part) => p.model ?? "nand";
+const gateType = (part: Part) => part.model ?? "nand";
 /** Inputs of a gate part (one for NOT and buffer). */
-export const gateInputs = (p: Part) =>
-  ["not", "buf"].includes(gateType(p)) ? 1 : Math.min(4, Math.max(2, Math.round(p.params.inputs)));
+export const gateInputs = (part: Part) =>
+  ["not", "buf"].includes(gateType(part)) ? 1 : Math.min(4, Math.max(2, Math.round(part.params.inputs)));
 /** Gate input pin heights by input count. */
 const GATE_Y: Record<number, number[]> = { 1: [0], 2: [-20, 20], 3: [-20, 0, 20], 4: [-40, -20, 20, 40] };
 /** Chip placed when none is named: the 74HC00. */
 const DEFAULT_CHIP = "74HC00";
-const chipPins = (p: Part) => chipByName(p.model ?? DEFAULT_CHIP)?.pins ?? [];
+const chipPins = (part: Part) => chipByName(part.model ?? DEFAULT_CHIP)?.pins ?? [];
 
 /**
  * Program memory of a microcontroller part. `flash` is in bytes of HEX
@@ -625,8 +654,8 @@ const BOD: ParamDef = {
 };
 
 /** The part's firmware, checked against `fw`; undefined if none is loaded. */
-function firmwareOf(p: Part, fw: Firmware, chip: string): string | undefined {
-  const text = p.text?.trim();
+function firmwareOf(part: Part, fw: Firmware, chip: string): string | undefined {
+  const text = part.text?.trim();
   if (!text) return undefined;
   let size;
   try {
@@ -673,26 +702,26 @@ function dspic(
     prefix: "U",
     ...shape,
     params: [FCY, VDD],
-    summary: (p) => (p.text?.trim() ? label : `${label} · no program`),
-    toElements: (p, nets, { open }) => [
+    summary: (part) => (part.text?.trim() ? label : `${label} · no program`),
+    toElements: (part, nets, { open }) => [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: label,
-        pins: portNets(p, pins, nets, open),
-        model: { VDD: p.params.vcc, FCY: p.params.clock },
-        firmware: firmwareOf(p, fw, label),
-        ...power(p, nets, open),
+        pins: portNets(part, pins, nets, open),
+        model: { VDD: part.params.vcc, FCY: part.params.clock },
+        firmware: firmwareOf(part, fw, label),
+        ...power(part, nets, open),
       },
-      ...extras(p, nets, open),
+      ...extras(part, nets, open),
     ],
   };
 }
 
 /** PIC12F/16F placed when none is named. */
 export const DEFAULT_PIC = "PIC16F877A";
-export const picDevice = (p: Part): PicDevice => {
-  const name = p.model ?? DEFAULT_PIC;
+export const picDevice = (part: Part): PicDevice => {
+  const name = part.model ?? DEFAULT_PIC;
   const d = PIC_DEVICES.find((x) => x.name === name);
   if (!d) throw new Error(`unknown PIC "${name}"`);
   return d;
@@ -737,16 +766,16 @@ const {
   power: picPower,
   ...picShape
 } = mcuBox(
-  (p) => picPins(picDevice(p)),
-  (p) => picPackage(picDevice(p)),
+  (part) => picPins(picDevice(part)),
+  (part) => picPackage(picDevice(part)),
   PACKAGE_MODELS.pic,
-  (p) => oscPins(picDevice(p).package, ["OSC1", "OSC2"]),
+  (part) => oscPins(picDevice(part).package, ["OSC1", "OSC2"]),
 );
 
 /** A PIC12F/16F part (`part.model` picks the device): port pins only, in the engine's order. */
 const picmid: PartDef = {
   kind: "picmid",
-  firmware: (p) => picFlash(picDevice(p)),
+  firmware: (part) => picFlash(picDevice(part)),
   label: "PIC12F / 16F",
   prefix: "U",
   ...picShape,
@@ -755,22 +784,107 @@ const picmid: PartDef = {
     const d = PIC_DEVICES.find((x) => x.name === name)!;
     return { name, title: `${name} · ${d.package.length} pins, ${d.words / 1024}K words` };
   }),
-  summary: (p) => (p.text?.trim() ? (p.model ?? DEFAULT_PIC) : `${p.model ?? DEFAULT_PIC} · no program`),
-  toElements: (p, nets, { open }) => {
-    const d = picDevice(p);
+  summary: (part) =>
+    part.text?.trim() ? (part.model ?? DEFAULT_PIC) : `${part.model ?? DEFAULT_PIC} · no program`,
+  toElements: (part, nets, { open }) => {
+    const d = picDevice(part);
     return [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: d.name,
-        pins: portNets(p, picPins(d), nets, open),
-        model: { VDD: p.params.vcc, FOSC: p.params.clock },
-        firmware: firmwareOf(p, picFlash(d), d.name),
-        ...picPower(p, nets, open),
+        pins: portNets(part, picPins(d), nets, open),
+        model: { VDD: part.params.vcc, FOSC: part.params.clock },
+        firmware: firmwareOf(part, picFlash(d), d.name),
+        ...picPower(part, nets, open),
       },
-      ...picExtras(p, nets, open),
+      ...picExtras(part, nets, open),
     ];
   },
+};
+
+const {
+  extras: stc8Extras,
+  power: stc8Power,
+  ...stc8Shape
+} = mcuBox(
+  () => STC8G1K08A_PINS,
+  () => STC8G1K08A_PACKAGE,
+  PACKAGE_MODELS.stc8,
+);
+/** Program memory (8 KB; the EEPROM is separate). */
+const FW_STC8: Firmware = { flash: 8 * 1024 };
+const HSE: ParamDef = { key: "clock", name: "Crystal (HSE)", unit: "Hz", default: 8e6, positive: true };
+/** The clock the programmer sets (STC-ISP "IRC frequency", the Arduino core's Clock menu). */
+const SYSCLK: ParamDef = {
+  key: "clock",
+  name: "System clock (SYSclk)",
+  unit: "Hz",
+  default: 11.0592e6,
+  positive: true,
+};
+
+/** STC8G1K08A: an 8051 with one clock per cycle in 8 pins. */
+const stc8g1k08a: PartDef = {
+  kind: "stc8g1k08a",
+  firmware: FW_STC8,
+  label: "STC8G1K08A",
+  prefix: "U",
+  ...stc8Shape,
+  params: [SYSCLK, VCC],
+  summary: (part) => (part.text?.trim() ? "STC8G1K08A" : "STC8G1K08A · no program"),
+  toElements: (part, nets, { open }) => [
+    {
+      kind: "logic",
+      id: part.id,
+      chip: "STC8G1K08A",
+      pins: portNets(part, STC8G1K08A_PINS, nets, open),
+      model: { VCC: part.params.vcc, FOSC: part.params.clock },
+      firmware: firmwareOf(part, FW_STC8, "STC8G1K08A"),
+      ...stc8Power(part, nets, open),
+    },
+    ...stc8Extras(part, nets, open),
+  ],
+};
+
+const {
+  extras: stm8Extras,
+  power: stm8Power,
+  ...stm8Shape
+} = mcuBox(
+  () => STM8S003_PINS,
+  () => STM8S003_PACKAGE,
+  PACKAGE_MODELS.stm8,
+  () => oscPins(functionsOf(STM8S003_PACKAGE), ["OSCIN", "OSCOUT"]),
+);
+/** Program memory from 0x8000 (8 KB); a HEX file may also set the EEPROM and the option bytes below it. */
+const FW_STM8: Firmware = { flash: 8 * 1024, memStart: 0x8000 };
+
+/**
+ * STM8S003F3P6: runs from its 16 MHz oscillator unless the program chooses
+ * the crystal. PB4 and PB5 are true open-drain pins and may go above VDD.
+ */
+const stm8s003f3p6: PartDef = {
+  kind: "stm8s003f3p6",
+  firmware: FW_STM8,
+  label: "STM8S003F3P6",
+  prefix: "U",
+  ...stm8Shape,
+  params: [{ ...HSE, default: 16e6 }, VCC],
+  summary: (part) => (part.text?.trim() ? "STM8S003F3P6" : "STM8S003F3P6 · no program"),
+  toElements: (part, nets, { open }) => [
+    {
+      kind: "logic",
+      id: part.id,
+      chip: "STM8S003F3P6",
+      pins: portNets(part, STM8S003_PINS, nets, open),
+      model: { VDD: part.params.vcc, HSE: part.params.clock },
+      firmware: firmwareOf(part, FW_STM8, "STM8S003F3P6"),
+      tolerant: STM8S003_PINS.map(({ name }) => /^PB[45]$/.test(name)),
+      ...stm8Power(part, nets, open),
+    },
+    ...stm8Extras(part, nets, open),
+  ],
 };
 
 /** TLP250 pins: LED anode/cathode in, VCC / VO / GND out (DIP-8 pins 2, 3, 8, 6+7, 5; Toshiba TLP250 datasheet 2007-10-01). */
@@ -798,28 +912,34 @@ const tlp250: PartDef = {
   pinNames: TLP250_PINS.map((q) => q.name),
   params: [],
   summary: () => "TLP250",
-  toElements: (p, [a, k, vcc, vo, gnd]) => {
-    const n = (s: string) => `${p.id}_${s}`;
+  toElements: (part, [a, k, vcc, vo, gnd]) => {
+    const n = (s: string) => `${part.id}_${s}`;
     const on = `limit((V(${n("xd")}, ${gnd}) - 0.3) / 0.4, 0, 1)`;
     return [
-      { kind: "diode", id: `${p.id}:LED`, anode: a, cathode: n("k"), model: { IS: 2.3e-17, N: 1.8, RS: 2 } },
+      {
+        kind: "diode",
+        id: `${part.id}:LED`,
+        anode: a,
+        cathode: n("k"),
+        model: { IS: 2.3e-17, N: 1.8, RS: 2 },
+      },
       { kind: "voltageSource", id: n("IF"), pos: n("k"), neg: k, volts: 0 },
       {
         kind: "behavioralVoltage",
-        id: `${p.id}:X`,
+        id: `${part.id}:X`,
         pos: n("x"),
         neg: gnd,
         expr: `0.5 + 0.5 * tanh((I(${n("IF")}) - 1.2m) / 0.2m)`,
       },
-      { kind: "resistor", id: `${p.id}:RD`, a: n("x"), b: n("xd"), ohms: 1e3 },
-      { kind: "capacitor", id: `${p.id}:CD`, a: n("xd"), b: gnd, farads: 220e-12 },
-      ...pushPull(`${p.id}:O`, vo, vcc, gnd, on, 8),
-      { kind: "resistor", id: `${p.id}:RQ`, a: vcc, b: gnd, ohms: 1.4e3 },
+      { kind: "resistor", id: `${part.id}:RD`, a: n("x"), b: n("xd"), ohms: 1e3 },
+      { kind: "capacitor", id: `${part.id}:CD`, a: n("xd"), b: gnd, farads: 220e-12 },
+      ...pushPull(`${part.id}:O`, vo, vcc, gnd, on, 8),
+      { kind: "resistor", id: `${part.id}:RQ`, a: vcc, b: gnd, ohms: 1.4e3 },
     ];
   },
   // A 0, K 1, VCC 2, VO 3, GND 4. The LED current leaves through K (via the 0 V sense source).
-  pinCurrents: (p, dev) => {
-    const i = tlp250Pins(p, dev);
+  pinCurrents: (part, dev) => {
+    const i = tlp250Pins(part, dev);
     i[1] = -i[0];
     return i;
   },
@@ -854,35 +974,42 @@ const lcd: PartDef = {
   pinNames: LCD_PINS,
   params: [{ ...VDD, name: "Logic supply (VDD)" }],
   types: LCD_TYPES.map(({ name, title }) => ({ name, title: `${name} · ${title}` })),
-  summary: (p) => `${lcdSize(p).name} LCD`,
+  summary: (part) => `${lcdSize(part).name} LCD`,
   // Only the backlight current is shown (into A, out of K).
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:BL`]?.[0] ?? 0;
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:BL`]?.[0] ?? 0;
     return LCD_PINS.map((_, k) => (k === 14 ? i : k === 15 ? -i : 0));
   },
-  toElements: (p, nets, { open }) => {
+  toElements: (part, nets, { open }) => {
     const n = (k: number) => (open.includes(k) ? "" : nets[k]);
-    const { cols, rows } = lcdSize(p);
+    const { cols, rows } = lcdSize(part);
     const out: ElementSpec[] = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: "HD44780",
         pins: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(n),
-        model: { VDD: p.params.vcc, COLS: cols, ROWS: rows },
+        model: { VDD: part.params.vcc, COLS: cols, ROWS: rows },
         power: supplyPins(n(1), n(0)),
       },
     ];
     if (n(0) && n(1))
-      out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: n(1), b: n(0), ohms: p.params.vcc / 1.5e-3 });
-    if (n(0) && n(2)) out.push({ kind: "resistor", id: `${p.id}:Rcontrast`, a: n(2), b: n(0), ohms: 10e3 });
+      out.push({
+        kind: "resistor",
+        id: `${part.id}:Rsupply`,
+        a: n(1),
+        b: n(0),
+        ohms: part.params.vcc / 1.5e-3,
+      });
+    if (n(0) && n(2))
+      out.push({ kind: "resistor", id: `${part.id}:Rcontrast`, a: n(2), b: n(0), ohms: 10e3 });
     if (n(14) && n(15)) {
       out.push(
-        { kind: "resistor", id: `${p.id}:Rbacklight`, a: n(14), b: `${p.id}:bl`, ohms: 100 },
+        { kind: "resistor", id: `${part.id}:Rbacklight`, a: n(14), b: `${part.id}:bl`, ohms: 100 },
         {
           kind: "diode",
-          id: `${p.id}:BL`,
-          anode: `${p.id}:bl`,
+          id: `${part.id}:BL`,
+          anode: `${part.id}:bl`,
           cathode: n(15),
           model: { IS: 1.21e-21, N: 2.5, RS: 12, CJO: 20e-12 },
         },
@@ -893,18 +1020,22 @@ const lcd: PartDef = {
 };
 
 /** The firmware limits of part `p`'s definition. */
-export const firmwareInfo = (def: PartDef, p: Part): Firmware | undefined =>
-  typeof def.firmware === "function" ? def.firmware(p) : def.firmware;
+export const firmwareInfo = (def: PartDef, part: Part): Firmware | undefined =>
+  typeof def.firmware === "function" ? def.firmware(part) : def.firmware;
 
 /** An ATmega328P with `pins` in the engine's order (`ATMEGA328P_PINS`; "" = not connected). */
-function atmega(p: Part, pins: string[], chip = "atmega328p", power?: PowerPins): ElementSpec {
+function atmega(part: Part, pins: string[], chip = "atmega328p", power?: PowerPins): ElementSpec {
   return {
     kind: "logic",
-    id: p.id,
+    id: part.id,
     chip,
     pins,
-    model: { VCC: p.params.vcc, CLOCK: p.params.clock, ...(p.params.bod ? { BOD: p.params.bod } : {}) },
-    firmware: firmwareOf(p, FW_328P, "ATmega328P"),
+    model: {
+      VCC: part.params.vcc,
+      CLOCK: part.params.clock,
+      ...(part.params.bod ? { BOD: part.params.bod } : {}),
+    },
+    firmware: firmwareOf(part, FW_328P, "ATmega328P"),
     ...(power ? { power } : {}),
   };
 }
@@ -958,6 +1089,10 @@ const boardLed = (id: string, a: string, b: string, volts: number): ElementSpec 
  *   MiniF4x1Cx_V31 schematic), so only the STM32F401's own NRST pull-up:
  *   RPU 30/40/50 kΩ min/typ/max (DS9716 Rev 11, Table 57); 40 kΩ is used.
  *   (The Blue Pill's F103 has one too, in parallel with R2; not modelled.)
+ * - Nucleo-F446RE: the STM32F446's own NRST pull-up, 40 kΩ typ (assumed
+ *   the only one).
+ * - CH32V003 EVT: S1 and C11 0.1 µF (not modelled) but no resistor on NRST
+ *   (WCH's schematic CH32V003F4P6-R0-1v1): the chip's own 45 kΩ.
  * - ESP32 DevKit V1 (DOIT, no published schematic): assumed as Espressif's
  *   DevKitC V4, R11 10 kΩ and C9 0.1 µF on EN (esp32_devkitc_v4-sch); the
  *   capacitor is not modelled.
@@ -970,26 +1105,28 @@ const BOARD_PULL_UPS: Partial<Record<PartKind, { reset: number; enable?: number 
   arduinoProMini: { reset: 10e3 },
   bluePill: { reset: 10e3 },
   blackPill: { reset: 40e3 },
+  nucleoF446: { reset: 40e3 },
+  ch32v003evt: { reset: 45e3 },
   nodemcu: { reset: 12e3, enable: 12e3 },
   d1mini: { reset: 12e3, enable: 12e3 },
 };
-const boardPullUps = (p: Part) => BOARD_PULL_UPS[p.kind] ?? { reset: 10e3, enable: 10e3 };
+const boardPullUps = (part: Part) => BOARD_PULL_UPS[part.kind] ?? { reset: 10e3, enable: 10e3 };
 
 /**
  * A board's wired reset header `net`: the chip's reset input (the logic
  * element's `power`), pulled up to `rail` on the board.
  */
-const boardReset = (p: Part, net: string, rail: string): ElementSpec => ({
+const boardReset = (part: Part, net: string, rail: string): ElementSpec => ({
   kind: "resistor",
-  id: `${p.id}:RRST`,
+  id: `${part.id}:RRST`,
   a: rail,
   b: net,
-  ohms: boardPullUps(p).reset,
+  ohms: boardPullUps(part).reset,
 });
 
 /** Current into a board's reset header: its pull-up's and the chip's reset input's. */
-const boardResetCurrent = (p: Part, dev: Record<string, number[]>) =>
-  (dev[`${p.id}:RRST`]?.[1] ?? 0) + (dev[`${p.id}:RESET`]?.[0] ?? 0);
+const boardResetCurrent = (part: Part, dev: Record<string, number[]>) =>
+  (dev[`${part.id}:RRST`]?.[1] ?? 0) + (dev[`${part.id}:RESET`]?.[0] ?? 0);
 
 /**
  * An ATmega328P board: header pins wired to the MCU, the supply rail (5V or
@@ -1019,8 +1156,8 @@ function arduinoBoard(
     pins: board.pins.map((q) => q.at),
     pinNames: board.pins.map((q) => q.name),
     params: [MCU_CLOCK, { ...VCC, name: "Supply (5V pin)" }],
-    summary: (p) => (p.text?.trim() ? "ATmega328P" : "no program"),
-    toElements: (p, nets, { open }) => {
+    summary: (part) => (part.text?.trim() ? "ATmega328P" : "no program"),
+    toElements: (part, nets, { open }) => {
       const out: ElementSpec[] = [];
       // First connected pin per signal; the others are tied to it.
       const first = new Map<string, string>();
@@ -1033,7 +1170,7 @@ function arduinoBoard(
         else if (f !== n) ties.push([n, f]);
       });
       // D13 always reaches the on-board LED.
-      if (!first.has("D13")) first.set("D13", `${p.id}:D13`);
+      if (!first.has("D13")) first.set("D13", `${part.id}:D13`);
       const pins = MCU_PIN_NAMES.slice(0, board.chip === "atmega328p" ? 23 : 25).map(() => "");
       for (const [s, n] of first) {
         const k = mcuPin(s);
@@ -1041,21 +1178,21 @@ function arduinoBoard(
       }
       const reset = first.get("RESET");
       // The reset pull-up needs the 5V rail even when its pin is open.
-      if (reset !== undefined && !first.has("VCC")) first.set("VCC", `${p.id}:5Vn`);
-      out.push(atmega(p, pins, board.chip, reset === undefined ? undefined : { reset }));
-      if (reset !== undefined) out.push(boardReset(p, reset, first.get("VCC")!));
+      if (reset !== undefined && !first.has("VCC")) first.set("VCC", `${part.id}:5Vn`);
+      out.push(atmega(part, pins, board.chip, reset === undefined ? undefined : { reset }));
+      if (reset !== undefined) out.push(boardReset(part, reset, first.get("VCC")!));
       const d13 = first.get("D13")!;
       if (buffered) {
-        const [pos, id] = [`${p.id}:L`, `${p.id}:LB`];
+        const [pos, id] = [`${part.id}:L`, `${part.id}:LB`];
         out.push({ kind: "vcvs", id, pos, neg: "0", cpos: d13, cneg: "0", gain: 1 });
-        out.push(boardLed(`${p.id}:L`, pos, "0", p.params.vcc));
-      } else out.push(boardLed(`${p.id}:L`, d13, "0", p.params.vcc));
+        out.push(boardLed(`${part.id}:L`, pos, "0", part.params.vcc));
+      } else out.push(boardLed(`${part.id}:L`, d13, "0", part.params.vcc));
       const rail = (s: string, id: string, volts: number) => {
         const n = first.get(s);
         if (n !== undefined)
-          out.push({ kind: "voltageSource", id: `${p.id}:${id}`, pos: n, neg: "0", volts });
+          out.push({ kind: "voltageSource", id: `${part.id}:${id}`, pos: n, neg: "0", volts });
       };
-      rail("VCC", "5V", p.params.vcc);
+      rail("VCC", "5V", part.params.vcc);
       rail("3V3", "3V3", 3.3);
       // GND pins are the circuit's ground: tie them to it if not drawn so.
       const gnd = first.get("GND");
@@ -1063,30 +1200,30 @@ function arduinoBoard(
         (n): n is string => n !== undefined && !isGroundNet(n),
       );
       [...new Set(grounds)].forEach((n, k) =>
-        out.push({ kind: "voltageSource", id: `${p.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
+        out.push({ kind: "voltageSource", id: `${part.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
       );
       ties
         .filter(([, f]) => f !== gnd)
         .forEach(([n, f], k) =>
-          out.push({ kind: "voltageSource", id: `${p.id}:J${k}`, pos: n, neg: f, volts: 0 }),
+          out.push({ kind: "voltageSource", id: `${part.id}:J${k}`, pos: n, neg: f, volts: 0 }),
         );
       return out;
     },
-    pinCurrents: (p, dev) => {
+    pinCurrents: (part, dev) => {
       const seen = new Set<string>();
       const pins = board.pins.map((q) => {
         // A signal's current shows on the first pin listed for it.
         if (seen.has(q.signal)) return 0;
         seen.add(q.signal);
         const k = mcuPin(q.signal);
-        if (k !== null) return dev[`${p.id}:${MCU_PIN_NAMES[k]}`]?.[0] ?? 0;
-        if (q.signal === "VCC") return -(dev[`${p.id}:5V`]?.[0] ?? 0);
-        if (q.signal === "3V3") return -(dev[`${p.id}:3V3`]?.[0] ?? 0);
-        if (q.signal === "RESET") return boardResetCurrent(p, dev);
+        if (k !== null) return dev[`${part.id}:${MCU_PIN_NAMES[k]}`]?.[0] ?? 0;
+        if (q.signal === "VCC") return -(dev[`${part.id}:5V`]?.[0] ?? 0);
+        if (q.signal === "3V3") return -(dev[`${part.id}:3V3`]?.[0] ?? 0);
+        if (q.signal === "RESET") return boardResetCurrent(part, dev);
         return 0;
       });
       // Past the pins: the on-board LED's current.
-      return [...pins, dev[`${p.id}:L`]?.[0] ?? 0];
+      return [...pins, dev[`${part.id}:L`]?.[0] ?? 0];
     },
   };
 }
@@ -1097,9 +1234,15 @@ const isGroundNet = (n: string) => n === "0" || n.toLowerCase() === "gnd";
  * PB2–PB4 and PB6–PB15 (DS5319 Rev 20, Table 5, LQFP48 column; OSC_IN/OSC_OUT,
  * remappable to PD0/PD1, are listed without FT). STM32F401: every I/O of the
  * 48-pin package is FT (DS9716 Rev 11, Table 8), except in analog mode,
- * which is not modelled.
+ * which is not modelled. STM32F446: as well, but for PA4 and PA5 (TTa,
+ * DS10693 Rev 11, Table 10). PY32F002A: no pin is 5 V tolerant (VCC itself may be
+ * 1.7–5.5 V; input voltage at most VCC + 0.3 V, datasheet Rev 0.2 table 5-1).
+ * CH32V003: PC1, PC2, PC5 and PC6 are FT (datasheet V1.8, table 2-1).
  */
 export function stm32Tolerant(chip: string, name: string): boolean {
+  if (/^CH32/i.test(chip)) return /^PC[1256]$/.test(name);
+  if (/^PY32/i.test(chip)) return false;
+  if (/^STM32F446/i.test(chip)) return !/^PA[45]$/.test(name);
   if (!/^STM32F103/i.test(chip)) return true;
   const m = /^P([AB])(\d+)$/.exec(name);
   if (!m) return false;
@@ -1116,29 +1259,54 @@ const STM32_VDD: ParamDef = {
   default: 3.3,
   positive: true,
 };
-const HSE: ParamDef = { key: "clock", name: "Crystal (HSE)", unit: "Hz", default: 8e6, positive: true };
 
 /**
  * The STM32 `logic` element, shared by the boards and the bare chip: `pins`
  * are the nets of the engine's pins (`stm32PinNames` order), 5 V tolerant
  * where the chip's pin is FT (`stm32Tolerant`).
  */
-const stm32Logic = (p: Part, chip: string, fw: Firmware, pins: string[], power?: PowerPins): ElementSpec => ({
+const stm32Logic = (
+  part: Part,
+  chip: string,
+  fw: Firmware,
+  pins: string[],
+  power?: PowerPins,
+): ElementSpec => ({
   kind: "logic",
-  id: p.id,
+  id: part.id,
   chip,
   pins,
-  model: { VDD: p.params.vcc, HSE: p.params.clock },
-  firmware: firmwareOf(p, fw, chip),
+  model: { VDD: part.params.vcc, HSE: part.params.clock },
+  firmware: firmwareOf(part, fw, chip),
   ...(power ? { power } : {}),
   tolerant: stm32PinNames(chip).map((s) => stm32Tolerant(chip, s)),
 });
-const stm32Summary = (chip: string) => (p: Part) => (p.text?.trim() ? chip : `${chip} · no program`);
+const stm32Summary = (chip: string) => (part: Part) => (part.text?.trim() ? chip : `${chip} · no program`);
+
+/** What an STM32 (or CH32) board has on its pins: LEDs, and pins held High by a resistor (Ω). */
+interface OnBoard {
+  /** The signals its LEDs hang on. */
+  leds: string[];
+  /** The LEDs go to ground (lit when High) rather than to 3.3 V. */
+  toGround?: boolean;
+  pullUps?: Record<string, number>;
+  /** Where its programs are linked, if not at 0x08000000. */
+  memStart?: number;
+}
+const PILL_PARTS: OnBoard = { leds: ["PC13"] };
+/** CH32V003 EVT: two LEDs with 1 kΩ from VCC to their own header pins, wired to nothing else. */
+const EVT_PARTS: OnBoard = { leds: ["LED1", "LED2"], memStart: 0 };
+/**
+ * Nucleo-64: green LD2 on D13 to ground (UM1724 §7.6), and the pull-up of
+ * the USER button B1 on PC13 (§7.7; 4.7 kΩ recalled, not read), which is
+ * never pressed here.
+ */
+const NUCLEO_PARTS: OnBoard = { leds: ["PA5"], toGround: true, pullUps: { PC13: 4.7e3 } };
 
 /**
  * An STM32 board: header pins wired to the MCU, 3.3 V on the 3.3 pins (the
- * VDD parameter), 5 V on the 5V pins (USB power), the on-board PC13 LED
- * (to 3.3 V through 1 kΩ, assumed), GND pins on the circuit's ground. Pins
+ * VDD parameter), 5 V on the 5V pins (USB power), what the board itself has
+ * on its pins (`OnBoard`; LEDs through 1 kΩ, assumed), GND pins on the circuit's ground. Pins
  * carrying the same signal are joined. A wired RESET (NRST) resets the MCU,
  * with the board's pull-up to 3.3 V (`BOARD_PULL_UPS`). VBAT is not modelled.
  */
@@ -1149,10 +1317,12 @@ function stm32Board(
   board: Board,
   hse: number,
   flashKb: number,
+  own: OnBoard = PILL_PARTS,
 ): PartDef {
   const signals = board.pins.map((q) => q.signal);
   const engine = stm32PinNames(board.chip);
-  const fw = stm32Flash(flashKb);
+  const fw = { ...stm32Flash(flashKb), ...(own.memStart === undefined ? {} : { memStart: own.memStart }) };
+  const ledId = (part: Part, k: number) => `${part.id}:L${k || ""}`;
   return {
     kind,
     openPins: true,
@@ -1164,67 +1334,76 @@ function stm32Board(
     pinNames: board.pins.map((q) => q.name),
     params: [{ ...HSE, default: hse }, STM32_VDD],
     summary: stm32Summary(board.chip),
-    toElements: (p, nets, { open }) => {
+    toElements: (part, nets, { open }) => {
       const out: ElementSpec[] = [];
       const first = new Map<string, string>();
       const ties: [string, string][] = [];
       signals.forEach((s, k) => {
-        if (open.includes(k) || s === "VBAT") return;
+        if (open.includes(k) || ["VBAT", "VIN", "NC"].includes(s)) return;
         const n = nets[k];
         const f = first.get(s);
         if (f === undefined) first.set(s, n);
         else if (f !== n) ties.push([n, f]);
       });
-      // PC13 and the 3.3 V rail always reach the on-board LED.
-      if (!first.has("PC13")) first.set("PC13", `${p.id}:PC13`);
-      if (!first.has("3V3")) first.set("3V3", `${p.id}:3V3n`);
+      // The board's own parts always reach their pins and the 3.3 V rail.
+      for (const s of [...own.leds, ...Object.keys(own.pullUps ?? {})])
+        if (!first.has(s)) first.set(s, `${part.id}:${s}`);
+      if (!first.has("3V3")) first.set("3V3", `${part.id}:3V3n`);
       const reset = first.get("RESET");
       out.push(
         stm32Logic(
-          p,
+          part,
           board.chip,
           fw,
           engine.map((s) => first.get(s) ?? ""),
           reset === undefined ? undefined : { reset },
         ),
       );
-      if (reset !== undefined) out.push(boardReset(p, reset, first.get("3V3")!));
-      out.push(boardLed(`${p.id}:L`, first.get("3V3")!, first.get("PC13")!, p.params.vcc), {
+      if (reset !== undefined) out.push(boardReset(part, reset, first.get("3V3")!));
+      for (const [s, ohms] of Object.entries(own.pullUps ?? {}))
+        out.push({ kind: "resistor", id: `${part.id}:R${s}`, a: first.get("3V3")!, b: first.get(s)!, ohms });
+      own.leds.forEach((s, k) => {
+        const [from, to] = own.toGround ? [first.get(s)!, "0"] : [first.get("3V3")!, first.get(s)!];
+        out.push(boardLed(ledId(part, k), from, to, part.params.vcc));
+      });
+      out.push({
         kind: "voltageSource",
-        id: `${p.id}:3V3`,
+        id: `${part.id}:3V3`,
         pos: first.get("3V3")!,
         neg: "0",
-        volts: p.params.vcc,
+        volts: part.params.vcc,
       });
       const usb = first.get("5V");
       if (usb !== undefined)
-        out.push({ kind: "voltageSource", id: `${p.id}:5V`, pos: usb, neg: "0", volts: 5 });
+        out.push({ kind: "voltageSource", id: `${part.id}:5V`, pos: usb, neg: "0", volts: 5 });
       const gnd = first.get("GND");
       const grounds = [gnd, ...ties.filter(([, f]) => f === gnd).map(([n]) => n)].filter(
         (n): n is string => n !== undefined && !isGroundNet(n),
       );
       [...new Set(grounds)].forEach((n, k) =>
-        out.push({ kind: "voltageSource", id: `${p.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
+        out.push({ kind: "voltageSource", id: `${part.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
       );
       ties
         .filter(([, f]) => f !== gnd)
         .forEach(([n, f], k) =>
-          out.push({ kind: "voltageSource", id: `${p.id}:J${k}`, pos: n, neg: f, volts: 0 }),
+          out.push({ kind: "voltageSource", id: `${part.id}:J${k}`, pos: n, neg: f, volts: 0 }),
         );
       return out;
     },
-    pinCurrents: (p, dev) => {
+    pinCurrents: (part, dev) => {
+      const lit = (k: number) => dev[ledId(part, k)]?.[0] ?? 0;
       const seen = new Set<string>();
       const pins = board.pins.map((q) => {
         if (seen.has(q.signal)) return 0;
         seen.add(q.signal);
-        if (engine.includes(q.signal)) return dev[`${p.id}:${q.signal}`]?.[0] ?? 0;
-        if (q.signal === "3V3") return -(dev[`${p.id}:3V3`]?.[0] ?? 0);
-        if (q.signal === "5V") return -(dev[`${p.id}:5V`]?.[0] ?? 0);
-        if (q.signal === "RESET") return boardResetCurrent(p, dev);
-        return 0;
+        if (engine.includes(q.signal)) return dev[`${part.id}:${q.signal}`]?.[0] ?? 0;
+        if (q.signal === "3V3") return -(dev[`${part.id}:3V3`]?.[0] ?? 0);
+        if (q.signal === "5V") return -(dev[`${part.id}:5V`]?.[0] ?? 0);
+        if (q.signal === "RESET") return boardResetCurrent(part, dev);
+        const led = own.leds.indexOf(q.signal);
+        return led < 0 ? 0 : -lit(led);
       });
-      return [...pins, dev[`${p.id}:L`]?.[0] ?? 0];
+      return [...pins, ...own.leds.map((_, k) => lit(k))];
     },
   };
 }
@@ -1244,16 +1423,16 @@ const ESP8266_CHIP: EspChip = { chip: "ESP8266", pins: ESP8266_PINS, pullDowns: 
 const ESP32_CHIP: EspChip = { chip: "ESP32", pins: ESP32_PINS, pullDowns: [], ledsToGround: true };
 
 /** The ESP8266 / ESP32 `logic` element, shared by the boards and the modules: `pins` in `c.pins` order. */
-const espLogic = (p: Part, c: EspChip, pins: string[], power?: PowerPins): ElementSpec => ({
+const espLogic = (part: Part, c: EspChip, pins: string[], power?: PowerPins): ElementSpec => ({
   kind: "logic",
-  id: p.id,
+  id: part.id,
   chip: c.chip,
   pins,
-  model: { VDD: p.params.vcc },
-  firmware: firmwareOf(p, ESP_FLASH, c.chip),
+  model: { VDD: part.params.vcc },
+  firmware: firmwareOf(part, ESP_FLASH, c.chip),
   ...(power ? { power } : {}),
 });
-const espSummary = (c: EspChip) => (p: Part) => (p.text?.trim() ? c.chip : `${c.chip} · no program`);
+const espSummary = (c: EspChip) => (part: Part) => (part.text?.trim() ? c.chip : `${c.chip} · no program`);
 
 /**
  * An ESP8266 or ESP32 board: header pins wired to the chip's GPIOs, 3.3 V on
@@ -1298,7 +1477,7 @@ function espBoard(
     pinNames: board.pins.map((q) => q.name),
     params: [STM32_VDD],
     summary: espSummary(c),
-    toElements: (p, nets, { open }) => {
+    toElements: (part, nets, { open }) => {
       const out: ElementSpec[] = [];
       const first = new Map<string, string>();
       const ties: [string, string][] = [];
@@ -1310,28 +1489,28 @@ function espBoard(
         else if (f !== n) ties.push([n, f]);
       });
       const net = (s: string) => {
-        if (!first.has(s)) first.set(s, `${p.id}:${s}`);
+        if (!first.has(s)) first.set(s, `${part.id}:${s}`);
         return first.get(s)!;
       };
       const v33 = net("3V3");
       const gpio = (k: number) => net(`GPIO${k}`);
       signals.forEach((s, k) => {
         if (aliased.has(s) && !open.includes(k))
-          out.push({ kind: "voltageSource", id: `${p.id}:T${k}`, pos: nets[k], neg: net(s), volts: 0 });
+          out.push({ kind: "voltageSource", id: `${part.id}:T${k}`, pos: nets[k], neg: net(s), volts: 0 });
       });
       // Strapping resistors and LEDs reach their pins even when unwired.
       [...pullUps, ...c.pullDowns, ...leds].forEach(gpio);
-      const tout = `${p.id}:TOUT`;
+      const tout = `${part.id}:TOUT`;
       const reset = first.get(resetSignal);
       const enable = enableSignal === undefined ? undefined : first.get(enableSignal);
       if (divider)
         out.push(
-          { kind: "resistor", id: `${p.id}:RA0`, a: net("A0"), b: tout, ohms: 220e3 },
-          { kind: "resistor", id: `${p.id}:RA1`, a: tout, b: "0", ohms: 100e3 },
+          { kind: "resistor", id: `${part.id}:RA0`, a: net("A0"), b: tout, ohms: 220e3 },
+          { kind: "resistor", id: `${part.id}:RA1`, a: tout, b: "0", ohms: 100e3 },
         );
       out.push(
         espLogic(
-          p,
+          part,
           c,
           c.pins.map((s) => (s === "A0" ? (divider ? tout : "") : (first.get(s) ?? ""))),
           reset === undefined && enable === undefined
@@ -1342,22 +1521,22 @@ function espBoard(
               },
         ),
       );
-      if (reset !== undefined) out.push(boardReset(p, reset, v33));
-      const ren = boardPullUps(p).enable ?? 0;
+      if (reset !== undefined) out.push(boardReset(part, reset, v33));
+      const ren = boardPullUps(part).enable ?? 0;
       if (enable !== undefined && ren > 0)
-        out.push({ kind: "resistor", id: `${p.id}:REN`, a: v33, b: enable, ohms: ren });
+        out.push({ kind: "resistor", id: `${part.id}:REN`, a: v33, b: enable, ohms: ren });
       out.push(
-        { kind: "voltageSource", id: `${p.id}:3V3`, pos: v33, neg: "0", volts: p.params.vcc },
+        { kind: "voltageSource", id: `${part.id}:3V3`, pos: v33, neg: "0", volts: part.params.vcc },
         ...pullUps.map((k): ElementSpec => ({
           kind: "resistor",
-          id: `${p.id}:R${k}`,
+          id: `${part.id}:R${k}`,
           a: v33,
           b: gpio(k),
           ohms: 10e3,
         })),
         ...c.pullDowns.map((k): ElementSpec => ({
           kind: "resistor",
-          id: `${p.id}:R${k}`,
+          id: `${part.id}:R${k}`,
           a: gpio(k),
           b: "0",
           ohms: 10e3,
@@ -1365,41 +1544,41 @@ function espBoard(
       );
       leds.forEach((k) => {
         const [a, b] = c.ledsToGround ? [gpio(k), "0"] : [v33, gpio(k)];
-        out.push(boardLed(`${p.id}:L${k}`, a, b, p.params.vcc));
+        out.push(boardLed(`${part.id}:L${k}`, a, b, part.params.vcc));
       });
       const usb = first.get("5V");
       if (usb !== undefined)
-        out.push({ kind: "voltageSource", id: `${p.id}:5V`, pos: usb, neg: "0", volts: 5 });
+        out.push({ kind: "voltageSource", id: `${part.id}:5V`, pos: usb, neg: "0", volts: 5 });
       const gnd = first.get("GND");
       const grounds = [gnd, ...ties.filter(([, f]) => f === gnd).map(([n]) => n)].filter(
         (n): n is string => n !== undefined && !isGroundNet(n),
       );
       [...new Set(grounds)].forEach((n, k) =>
-        out.push({ kind: "voltageSource", id: `${p.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
+        out.push({ kind: "voltageSource", id: `${part.id}:GND${k}`, pos: n, neg: "0", volts: 0 }),
       );
       ties
         .filter(([, f]) => f !== gnd)
         .forEach(([n, f], k) =>
-          out.push({ kind: "voltageSource", id: `${p.id}:J${k}`, pos: n, neg: f, volts: 0 }),
+          out.push({ kind: "voltageSource", id: `${part.id}:J${k}`, pos: n, neg: f, volts: 0 }),
         );
       return out;
     },
-    pinCurrents: (p, dev) => {
+    pinCurrents: (part, dev) => {
       const seen = new Set<string>();
       const pins = board.pins.map((q, k) => {
-        if (aliased.has(q.signal)) return dev[`${p.id}:T${k}`]?.[0] ?? 0;
+        if (aliased.has(q.signal)) return dev[`${part.id}:T${k}`]?.[0] ?? 0;
         if (seen.has(q.signal)) return 0;
         seen.add(q.signal);
-        if (q.signal.startsWith("GPIO")) return dev[`${p.id}:${q.signal}`]?.[0] ?? 0;
-        if (q.signal === "3V3") return -(dev[`${p.id}:3V3`]?.[0] ?? 0);
-        if (q.signal === "5V") return -(dev[`${p.id}:5V`]?.[0] ?? 0);
-        if (q.signal === "A0") return dev[`${p.id}:RA0`]?.[0] ?? 0;
-        if (q.signal === resetSignal) return boardResetCurrent(p, dev);
+        if (q.signal.startsWith("GPIO")) return dev[`${part.id}:${q.signal}`]?.[0] ?? 0;
+        if (q.signal === "3V3") return -(dev[`${part.id}:3V3`]?.[0] ?? 0);
+        if (q.signal === "5V") return -(dev[`${part.id}:5V`]?.[0] ?? 0);
+        if (q.signal === "A0") return dev[`${part.id}:RA0`]?.[0] ?? 0;
+        if (q.signal === resetSignal) return boardResetCurrent(part, dev);
         if (q.signal === enableSignal)
-          return (dev[`${p.id}:REN`]?.[1] ?? 0) + (dev[`${p.id}:ENABLE`]?.[0] ?? 0);
+          return (dev[`${part.id}:REN`]?.[1] ?? 0) + (dev[`${part.id}:ENABLE`]?.[0] ?? 0);
         return 0;
       });
-      return [...pins, ...leds.map((k) => dev[`${p.id}:L${k}`]?.[0] ?? 0)];
+      return [...pins, ...leds.map((k) => dev[`${part.id}:L${k}`]?.[0] ?? 0)];
     },
   };
 }
@@ -1410,7 +1589,8 @@ function espBoard(
  * VDD settings. Supply, NRST and OSC_IN / OSC_OUT act as on the ATmega and
  * PIC packages (`mcuPackage.ts`; a crystal across OSC_IN / OSC_OUT sets the
  * HSE). VBAT, VDDA / VSSA and BOOT0 are not modelled (10 MΩ leakage when
- * wired); it always boots from flash.
+ * wired); it always boots from flash. The PY32F002A uses it too, with its
+ * own `model` (its PF0 / PF1 oscillator pins are port pins here).
  */
 function stm32Chip(
   kind: PartKind,
@@ -1419,12 +1599,15 @@ function stm32Chip(
   pkg: ChipPin[],
   hse: number,
   flashKb: number,
+  model: PackageModel = PACKAGE_MODELS.stm32,
+  /** Where its programs are linked. */
+  memStart = 0x0800_0000,
 ): PartDef {
-  const fw = stm32Flash(flashKb);
+  const fw = { ...stm32Flash(flashKb), memStart };
   const { extras, power, ...shape } = mcuBox(
     () => ports,
     () => pkg,
-    PACKAGE_MODELS.stm32,
+    model,
     () => oscPins(functionsOf(pkg), ["OSC_IN", "OSC_OUT"]),
   );
   return {
@@ -1435,11 +1618,17 @@ function stm32Chip(
     ...shape,
     params: [{ ...HSE, default: hse }, STM32_VDD],
     summary: stm32Summary(chip),
-    toElements: (p, nets, { open }) => [
-      stm32Logic(p, chip, fw, portNets(p, ports, nets, open), power(p, nets, open).power),
-      ...extras(p, nets, open),
+    toElements: (part, nets, { open }) => [
+      stm32Logic(part, chip, fw, portNets(part, ports, nets, open), power(part, nets, open).power),
+      ...extras(part, nets, open),
     ],
   };
+}
+
+/** A CH32V003: its programs start at address 0, and it runs at 24 MHz × 2 without a crystal. */
+function ch32Chip(kind: Ch32Kind): PartDef {
+  const { ports, pkg } = ch32Pins(kind);
+  return stm32Chip(kind, kind.toUpperCase(), ports, pkg, 24e6, 16, PACKAGE_MODELS.ch32, 0);
 }
 
 /**
@@ -1466,9 +1655,9 @@ function espModule(kind: PartKind, label: string, c: EspChip, ports: ChipPin[], 
     ...shape,
     params: [STM32_VDD],
     summary: espSummary(c),
-    toElements: (p, nets, { open }) => [
-      espLogic(p, c, portNets(p, ports, nets, open), power(p, nets, open).power),
-      ...extras(p, nets, open),
+    toElements: (part, nets, { open }) => [
+      espLogic(part, c, portNets(part, ports, nets, open), power(part, nets, open).power),
+      ...extras(part, nets, open),
     ],
   };
 }
@@ -1479,30 +1668,30 @@ export const SEGMENTS = ["a", "b", "c", "d", "e", "f", "g", "dp"];
 export const MATRIX = 8;
 
 /** Model parameter overrides of `p`: its params other than the part's own. */
-export const modelOverrides = (p: Part): Record<string, number> => {
-  const own = new Set(PARTS[p.kind].params.map((d) => d.key));
-  return Object.fromEntries(Object.entries(p.params).filter(([k]) => !own.has(k)));
+export const modelOverrides = (part: Part): Record<string, number> => {
+  const own = new Set(PARTS[part.kind].params.map((param) => param.key));
+  return Object.fromEntries(Object.entries(part.params).filter(([k]) => !own.has(k)));
 };
 
 /** The part's own parameters (dropping model overrides). */
-export const ownParams = (p: Part): Record<string, number> => {
-  const own = new Set(PARTS[p.kind].params.map((d) => d.key));
-  return Object.fromEntries(Object.entries(p.params).filter(([k]) => own.has(k)));
+export const ownParams = (part: Part): Record<string, number> => {
+  const own = new Set(PARTS[part.kind].params.map((param) => param.key));
+  return Object.fromEntries(Object.entries(part.params).filter(([k]) => own.has(k)));
 };
 
 /** Pin offsets of `p` before rotation. */
-export const pinOffsets = (p: Part): Pt[] => {
-  const pins = PARTS[p.kind].pins;
-  return typeof pins === "function" ? pins(p) : pins;
+export const pinOffsets = (part: Part): Pt[] => {
+  const pins = PARTS[part.kind].pins;
+  return typeof pins === "function" ? pins(part) : pins;
 };
 
 /** Two-terminal parts are 80 units long: pins 2 grid steps either side of the origin. */
-const H: Pt[] = [
+const HORIZONTAL_PINS: Pt[] = [
   [-40, 0],
   [40, 0],
 ];
 /** Sources stand upright with the + / from pin on top. */
-const V: Pt[] = [
+const VERTICAL_PINS: Pt[] = [
   [0, -40],
   [0, 40],
 ];
@@ -1545,18 +1734,18 @@ export const PARTS: Record<PartKind, PartDef> = {
     ],
     summary: () => "",
     // 10 MΩ input to ground, like a counter's BNC input.
-    toElements: (p, [a]) => [{ kind: "resistor", id: p.id, a, b: "0", ohms: 10e6 }],
+    toElements: (part, [a]) => [{ kind: "resistor", id: part.id, a, b: "0", ohms: 10e6 }],
   },
   voltmeter: {
     kind: "voltmeter",
     label: "Voltmeter",
     prefix: "VM",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     pinNames: ["+", "−"],
     params: METER_PARAMS,
     summary: meterSummary,
     // A DMM's 10 MΩ input.
-    toElements: (p, [a, b]) => [{ kind: "resistor", id: p.id, a, b, ohms: 10e6 }],
+    toElements: (part, [a, b]) => [{ kind: "resistor", id: part.id, a, b, ohms: 10e6 }],
   },
   wattmeter: {
     kind: "wattmeter",
@@ -1586,13 +1775,13 @@ export const PARTS: Record<PartKind, PartDef> = {
     summary: meterSummary,
     // An ideal current coil (0 V source, reading the current in at I+) and a
     // 10 MΩ voltage coil.
-    toElements: (p, [ip, im, vp, vm]) => [
-      { kind: "voltageSource", id: p.id, pos: ip, neg: im, volts: 0 },
-      { kind: "resistor", id: `${p.id}:RV`, a: vp, b: vm, ohms: 10e6 },
+    toElements: (part, [ip, im, vp, vm]) => [
+      { kind: "voltageSource", id: part.id, pos: ip, neg: im, volts: 0 },
+      { kind: "resistor", id: `${part.id}:RV`, a: vp, b: vm, ohms: 10e6 },
     ],
-    pinCurrents: (p, dev) => {
-      const i = dev[p.id]?.[0] ?? 0;
-      const iv = dev[`${p.id}:RV`]?.[0] ?? 0;
+    pinCurrents: (part, dev) => {
+      const i = dev[part.id]?.[0] ?? 0;
+      const iv = dev[`${part.id}:RV`]?.[0] ?? 0;
       return [i, -i, iv, -iv];
     },
   },
@@ -1600,76 +1789,82 @@ export const PARTS: Record<PartKind, PartDef> = {
     kind: "ammeter",
     label: "Ammeter",
     prefix: "AM",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     pinNames: ["+", "−"],
     params: METER_PARAMS,
     summary: meterSummary,
     // Ideal: a 0 V source; it reads the current flowing in at + and out at −.
-    toElements: (p, [a, b]) => [{ kind: "voltageSource", id: p.id, pos: a, neg: b, volts: 0 }],
+    toElements: (part, [a, b]) => [{ kind: "voltageSource", id: part.id, pos: a, neg: b, volts: 0 }],
   },
   resistor: {
     kind: "resistor",
     label: "Resistor",
     prefix: "R",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [{ key: "ohms", name: "Resistance", unit: "Ω", default: 1e3, positive: true }],
-    toElements: (p, [a, b]) => [{ kind: "resistor", id: p.id, a, b, ohms: p.params.ohms }],
+    toElements: (part, [a, b]) => [{ kind: "resistor", id: part.id, a, b, ohms: part.params.ohms }],
   },
   capacitor: {
     kind: "capacitor",
     label: "Capacitor",
     prefix: "C",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [{ key: "farads", name: "Capacitance", unit: "F", default: 1e-6, positive: true }],
-    toElements: (p, [a, b]) => [{ kind: "capacitor", id: p.id, a, b, farads: p.params.farads }],
+    toElements: (part, [a, b]) => [{ kind: "capacitor", id: part.id, a, b, farads: part.params.farads }],
   },
   inductor: {
     kind: "inductor",
     label: "Inductor",
     prefix: "L",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [{ key: "henries", name: "Inductance", unit: "H", default: 1e-3, positive: true }],
-    toElements: (p, [a, b]) => [{ kind: "inductor", id: p.id, a, b, henries: p.params.henries }],
+    toElements: (part, [a, b]) => [{ kind: "inductor", id: part.id, a, b, henries: part.params.henries }],
   },
   diode: {
     kind: "diode",
     label: "Diode",
     prefix: "D",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     pinNames: ["anode", "cathode"],
     params: [],
     family: "diode",
     summary: modelName,
-    toElements: (p, [anode, cathode], { model }) => [{ kind: "diode", id: p.id, anode, cathode, model }],
+    toElements: (part, [anode, cathode], { model }) => [
+      { kind: "diode", id: part.id, anode, cathode, model },
+    ],
   },
   zener: {
     kind: "zener",
     label: "Zener diode",
     prefix: "D",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     pinNames: ["anode", "cathode"],
     params: [],
     family: "zener",
     summary: modelName,
-    toElements: (p, [anode, cathode], { model }) => [{ kind: "diode", id: p.id, anode, cathode, model }],
+    toElements: (part, [anode, cathode], { model }) => [
+      { kind: "diode", id: part.id, anode, cathode, model },
+    ],
   },
   led: {
     kind: "led",
     label: "LED",
     prefix: "LED",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     pinNames: ["anode", "cathode"],
     params: [],
     family: "led",
     summary: modelName,
-    toElements: (p, [anode, cathode], { model }) => [{ kind: "diode", id: p.id, anode, cathode, model }],
+    toElements: (part, [anode, cathode], { model }) => [
+      { kind: "diode", id: part.id, anode, cathode, model },
+    ],
   },
-  npn: bjt("npn", "NPN transistor"),
-  pnp: bjt("pnp", "PNP transistor"),
+  npn: bjtPart("npn", "NPN transistor"),
+  pnp: bjtPart("pnp", "PNP transistor"),
   nmos: mosfet("nmos", "N-channel MOSFET"),
   pmos: mosfet("pmos", "P-channel MOSFET"),
-  njf: jfet("njf", "N-channel JFET"),
-  pjf: jfet("pjf", "P-channel JFET"),
+  njf: jfetPart("njf", "N-channel JFET"),
+  pjf: jfetPart("pjf", "P-channel JFET"),
   opamp: amplifier("opamp", "Op-amp", "U"),
   comparator: amplifier("comparator", "Comparator", "U"),
   regulator: {
@@ -1685,8 +1880,8 @@ export const PARTS: Record<PartKind, PartDef> = {
     params: [],
     family: "regulator",
     summary: modelName,
-    toElements: (p, [input, out, gnd], { model }) => [
-      { kind: "regulator", id: p.id, input, out, gnd, model },
+    toElements: (part, [input, out, gnd], { model }) => [
+      { kind: "regulator", id: part.id, input, out, gnd, model },
     ],
   },
   timer555: {
@@ -1709,20 +1904,20 @@ export const PARTS: Record<PartKind, PartDef> = {
     params: [],
     family: "timer555",
     summary: modelName,
-    toElements: (p, [gnd, trig, out, reset, ctrl, thr, dis, vcc], { model }) => [
-      { kind: "timer555", id: p.id, gnd, trig, out, reset, ctrl, thr, dis, vcc, model },
+    toElements: (part, [gnd, trig, out, reset, ctrl, thr, dis, vcc], { model }) => [
+      { kind: "timer555", id: part.id, gnd, trig, out, reset, ctrl, thr, dis, vcc, model },
     ],
   },
   crystal: {
     kind: "crystal",
     label: "Crystal",
     prefix: "Y",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [],
     family: "crystal",
     summary: modelName,
-    toElements: (p, [a, b], { model }) => [
-      { kind: "crystal", id: p.id, a, b, rm: model.RM, lm: model.LM, cm: model.CM, c0: model.C0 },
+    toElements: (part, [a, b], { model }) => [
+      { kind: "crystal", id: part.id, a, b, rm: model.RM, lm: model.LM, cm: model.CM, c0: model.C0 },
     ],
   },
   transformer: {
@@ -1749,26 +1944,38 @@ export const PARTS: Record<PartKind, PartDef> = {
         nonNegative: true,
       },
     ],
-    summary: (p) => `1:${formatSI(p.params.ratio)}`,
-    toElements: (p, [p1, p2, s1, s2]) => {
-      if (p.params.k > 1) throw new Error("coupling must be at most 1");
+    summary: (part) => `1:${formatSI(part.params.ratio)}`,
+    toElements: (part, [p1, p2, s1, s2]) => {
+      if (part.params.k > 1) throw new Error("coupling must be at most 1");
       // Winding resistance in series with each winding (0: from its inductance,
       // see `WINDING_Q`); it also lets a voltage source drive the primary
       // directly (an ideal inductor is a DC short).
-      const [pm, sm] = [`${p.id}.p`, `${p.id}.s`];
-      const [lp, ls] = [p.params.lp, p.params.lp * p.params.ratio ** 2];
+      const [pm, sm] = [`${part.id}.p`, `${part.id}.s`];
+      const [lp, ls] = [part.params.lp, part.params.lp * part.params.ratio ** 2];
       return [
-        { kind: "resistor", id: `${p.id}.RP`, a: p1, b: pm, ohms: p.params.rw || windingOhms(lp) },
-        { kind: "inductor", id: `${p.id}.P`, a: pm, b: p2, henries: lp },
-        { kind: "resistor", id: `${p.id}.RS`, a: s1, b: sm, ohms: (p.params.rs ?? 0) || windingOhms(ls) },
-        { kind: "inductor", id: `${p.id}.S`, a: sm, b: s2, henries: ls },
-        { kind: "mutualInductance", id: `${p.id}.K`, l1: `${p.id}.P`, l2: `${p.id}.S`, k: p.params.k },
+        { kind: "resistor", id: `${part.id}.RP`, a: p1, b: pm, ohms: part.params.rw || windingOhms(lp) },
+        { kind: "inductor", id: `${part.id}.P`, a: pm, b: p2, henries: lp },
+        {
+          kind: "resistor",
+          id: `${part.id}.RS`,
+          a: s1,
+          b: sm,
+          ohms: (part.params.rs ?? 0) || windingOhms(ls),
+        },
+        { kind: "inductor", id: `${part.id}.S`, a: sm, b: s2, henries: ls },
+        {
+          kind: "mutualInductance",
+          id: `${part.id}.K`,
+          l1: `${part.id}.P`,
+          l2: `${part.id}.S`,
+          k: part.params.k,
+        },
         // Isolation leakage between the windings (a floating secondary would solve without it too).
-        { kind: "resistor", id: `${p.id}.ISO`, a: p2, b: s2, ohms: ISOLATION_OHMS },
+        { kind: "resistor", id: `${part.id}.ISO`, a: p2, b: s2, ohms: ISOLATION_OHMS },
       ];
     },
-    pinCurrents: (p, dev) => {
-      const [pri, sec] = [dev[`${p.id}.P`], dev[`${p.id}.S`]];
+    pinCurrents: (part, dev) => {
+      const [pri, sec] = [dev[`${part.id}.P`], dev[`${part.id}.S`]];
       return pri && sec ? [...pri, ...sec] : undefined;
     },
   },
@@ -1780,16 +1987,16 @@ export const PARTS: Record<PartKind, PartDef> = {
     kind: "subckt",
     label: "Subcircuit",
     prefix: "X",
-    pins: (p) => subcktPins(p.ports?.length ?? 0),
+    pins: (part) => subcktPins(part.ports?.length ?? 0),
     params: [],
-    summary: (p) => p.model ?? "(none)",
-    toElements: (p, nets, { lib }) => {
-      const def = lib?.subcircuits.find((d) => d.name === p.model);
-      if (!def) throw new Error(`subcircuit "${p.model ?? ""}" is not in the SPICE library`);
+    summary: (part) => part.model ?? "(none)",
+    toElements: (part, nets, { lib }) => {
+      const def = lib?.subcircuits.find((d) => d.name === part.model);
+      if (!def) throw new Error(`subcircuit "${part.model ?? ""}" is not in the SPICE library`);
       if (def.ports.length !== nets.length) {
         throw new Error(`subcircuit "${def.name}" now has ${def.ports.length} pins; pick it again`);
       }
-      return [{ kind: "subcircuit", id: p.id, pins: nets, def }];
+      return [{ kind: "subcircuit", id: part.id, pins: nets, def }];
     },
     pinCurrents: () => undefined,
   },
@@ -1798,18 +2005,20 @@ export const PARTS: Record<PartKind, PartDef> = {
     kind: "pushButton",
     label: "Push button",
     prefix: "SW",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [],
     interactive: "button",
     summary: () => "push",
     // `pressed` is set only while held on the canvas (never saved).
-    toElements: (p, [a, b]) => [{ kind: "switch", id: p.id, a, b, closed: (p.params.pressed ?? 0) >= 0.5 }],
+    toElements: (part, [a, b]) => [
+      { kind: "switch", id: part.id, a, b, closed: (part.params.pressed ?? 0) >= 0.5 },
+    ],
   },
   switch: {
     kind: "switch",
     label: "Switch",
     prefix: "SW",
-    pins: H,
+    pins: HORIZONTAL_PINS,
     params: [
       {
         key: "closed",
@@ -1823,8 +2032,8 @@ export const PARTS: Record<PartKind, PartDef> = {
       },
     ],
     interactive: "toggle",
-    summary: (p) => (p.params.closed >= 0.5 ? "closed" : "open"),
-    toElements: (p, [a, b]) => [{ kind: "switch", id: p.id, a, b, closed: p.params.closed >= 0.5 }],
+    summary: (part) => (part.params.closed >= 0.5 ? "closed" : "open"),
+    toElements: (part, [a, b]) => [{ kind: "switch", id: part.id, a, b, closed: part.params.closed >= 0.5 }],
   },
   spdt: {
     kind: "spdt",
@@ -1851,8 +2060,10 @@ export const PARTS: Record<PartKind, PartDef> = {
       },
     ],
     interactive: "toggle",
-    summary: (p) => (p.params.on >= 0.5 ? "→ NO" : "→ NC"),
-    toElements: (p, [com, nc, no]) => [{ kind: "changeover", id: p.id, com, nc, no, on: p.params.on >= 0.5 }],
+    summary: (part) => (part.params.on >= 0.5 ? "→ NO" : "→ NC"),
+    toElements: (part, [com, nc, no]) => [
+      { kind: "changeover", id: part.id, com, nc, no, on: part.params.on >= 0.5 },
+    ],
   },
   potentiometer: {
     kind: "potentiometer",
@@ -1878,9 +2089,17 @@ export const PARTS: Record<PartKind, PartDef> = {
       },
     ],
     interactive: "slider",
-    summary: (p) => `${formatSI(p.params.ohms, "Ω")} ${Math.round(p.params.position * 100)}%`,
-    toElements: (p, [a, wiper, b]) => [
-      { kind: "potentiometer", id: p.id, a, wiper, b, ohms: p.params.ohms, position: p.params.position },
+    summary: (part) => `${formatSI(part.params.ohms, "Ω")} ${Math.round(part.params.position * 100)}%`,
+    toElements: (part, [a, wiper, b]) => [
+      {
+        kind: "potentiometer",
+        id: part.id,
+        a,
+        wiper,
+        b,
+        ohms: part.params.ohms,
+        position: part.params.position,
+      },
     ],
   },
   relay: {
@@ -1902,20 +2121,20 @@ export const PARTS: Record<PartKind, PartDef> = {
       { key: "ion", name: "Pull-in current", unit: "A", default: 53e-3, positive: true },
       { key: "ioff", name: "Drop-out current", unit: "A", default: 7e-3, nonNegative: true },
     ],
-    summary: (p) => `${formatSI(p.params.rcoil, "Ω")} coil`,
-    toElements: (p, [coil1, coil2, com, nc, no]) => {
-      if (p.params.ioff >= p.params.ion)
+    summary: (part) => `${formatSI(part.params.rcoil, "Ω")} coil`,
+    toElements: (part, [coil1, coil2, com, nc, no]) => {
+      if (part.params.ioff >= part.params.ion)
         throw new Error("drop-out current must be below the pull-in current");
       return [
         {
           kind: "relay",
-          id: p.id,
+          id: part.id,
           coil1,
           coil2,
           com,
           nc,
           no,
-          model: { RCOIL: p.params.rcoil, ION: p.params.ion, IOFF: p.params.ioff },
+          model: { RCOIL: part.params.rcoil, ION: part.params.ion, IOFF: part.params.ioff },
         },
       ];
     },
@@ -1940,21 +2159,21 @@ export const PARTS: Record<PartKind, PartDef> = {
       },
     ],
     family: "led",
-    summary: (p) => (p.params.anode >= 0.5 ? "CA" : "CC"),
-    toElements: (p, nets, { model }) => {
+    summary: (part) => (part.params.anode >= 0.5 ? "CA" : "CC"),
+    toElements: (part, nets, { model }) => {
       const com = nets[SEGMENTS.length];
-      const ca = p.params.anode >= 0.5;
+      const ca = part.params.anode >= 0.5;
       return SEGMENTS.map((s, k) => ({
         kind: "diode" as const,
-        id: `${p.id}.${s}`,
+        id: `${part.id}.${s}`,
         anode: ca ? com : nets[k],
         cathode: ca ? nets[k] : com,
         model,
       }));
     },
-    pinCurrents: (p, dev) => {
-      const ca = p.params.anode >= 0.5;
-      const segs = SEGMENTS.map((s) => dev[`${p.id}.${s}`]?.[ca ? 1 : 0] ?? 0);
+    pinCurrents: (part, dev) => {
+      const ca = part.params.anode >= 0.5;
+      const segs = SEGMENTS.map((s) => dev[`${part.id}.${s}`]?.[ca ? 1 : 0] ?? 0);
       return [...segs, -segs.reduce((a, b) => a + b, 0)];
     },
   },
@@ -1974,19 +2193,19 @@ export const PARTS: Record<PartKind, PartDef> = {
     params: [],
     family: "led",
     summary: () => "rows +",
-    toElements: (p, nets, { model }) =>
+    toElements: (part, nets, { model }) =>
       Array.from({ length: MATRIX * MATRIX }, (_, k) => {
         const [r, c] = [Math.floor(k / MATRIX), k % MATRIX];
         return {
           kind: "diode" as const,
-          id: `${p.id}.r${r + 1}c${c + 1}`,
+          id: `${part.id}.r${r + 1}c${c + 1}`,
           anode: nets[r],
           cathode: nets[MATRIX + c],
           model,
         };
       }),
-    pinCurrents: (p, dev) => {
-      const led = (r: number, c: number) => dev[`${p.id}.r${r + 1}c${c + 1}`] ?? [0, 0];
+    pinCurrents: (part, dev) => {
+      const led = (r: number, c: number) => dev[`${part.id}.r${r + 1}c${c + 1}`] ?? [0, 0];
       const idx = Array.from({ length: MATRIX }, (_, k) => k);
       const rows = idx.map((r) => idx.reduce((sum, c) => sum + led(r, c)[0], 0));
       const cols = idx.map((c) => idx.reduce((sum, r) => sum + led(r, c)[1], 0));
@@ -1999,8 +2218,8 @@ export const PARTS: Record<PartKind, PartDef> = {
     openPins: true,
     label: "Logic gate",
     prefix: "U",
-    pins: (p) => [...GATE_Y[gateInputs(p)].map((y): Pt => [-40, y]), [40, 0]],
-    pinNames: (p) => gatePins(gateInputs(p)).map((q) => q.name),
+    pins: (part) => [...GATE_Y[gateInputs(part)].map((y): Pt => [-40, y]), [40, 0]],
+    pinNames: (part) => gatePins(gateInputs(part)).map((q) => q.name),
     params: [
       {
         key: "inputs",
@@ -2012,26 +2231,27 @@ export const PARTS: Record<PartKind, PartDef> = {
       VCC,
     ],
     types: GATE_TYPES,
-    summary: (p) => gateType(p).toUpperCase(),
-    toElements: (p, nets) => logic(p, gateType(p), nets, gateInputs(p) > 1 ? { INPUTS: gateInputs(p) } : {}),
-    pinCurrents: bridgeCurrents((p) => gatePins(gateInputs(p))),
+    summary: (part) => gateType(part).toUpperCase(),
+    toElements: (part, nets) =>
+      logic(part, gateType(part), nets, gateInputs(part) > 1 ? { INPUTS: gateInputs(part) } : {}),
+    pinCurrents: bridgeCurrents((part) => gatePins(gateInputs(part))),
   },
   chip: {
     kind: "chip",
     openPins: true,
     label: "Logic IC",
     prefix: "U",
-    ...box(chipPins),
+    ...portBox(chipPins),
     params: [VCC],
     types: [chipByName(DEFAULT_CHIP)!, ...CHIPS.filter((c) => c.name !== DEFAULT_CHIP)].map((c) => ({
       name: c.name,
       title: `${c.name} · ${c.title}`,
     })),
-    summary: (p) => p.model ?? DEFAULT_CHIP,
-    toElements: (p, nets) => {
-      const chip = chipByName(p.model ?? DEFAULT_CHIP);
-      if (!chip) throw new Error(`unknown chip "${p.model}"`);
-      return logic(p, chip.name, nets, {});
+    summary: (part) => part.model ?? DEFAULT_CHIP,
+    toElements: (part, nets) => {
+      const chip = chipByName(part.model ?? DEFAULT_CHIP);
+      if (!chip) throw new Error(`unknown chip "${part.model}"`);
+      return logic(part, chip.name, nets, {});
     },
   },
   clock: {
@@ -2046,35 +2266,38 @@ export const PARTS: Record<PartKind, PartDef> = {
       { key: "duty", name: "Duty cycle (0–1)", unit: "", default: 0.5, positive: true, max: 0.99 },
       VCC,
     ],
-    summary: (p) => formatSI(p.params.freq, "Hz"),
-    toElements: (p, nets) => logic(p, "clock", nets, { FREQ: p.params.freq, DUTY: p.params.duty }),
-    pinCurrents: (p, dev) => [dev[`${p.id}:CLK`]?.[0] ?? 0],
+    summary: (part) => formatSI(part.params.freq, "Hz"),
+    toElements: (part, nets) =>
+      logic(part, "clock", nets, { FREQ: part.params.freq, DUTY: part.params.duty }),
+    pinCurrents: (part, dev) => [dev[`${part.id}:CLK`]?.[0] ?? 0],
   },
   adc: {
     kind: "adc",
     openPins: true,
     label: "ADC",
     prefix: "U",
-    ...box((p) => adcPins(p.params.bits)),
+    ...portBox((part) => adcPins(part.params.bits)),
     params: [BITS, VREF, VCC],
-    summary: (p) => `${p.params.bits}-bit ADC`,
-    toElements: (p, nets) => logic(p, "adc", nets, { BITS: p.params.bits, VREF: p.params.vref }),
+    summary: (part) => `${part.params.bits}-bit ADC`,
+    toElements: (part, nets) => logic(part, "adc", nets, { BITS: part.params.bits, VREF: part.params.vref }),
   },
   dac: {
     kind: "dac",
     openPins: true,
     label: "DAC",
     prefix: "U",
-    ...box((p) => dacPins(p.params.bits)),
+    ...portBox((part) => dacPins(part.params.bits)),
     params: [BITS, VREF, VCC],
-    summary: (p) => `${p.params.bits}-bit DAC`,
-    toElements: (p, nets) => logic(p, "dac", nets, { BITS: p.params.bits, VREF: p.params.vref }),
+    summary: (part) => `${part.params.bits}-bit DAC`,
+    toElements: (part, nets) => logic(part, "dac", nets, { BITS: part.params.bits, VREF: part.params.vref }),
   },
   arduinoUno: arduinoBoard("arduinoUno", "Arduino Uno", "UNO", UNO, true),
   arduinoNano: arduinoBoard("arduinoNano", "Arduino Nano", "NANO", NANO),
   arduinoProMini: arduinoBoard("arduinoProMini", "Arduino Pro Mini", "MINI", PRO_MINI),
   bluePill: stm32Board("bluePill", "STM32 Blue Pill", "BP", BLUE_PILL, 8e6, 64),
   blackPill: stm32Board("blackPill", "STM32 Black Pill", "BKP", BLACK_PILL, 25e6, 256),
+  nucleoF446: stm32Board("nucleoF446", "Nucleo-F446RE", "NUC", NUCLEO_F446, 8e6, 512, NUCLEO_PARTS),
+  ch32v003evt: stm32Board("ch32v003evt", "CH32V003 EVT board", "EVT", CH32V003_EVT, 24e6, 16, EVT_PARTS),
   nodemcu: espBoard("nodemcu", "NodeMCU (ESP8266)", "NMCU", NODEMCU, [2, 16]),
   d1mini: espBoard("d1mini", "Wemos D1 mini (ESP8266)", "D1M", D1_MINI, [2]),
   // ESP-01: GPIO15 is tied low on the module; no pull-ups on GPIO0/GPIO2 (assumed).
@@ -2085,6 +2308,27 @@ export const PARTS: Record<PartKind, PartDef> = {
   // as a 10 kΩ pull-up (assumed).
   esp32devkit: espBoard("esp32devkit", "ESP32 DevKit V1", "DEVK", ESP32_DEVKIT, [2], [0, 3], ESP32_CHIP),
   stm32f103c8: stm32Chip("stm32f103c8", "STM32F103C8", STM32F103C8_PINS, STM32F103C8_PACKAGE, 8e6, 64),
+  py32f002a: stm32Chip(
+    "py32f002a",
+    "PY32F002A",
+    PY32F002A_PINS,
+    PY32F002A_PACKAGE,
+    8e6,
+    20,
+    PACKAGE_MODELS.py32,
+  ),
+  py32f002al15s: stm32Chip(
+    "py32f002al15s",
+    "PY32F002AL15S",
+    PY32F002AL15S_PINS,
+    PY32F002AL15S_PACKAGE,
+    8e6,
+    20,
+    PACKAGE_MODELS.py32,
+  ),
+  ch32v003f4p6: ch32Chip("ch32v003f4p6"),
+  ch32v003a4m6: ch32Chip("ch32v003a4m6"),
+  ch32v003j4m6: ch32Chip("ch32v003j4m6"),
   esp12f: espModule("esp12f", "ESP-12F", ESP8266_CHIP, ESP8266_PORTS, ESP12F_PACKAGE),
   esp32wroom: espModule("esp32wroom", "ESP32-WROOM-32", ESP32_CHIP, ESP32_PORTS, ESP32_WROOM_PACKAGE),
   atmega328p: {
@@ -2094,10 +2338,10 @@ export const PARTS: Record<PartKind, PartDef> = {
     prefix: "U",
     ...avrShape,
     params: [MCU_CLOCK, VCC, BOD],
-    summary: (p) => (p.text?.trim() ? "ATmega328P" : "ATmega328P · no program"),
-    toElements: (p, nets, { open }) => [
-      atmega(p, portNets(p, ATMEGA328P_PINS, nets, open), undefined, avrPower(p, nets, open).power),
-      ...avrExtras(p, nets, open),
+    summary: (part) => (part.text?.trim() ? "ATmega328P" : "ATmega328P · no program"),
+    toElements: (part, nets, { open }) => [
+      atmega(part, portNets(part, ATMEGA328P_PINS, nets, open), undefined, avrPower(part, nets, open).power),
+      ...avrExtras(part, nets, open),
     ],
   },
   // Program memory: 4K and 16K instruction words.
@@ -2116,11 +2360,14 @@ export const PARTS: Record<PartKind, PartDef> = {
     dspicFlash(16384),
   ),
   picmid,
+  stc8g1k08a,
+  stm8s003f3p6,
   tlp250,
   darlington,
   uln,
   opto,
   patternGen,
+  virtualTerminal,
   max7219,
   tft,
   rtc,
@@ -2128,6 +2375,7 @@ export const PARTS: Record<PartKind, PartDef> = {
   servo,
   stepper,
   glcd,
+  oled,
   hub75,
   scr,
   triac,
@@ -2172,8 +2420,8 @@ export const PARTS: Record<PartKind, PartDef> = {
     ],
     pinNames: ["A", "B", "control"],
     params: [{ key: "ron", name: "On resistance", unit: "Ω", default: 100, positive: true }, VCC],
-    summary: (p) => formatSI(p.params.ron, "Ω"),
-    toElements: (p, nets) => logic(p, "aswitch", nets, { RON: p.params.ron }),
+    summary: (part) => formatSI(part.params.ron, "Ω"),
+    toElements: (part, nets) => logic(part, "aswitch", nets, { RON: part.params.ron }),
     pinCurrents: bridgeCurrents(() => ASWITCH_PINS),
   },
   dcVoltage: {
@@ -2181,18 +2429,22 @@ export const PARTS: Record<PartKind, PartDef> = {
     label: "DC voltage source",
     variants: VOLTAGE_SOURCES,
     prefix: "V",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [{ key: "volts", name: "Voltage", unit: "V", default: 5 }],
-    toElements: (p, [pos, neg]) => [{ kind: "voltageSource", id: p.id, pos, neg, volts: p.params.volts }],
+    toElements: (part, [pos, neg]) => [
+      { kind: "voltageSource", id: part.id, pos, neg, volts: part.params.volts },
+    ],
   },
   // An ideal DC source with a cell symbol: + on the long plate (top pin).
   battery: {
     kind: "battery",
     label: "Battery",
     prefix: "BAT",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [{ key: "volts", name: "Voltage", unit: "V", default: 9 }],
-    toElements: (p, [pos, neg]) => [{ kind: "voltageSource", id: p.id, pos, neg, volts: p.params.volts }],
+    toElements: (part, [pos, neg]) => [
+      { kind: "voltageSource", id: part.id, pos, neg, volts: part.params.volts },
+    ],
   },
   // Supply rail symbol: an ideal DC source from ground (engine node "0") to its pin,
   // so a circuit powered this way needs no ground symbol of its own.
@@ -2203,13 +2455,15 @@ export const PARTS: Record<PartKind, PartDef> = {
     pins: [[0, 0]],
     params: [{ key: "volts", name: "Voltage", unit: "V", default: 5 }],
     grounded: true,
-    toElements: (p, [pos]) => [{ kind: "voltageSource", id: p.id, pos, neg: "0", volts: p.params.volts }],
+    toElements: (part, [pos]) => [
+      { kind: "voltageSource", id: part.id, pos, neg: "0", volts: part.params.volts },
+    ],
   },
   funcGen: {
     kind: "funcGen",
     label: "Function generator",
     prefix: "FG",
-    pins: V,
+    pins: VERTICAL_PINS,
     pinNames: ["out", "com"],
     params: [
       {
@@ -2225,21 +2479,21 @@ export const PARTS: Record<PartKind, PartDef> = {
       { key: "duty", name: "Duty / symmetry", unit: "%", default: 50, positive: true, max: 99.9 },
       { key: "phase", name: "Phase", unit: "°", default: 0 },
     ],
-    summary: (p) =>
-      `${WAVES[p.params.wave] ?? "sine"} ${formatSI(p.params.freq, "Hz")} ${formatSI(p.params.amplitude, "Vp")}`,
+    summary: (part) =>
+      `${WAVES[part.params.wave] ?? "sine"} ${formatSI(part.params.freq, "Hz")} ${formatSI(part.params.amplitude, "Vp")}`,
     // The engine's function generator: its settings change while running.
-    toElements: (p, [pos, neg]) => [
+    toElements: (part, [pos, neg]) => [
       {
         kind: "functionGenerator",
-        id: p.id,
+        id: part.id,
         pos,
         neg,
-        wave: WAVES[p.params.wave] ?? "sine",
-        freq: p.params.freq,
-        amplitude: p.params.amplitude,
-        offset: p.params.offset,
-        duty: p.params.duty / 100,
-        phase: p.params.phase,
+        wave: WAVES[part.params.wave] ?? "sine",
+        freq: part.params.freq,
+        amplitude: part.params.amplitude,
+        offset: part.params.offset,
+        duty: part.params.duty / 100,
+        phase: part.params.phase,
       },
     ],
   },
@@ -2248,7 +2502,7 @@ export const PARTS: Record<PartKind, PartDef> = {
     label: "Sine voltage source",
     variants: VOLTAGE_SOURCES,
     prefix: "V",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [
       { key: "amplitude", name: "Amplitude (peak)", unit: "V", default: 5 },
       { key: "freq", name: "Frequency", unit: "Hz", default: 50, positive: true },
@@ -2257,21 +2511,21 @@ export const PARTS: Record<PartKind, PartDef> = {
       { key: "delay", name: "Delay", unit: "s", default: 0, nonNegative: true },
       { key: "damping", name: "Damping", unit: "/s", default: 0 },
     ],
-    summary: (p) => `${formatSI(p.params.amplitude, "V")} ${formatSI(p.params.freq, "Hz")}`,
-    toElements: (p, [pos, neg]) => [
+    summary: (part) => `${formatSI(part.params.amplitude, "V")} ${formatSI(part.params.freq, "Hz")}`,
+    toElements: (part, [pos, neg]) => [
       {
         kind: "voltageSource",
-        id: p.id,
+        id: part.id,
         pos,
         neg,
         volts: {
           shape: "sine",
-          offset: p.params.offset,
-          amplitude: p.params.amplitude,
-          freq: p.params.freq,
-          delay: p.params.delay,
-          damping: p.params.damping,
-          phase: p.params.phase,
+          offset: part.params.offset,
+          amplitude: part.params.amplitude,
+          freq: part.params.freq,
+          delay: part.params.delay,
+          damping: part.params.damping,
+          phase: part.params.phase,
         },
       },
     ],
@@ -2281,7 +2535,7 @@ export const PARTS: Record<PartKind, PartDef> = {
     label: "Pulse voltage source",
     variants: VOLTAGE_SOURCES,
     prefix: "V",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [
       { key: "v1", name: "Low level", unit: "V", default: 0 },
       { key: "v2", name: "High level", unit: "V", default: 5 },
@@ -2291,24 +2545,24 @@ export const PARTS: Record<PartKind, PartDef> = {
       { key: "fall", name: "Fall time", unit: "s", default: 1e-6, nonNegative: true },
       { key: "delay", name: "Delay", unit: "s", default: 0, nonNegative: true },
     ],
-    summary: (p) =>
-      `${formatSI(p.params.v1)}/${formatSI(p.params.v2, "V")}` +
-      (p.params.period > 0 ? ` ${formatSI(1 / p.params.period, "Hz")}` : ""),
-    toElements: (p, [pos, neg]) => [
+    summary: (part) =>
+      `${formatSI(part.params.v1)}/${formatSI(part.params.v2, "V")}` +
+      (part.params.period > 0 ? ` ${formatSI(1 / part.params.period, "Hz")}` : ""),
+    toElements: (part, [pos, neg]) => [
       {
         kind: "voltageSource",
-        id: p.id,
+        id: part.id,
         pos,
         neg,
         volts: {
           shape: "pulse",
-          v1: p.params.v1,
-          v2: p.params.v2,
-          delay: p.params.delay,
-          rise: p.params.rise,
-          fall: p.params.fall,
-          width: p.params.width,
-          period: p.params.period,
+          v1: part.params.v1,
+          v2: part.params.v2,
+          delay: part.params.delay,
+          rise: part.params.rise,
+          fall: part.params.fall,
+          width: part.params.width,
+          period: part.params.period,
         },
       },
     ],
@@ -2318,7 +2572,7 @@ export const PARTS: Record<PartKind, PartDef> = {
     label: "PWL voltage source",
     variants: VOLTAGE_SOURCES,
     prefix: "V",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [],
     text: {
       name: "Points (time value, ...)",
@@ -2330,12 +2584,12 @@ export const PARTS: Record<PartKind, PartDef> = {
       },
     },
     summary: () => "PWL",
-    toElements: (p, [pos, neg]) => {
-      const points = parsePwl(p.text ?? "");
+    toElements: (part, [pos, neg]) => {
+      const points = parsePwl(part.text ?? "");
       return [
         {
           kind: "voltageSource",
-          id: p.id,
+          id: part.id,
           pos,
           neg,
           volts: { shape: "pwl", points: Array.isArray(points) ? points : [] },
@@ -2347,11 +2601,11 @@ export const PARTS: Record<PartKind, PartDef> = {
     kind: "dcCurrent",
     label: "DC current source",
     prefix: "I",
-    pins: V,
+    pins: VERTICAL_PINS,
     params: [{ key: "amps", name: "Current", unit: "A", default: 1e-3 }],
     // The arrow points up: current is drawn from the bottom pin and delivered to the top pin.
-    toElements: (p, [top, bottom]) => [
-      { kind: "currentSource", id: p.id, from: bottom, to: top, amps: p.params.amps },
+    toElements: (part, [top, bottom]) => [
+      { kind: "currentSource", id: part.id, from: bottom, to: top, amps: part.params.amps },
     ],
   },
   ground: {
@@ -2399,7 +2653,7 @@ export function parsePwl(text: string): [number, number][] | string {
 
 /** Default parameter values for a new part of `kind`. */
 export const defaultParams = (kind: PartKind): Record<string, number> =>
-  Object.fromEntries(PARTS[kind].params.map((d) => [d.key, d.default]));
+  Object.fromEntries(PARTS[kind].params.map((param) => [param.key, param.default]));
 
 /** Palette entry. `kind` is set only for parts that are already implemented. */
 export interface CatalogItem {
@@ -2465,6 +2719,12 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
     items: [
       { name: "Voltmeter", kind: "voltmeter", keywords: "volt voltage" },
       { name: "Ammeter", kind: "ammeter", keywords: "amp current" },
+      {
+        name: "Virtual terminal",
+        kind: "virtualTerminal",
+        keywords: "serial monitor uart usart tx rx console com port baud",
+        description: "Two pins for the Serial tab: wire TX to a chip's TX and RX to its RX",
+      },
       { name: "Pattern generator", kind: "patternGen", keywords: "digital word sequence bits stimulus" },
       { name: "Wattmeter", kind: "wattmeter", keywords: "power watt va power factor energy" },
       { name: "Frequency counter", kind: "freqCounter", keywords: "frequency period duty count timer" },
@@ -2609,6 +2869,12 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         keywords: "st7920 glcd 12864 graphic lcd serial u8g2",
         description: "128 × 64 graphic LCD module, ST7920 controller, serial mode",
       },
+      {
+        name: "OLED 128×64 SSD1306 (I2C)",
+        kind: "oled",
+        keywords: "ssd1306 oled 0.96 128x64 i2c display u8g2 adafruit",
+        description: "0.96 inch 128 × 64 OLED module, SSD1306 controller on I2C",
+      },
       { name: "HUB75 RGB LED panel", kind: "hub75", keywords: "hub75 rgb led matrix panel p4 p3 p5 64x32" },
       {
         name: "MAX7219 LED module",
@@ -2622,6 +2888,14 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         model: "st7789-28",
         keywords: "st7789 tft colour color lcd spi 240x320 3-wire",
         description: "240 × 320 colour TFT module, ST7789 controller on SPI",
+      },
+      {
+        name: 'TFT 2.8" ST7789, 14-pin panel',
+        kind: "tft",
+        model: "st7789-fpc",
+        keywords:
+          "st7789 tft colour color lcd spi 240x320 3-wire sdi 9-bit fpc bare feature phone mtk 14 pin",
+        description: "Bare 240 × 320 panel of a feature phone, ST7789 on 3-wire SPI, 14-contact flat cable",
       },
       {
         name: 'TFT 2.8" ILI9341 (SPI)',
@@ -2789,6 +3063,18 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         description: "STM32F401CC (Cortex-M4) development board",
       },
       {
+        name: "Nucleo-F446RE",
+        kind: "nucleoF446",
+        keywords: "stm32f446re stm32f446ret6 nucleo-64 nucleo64 st cortex-m4 arm board arduino",
+        description: "STM32F446RE (Cortex-M4, 180 MHz) Nucleo-64 board",
+      },
+      {
+        name: "CH32V003F4P6 EVT board",
+        kind: "ch32v003evt",
+        keywords: "ch32 wch ch32v003 ch32v003f4p6 risc-v riscv evaluation development mini board",
+        description: "CH32V003F4P6 (RISC-V, 48 MHz) evaluation board",
+      },
+      {
         name: "NodeMCU (ESP8266)",
         kind: "nodemcu",
         keywords: "esp8266 esp-12e xtensa wifi board amica",
@@ -2841,6 +3127,48 @@ export const CATALOG: { category: string; keywords?: string; items: CatalogItem[
         kind: "atmega328p",
         keywords: "avr chip",
         description: "8-bit AVR microcontroller",
+      },
+      {
+        name: "PY32F002A",
+        kind: "py32f002a",
+        keywords: "py32 puya py32f002 cortex-m0+ m0plus arm 20-pin tssop20 chip",
+        description: "32-bit Arm Cortex-M0+ microcontroller: 20 KB flash, 3 KB RAM, 24 MHz",
+      },
+      {
+        name: "PY32F002AL15S",
+        kind: "py32f002al15s",
+        keywords: "py32 puya py32f002 py32f002al15s6tu cortex-m0+ m0plus arm 8-pin sop8 chip",
+        description: "32-bit Arm Cortex-M0+ microcontroller in 8 pins: 20 KB flash, 3 KB RAM, 24 MHz",
+      },
+      {
+        name: "CH32V003F4P6",
+        kind: "ch32v003f4p6",
+        keywords: "ch32 wch ch32v003 risc-v riscv rv32ec qingke 20-pin tssop20 chip",
+        description: "32-bit RISC-V microcontroller in 20 pins: 16 KB flash, 2 KB RAM, 48 MHz",
+      },
+      {
+        name: "CH32V003A4M6",
+        kind: "ch32v003a4m6",
+        keywords: "ch32 wch ch32v003 risc-v riscv rv32ec qingke 16-pin sop16 chip",
+        description: "32-bit RISC-V microcontroller in 16 pins: 16 KB flash, 2 KB RAM, 48 MHz",
+      },
+      {
+        name: "CH32V003J4M6",
+        kind: "ch32v003j4m6",
+        keywords: "ch32 wch ch32v003 risc-v riscv rv32ec qingke 8-pin sop8 chip",
+        description: "32-bit RISC-V microcontroller in 8 pins: 16 KB flash, 2 KB RAM, 48 MHz",
+      },
+      {
+        name: "STC8G1K08A",
+        kind: "stc8g1k08a",
+        keywords: "stc stc8 stc8g 8051 mcs51 8-pin 1t chip",
+        description: "8-bit 8051 microcontroller in 8 pins, one clock per cycle",
+      },
+      {
+        name: "STM8S003F3P6",
+        kind: "stm8s003f3p6",
+        keywords: "stm8 stm8s stm8s003 stm8s103 st 20-pin tssop20 sdcc chip",
+        description: "8-bit STM8 microcontroller in 20 pins: 8 KB flash, 1 KB RAM, 16 MHz",
       },
       {
         name: "dsPIC30F2010",

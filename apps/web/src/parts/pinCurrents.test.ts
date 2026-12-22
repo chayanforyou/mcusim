@@ -14,7 +14,7 @@ describe("pin currents", () => {
   it("every multi-element part maps its elements onto its pins", () => {
     const missing = (Object.keys(PARTS) as PartKind[]).filter((kind) => {
       const def = PARTS[kind];
-      if (def.pinCurrents || def.netLabel || def.ground) return false;
+      if (def.pinCurrents || def.netLabel || def.ground || def.offCircuit) return false;
       const p = {
         id: "X1",
         kind,

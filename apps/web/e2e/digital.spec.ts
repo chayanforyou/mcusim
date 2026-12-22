@@ -58,9 +58,11 @@ test("digital parts count, and switches act on a running simulation", async ({ p
 
   // The logic analyzer reads the clock and the counter as a bus.
   await page.getByRole("tab", { name: "Logic" }).click();
+  await page.getByRole("button", { name: "Stop" }).click();
   for (const net of ["q0", "q1", "q2", "q3", "clk"]) {
     await page.getByRole("combobox", { name: "Add channel" }).selectOption(net);
   }
+  await page.getByRole("button", { name: "Run" }).click();
   const measurements = page.getByRole("table", { name: "Logic measurements" });
   await expect(measurements.locator('tr[data-channel="clk"]')).toContainText("2 Hz", { timeout: 10_000 });
   await expect(measurements.locator('tr[data-channel="clk"]')).toContainText("50.0 %");

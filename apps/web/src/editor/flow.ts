@@ -10,7 +10,7 @@
  * does not say how current splits between parallel wires of zero resistance.
  */
 import { PARTS } from "@/parts/registry";
-import { key, onSegmentInterior, type Pt } from "./geometry";
+import { pointKey, onSegmentInterior, type Pt } from "./geometry";
 import type { Schematic } from "./model";
 import { connectivity, isGroundName, pinPositions } from "./netlist";
 
@@ -35,17 +35,17 @@ export interface WireFlow {
  * (`connectivity(s).nets`), computed when not given.
  */
 export function partCurrents(
-  s: Schematic,
+  schematic: Schematic,
   devices: Record<string, number[]>,
-  nets: Record<string, string[]> = connectivity(s).nets,
+  nets: Record<string, string[]> = connectivity(schematic).nets,
 ): Record<string, number[]> {
   const out: Record<string, number[]> = {};
-  for (const p of s.parts) {
-    const def = PARTS[p.kind];
+  for (const part of schematic.parts) {
+    const def = PARTS[part.kind];
     const i = def.pinCurrents
-      ? def.pinCurrents(p, devices)
-      : devices[p.id] && oncePerNet(devices[p.id], nets[p.id], def.drivePins);
-    if (i) out[p.id] = i;
+      ? def.pinCurrents(part, devices)
+      : devices[part.id] && oncePerNet(devices[part.id], nets[part.id], def.drivePins);
+    if (i) out[part.id] = i;
   }
   return out;
 }
@@ -67,17 +67,17 @@ function oncePerNet(i: number[], nets: string[] | undefined, drive: number[] = [
 }
 
 /** `currents[partId][pin]` is the current into the part through that pin. */
-export function wireFlows(s: Schematic, currents: Record<string, number[]>): WireFlow[] {
+export function wireFlows(schematic: Schematic, currents: Record<string, number[]>): WireFlow[] {
   // Points where something connects: wire ends and pins.
   const points = new Map<string, Pt>();
-  for (const w of s.wires) [w.a, w.b].forEach((p) => points.set(key(p), p));
+  for (const wire of schematic.wires) [wire.a, wire.b].forEach((p) => points.set(pointKey(p), p));
   const inject = new Map<string, number>();
   const joins = new Set<string>(); // ground and label pins
-  for (const part of s.parts) {
+  for (const part of schematic.parts) {
     const pins = pinPositions(part);
     const def = PARTS[part.kind];
     pins.forEach((p, i) => {
-      const k = key(p);
+      const k = pointKey(p);
       points.set(k, p);
       if (def.ground || def.netLabel) joins.add(k);
       const into = currents[part.id]?.[i];
@@ -87,19 +87,19 @@ export function wireFlows(s: Schematic, currents: Record<string, number[]>): Wir
 
   // Split every wire at the points on its interior, ordered along it.
   const segs: WireFlow[] = [];
-  for (const w of s.wires) {
-    const along = (p: Pt) => Math.abs(p[0] - w.a[0]) + Math.abs(p[1] - w.a[1]);
+  for (const wire of schematic.wires) {
+    const along = (p: Pt) => Math.abs(p[0] - wire.a[0]) + Math.abs(p[1] - wire.a[1]);
     const cuts = [...points.values()]
-      .filter((p) => onSegmentInterior(p, w.a, w.b))
+      .filter((p) => onSegmentInterior(p, wire.a, wire.b))
       .sort((p, q) => along(p) - along(q));
-    const stops = [w.a, ...cuts, w.b];
+    const stops = [wire.a, ...cuts, wire.b];
     for (let i = 1; i < stops.length; i++)
-      segs.push({ wire: w.id, a: stops[i - 1], b: stops[i], current: 0 });
+      segs.push({ wire: wire.id, a: stops[i - 1], b: stops[i], current: 0 });
   }
 
   const edges = new Map<string, { seg: number; to: string }[]>();
   segs.forEach((sg, i) => {
-    const [a, b] = [key(sg.a), key(sg.b)];
+    const [a, b] = [pointKey(sg.a), pointKey(sg.b)];
     if (a === b) return;
     edges.set(a, [...(edges.get(a) ?? []), { seg: i, to: b }]);
     edges.set(b, [...(edges.get(b) ?? []), { seg: i, to: a }]);
@@ -127,7 +127,7 @@ export function wireFlows(s: Schematic, currents: Record<string, number[]>): Wir
       const k = order[i];
       const { seg, from } = parent.get(k)!;
       const out = subtotal.get(k)!;
-      segs[seg].current = key(segs[seg].a) === k ? out : -out;
+      segs[seg].current = pointKey(segs[seg].a) === k ? out : -out;
       subtotal.set(from, subtotal.get(from)! + out);
     }
   }

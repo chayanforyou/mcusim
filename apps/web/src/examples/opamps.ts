@@ -108,7 +108,7 @@ export const OP_AMPS: Example[] = [
       "Change RF and watch the scope.",
     ],
     build: () => {
-      const s = new Sketch("opamp-non-inverting.mcusim")
+      const sketch = new Sketch("opamp-non-inverting.mcusim")
         .add("U1", "opamp", [400, 220], { model: "TL072" })
         .add("RG", "resistor", [280, 200], { params: { ohms: 10e3 } })
         .add("RF", "resistor", [400, 120], { params: { ohms: 47e3 } })
@@ -121,9 +121,9 @@ export const OP_AMPS: Example[] = [
         .wire("RF.2", [480, 120], [480, 220])
         .ground("FG1.com")
         .label([300, 240], "in", 2);
-      powered(s, "U1");
-      s.wire("U1.3", [480, 220]).label([480, 220], "out", 0).probes("out", "in");
-      return rails(s, [100, 120]).done();
+      powered(sketch, "U1");
+      sketch.wire("U1.3", [480, 220]).label([480, 220], "out", 0).probes("out", "in");
+      return rails(sketch, [100, 120]).done();
     },
   },
   {
@@ -141,7 +141,7 @@ export const OP_AMPS: Example[] = [
       "Through the follower U1 the same load gets the full 6 V.",
     ],
     build: () => {
-      const s = new Sketch("voltage-follower.mcusim")
+      const sketch = new Sketch("voltage-follower.mcusim")
         .add("V1", "dcVoltage", [80, 260], { params: { volts: 12 } })
         .add("R1", "resistor", [200, 180], { rot: 1, params: { ohms: 100e3 } })
         .add("R2", "resistor", [200, 300], { rot: 1, params: { ohms: 100e3 } })
@@ -170,8 +170,8 @@ export const OP_AMPS: Example[] = [
         .label([320, 240], "direct", 3)
         .label([740, 220], "buffered", 3)
         .probes("direct", "buffered");
-      for (const id of ["R2", "RL1", "VM1", "R4", "RL2", "VM2"]) s.ground(`${id}.2`);
-      return s.done();
+      for (const id of ["R2", "RL1", "VM1", "R4", "RL2", "VM2"]) sketch.ground(`${id}.2`);
+      return sketch.done();
     },
   },
   {
@@ -189,7 +189,7 @@ export const OP_AMPS: Example[] = [
       "Out = −(2 V + half the sine): a small sine riding on −2 V.",
     ],
     build: () => {
-      const s = new Sketch("summing-amplifier.mcusim")
+      const sketch = new Sketch("summing-amplifier.mcusim")
         .add("U1", "opamp", [440, 240], { model: "TL072" })
         .add("V1", "dcVoltage", [120, 180], { params: { volts: 2 } })
         .add("FG1", "funcGen", [200, 300], { params: { freq: 500, amplitude: 1 } })
@@ -207,9 +207,9 @@ export const OP_AMPS: Example[] = [
         .wire("U1.1", [380, 260])
         .ground([380, 260])
         .label([200, 220], "in", 2);
-      powered(s, "U1");
-      s.wire("U1.3", [520, 240]).label([520, 240], "out", 0).probes("out", "in");
-      return rails(s, [0, 120]).done();
+      powered(sketch, "U1");
+      sketch.wire("U1.3", [520, 240]).label([520, 240], "out", 0).probes("out", "in");
+      return rails(sketch, [0, 120]).done();
     },
   },
   {
@@ -227,7 +227,7 @@ export const OP_AMPS: Example[] = [
       "Raise both inputs by the same amount and the output does not move.",
     ],
     build: () => {
-      const s = new Sketch("difference-amplifier.mcusim")
+      const sketch = new Sketch("difference-amplifier.mcusim")
         .add("U1", "opamp", [440, 240], { model: "TL072" })
         .add("V1", "dcVoltage", [120, 260], { params: { volts: 2 } })
         .add("V2", "dcVoltage", [220, 320], { params: { volts: 2.2 } })
@@ -250,8 +250,8 @@ export const OP_AMPS: Example[] = [
         .ground("VM1.2")
         .label([560, 240], "out", 3)
         .probes("out");
-      powered(s, "U1");
-      return rails(s, [0, 100]).done();
+      powered(sketch, "U1");
+      return rails(sketch, [0, 100]).done();
     },
   },
   {
@@ -269,7 +269,7 @@ export const OP_AMPS: Example[] = [
       "RB keeps the output from drifting to a rail.",
     ],
     build: () => {
-      const s = new Sketch("opamp-integrator.mcusim")
+      const sketch = new Sketch("opamp-integrator.mcusim")
         .add("U1", "opamp", [440, 240], { model: "TL072" })
         .add("FG1", "funcGen", [200, 300], { params: { wave: 1, freq: 500, amplitude: 1 } })
         .add("R1", "resistor", [320, 220], { params: { ohms: 10e3 } })
@@ -286,9 +286,9 @@ export const OP_AMPS: Example[] = [
         .ground([380, 260])
         .label([200, 220], "in", 2)
         .settings({ window: 10e-3, start: "zero" });
-      powered(s, "U1");
-      s.wire("U1.3", [520, 240]).label([520, 240], "out", 0).probes("out", "in");
-      return rails(s, [60, 120]).done();
+      powered(sketch, "U1");
+      sketch.wire("U1.3", [520, 240]).label([520, 240], "out", 0).probes("out", "in");
+      return rails(sketch, [60, 120]).done();
     },
   },
   {
@@ -306,7 +306,7 @@ export const OP_AMPS: Example[] = [
       "Set FG1 to 100 Hz, 1 kHz and 10 kHz and compare the output with the input.",
     ],
     build: () => {
-      const s = new Sketch("sallen-key-lowpass.mcusim")
+      const sketch = new Sketch("sallen-key-lowpass.mcusim")
         .add("U1", "opamp", [520, 240], { model: "TL072" })
         .add("FG1", "funcGen", [160, 320], { params: { freq: 1e3, amplitude: 1 } })
         .add("R1", "resistor", [280, 260], { params: { ohms: 10e3 } })
@@ -323,9 +323,9 @@ export const OP_AMPS: Example[] = [
         .wire("C1.2", [600, 120], [600, 240])
         .wire("U1.2", [460, 220], [460, 140], [600, 140])
         .label([160, 260], "in", 2);
-      powered(s, "U1");
-      s.wire("U1.3", [600, 240]).label([600, 240], "out", 0).probes("out", "in");
-      return rails(s, [40, 120]).settings({ speed: 0.01 }).done();
+      powered(sketch, "U1");
+      sketch.wire("U1.3", [600, 240]).label([600, 240], "out", 0).probes("out", "in");
+      return rails(sketch, [40, 120]).settings({ speed: 0.01 }).done();
     },
   },
   {
@@ -389,7 +389,7 @@ export const OP_AMPS: Example[] = [
     ],
     supplyLabels: "the ±12 V rails would run round the whole circuit",
     build: () => {
-      const s = new Sketch("bridge-in-amp.mcusim")
+      const sketch = new Sketch("bridge-in-amp.mcusim")
         .add("V1", "dcVoltage", [100, 260], { params: { volts: 5 } })
         .add("R1", "resistor", [220, 180], { rot: 1, params: { ohms: 10e3 } })
         .add("R2", "resistor", [220, 300], { rot: 1, params: { ohms: 10e3 } })
@@ -421,7 +421,7 @@ export const OP_AMPS: Example[] = [
         .ground("VM1.2")
         .label([720, 260], "out", 3)
         .probes("b", "out");
-      return rails(s, [-20, 140]).done();
+      return rails(sketch, [-20, 140]).done();
     },
   },
   {
@@ -439,7 +439,7 @@ export const OP_AMPS: Example[] = [
       "Negative half-waves come out flipped and full size; positive ones are blocked.",
     ],
     build: () => {
-      const s = new Sketch("precision-rectifier.mcusim")
+      const sketch = new Sketch("precision-rectifier.mcusim")
         .add("U1", "opamp", [440, 260], { model: "TL072" })
         .add("FG1", "funcGen", [200, 320], { params: { freq: 1e3, amplitude: 0.3 } })
         .add("R1", "resistor", [320, 240], { params: { ohms: 10e3 } })
@@ -457,9 +457,9 @@ export const OP_AMPS: Example[] = [
         .wire("U1.1", [380, 280])
         .ground([380, 280])
         .label([200, 240], "in", 2);
-      powered(s, "U1");
-      s.wire("D2.cathode", [640, 260]).label([640, 260], "out", 0).probes("out", "in");
-      return rails(s, [60, 120]).done();
+      powered(sketch, "U1");
+      sketch.wire("D2.cathode", [640, 260]).label([640, 260], "out", 0).probes("out", "in");
+      return rails(sketch, [60, 120]).done();
     },
   },
 ];

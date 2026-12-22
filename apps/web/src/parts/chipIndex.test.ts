@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { CHIP_FAMILIES, CHIP_INDEX, normalize, searchChips, typeAliases } from "./chipIndex";
-import { CATALOG, PARTS } from "./registry";
+import { CHIP_FAMILIES, CHIP_INDEX, mcuPinTitle, normalize, searchChips, typeAliases } from "./chipIndex";
+import type { Part } from "@/editor/model";
+import { CATALOG, PARTS, pinNamesOf } from "./registry";
 
 const names = (q: string, f?: Parameters<typeof searchChips>[1]) => searchChips(q, f).map((e) => e.name);
 const first = (q: string) => searchChips(q)[0]?.name;
@@ -32,6 +33,67 @@ describe("chip index", () => {
     expect(hc595).toMatchObject({ family: "Logic 74xx", description: "8-bit shift register" });
     expect(hc595.pins.map((p) => p.name)).toEqual(expect.arrayContaining(["SER", "SRCLK", "RCLK", "QH'"]));
     expect(CHIP_INDEX.find((e) => e.name === "CD4011")?.family).toBe("Logic 40xx");
+  });
+
+  it("gives the PY32F002A its package pins, memory and peripherals", () => {
+    const py = CHIP_INDEX.find((c) => c.name === "PY32F002A")!;
+    expect(py.family).toBe("PY32");
+    expect(py.pins).toHaveLength(20);
+    expect(py.pins[1]).toMatchObject({
+      number: 2,
+      name: "PA13",
+      functions: expect.arrayContaining(["SWDIO"]),
+    });
+    expect(py.facts).toEqual(["Flash: 20 KB"]);
+    expect(py.peripherals).toEqual(["Analog inputs (10)", "CCP / PWM", "UART", "I2C", "SPI"]);
+  });
+
+  it("gives the PY32F002AL15S its SOP-8 pins", () => {
+    const py = CHIP_INDEX.find((c) => c.name === "PY32F002AL15S")!;
+    expect(py.family).toBe("PY32");
+    expect(py.pins.map((p) => p.name)).toEqual(["VCC", "PA4", "PA3", "PA14", "PA13", "PA2", "PA1", "GND"]);
+    expect(py.facts).toEqual(["Flash: 20 KB"]);
+  });
+
+  it("gives the CH32V003s their package pins, memory and peripherals", () => {
+    const [f4, a4, j4] = ["F4P6", "A4M6", "J4M6"].map((s) =>
+      CHIP_INDEX.find((c) => c.name === `CH32V003${s}`)!,
+    );
+    expect([f4, a4, j4].map((c) => [c.family, c.pins.length])).toEqual([
+      ["CH32", 20],
+      ["CH32", 16],
+      ["CH32", 8],
+    ]);
+    // Pin 8 of the SOP-8 is three port pins at once.
+    expect(j4.pins[7]).toMatchObject({
+      name: "PD4",
+      functions: expect.arrayContaining(["PD5", "PD1", "USART1_TX", "SWIO"]),
+    });
+    expect(f4.facts).toEqual(["Flash: 16 KB"]);
+    expect(f4.peripherals).toEqual(["Analog inputs (8)", "CCP / PWM", "UART", "I2C", "SPI"]);
+  });
+
+  it("gives the STM8S003 its package pins, memory and peripherals", () => {
+    const stm8 = CHIP_INDEX.find((c) => c.name === "STM8S003F3P6")!;
+    expect(stm8.family).toBe("STM8");
+    expect(stm8.pins[8]).toMatchObject({ number: 9, name: "VDD" });
+    expect(stm8.facts).toEqual(["Flash: 8 KB"]);
+    expect(stm8.peripherals).toEqual(["Analog inputs (5)", "CCP / PWM", "UART", "I2C", "SPI"]);
+  });
+
+  it("gives the STC8 its package pins, memory and peripherals", () => {
+    const stc = CHIP_INDEX.find((c) => c.name === "STC8G1K08A")!;
+    expect(stc.family).toBe("STC");
+    expect(stc.pins[6]).toMatchObject({ number: 7, name: "P3.2" });
+    expect(stc.facts).toEqual(["Flash: 8 KB"]);
+    expect(stc.peripherals).toEqual([
+      "Analog inputs (6)",
+      "CCP / PWM",
+      "UART",
+      "I2C",
+      "SPI",
+      "External interrupt",
+    ]);
   });
 
   it("gives PIC devices their package pins, memory and peripherals", () => {
@@ -132,5 +194,23 @@ describe("chip search", () => {
 
   it("returns nothing for an unknown type", () => {
     expect(searchChips("xyz123")).toEqual([]);
+  });
+});
+
+describe("mcuPinTitle", () => {
+  it("names a board's pin by header and chip, a bare chip's by package number", () => {
+    const at = (kind: Part["kind"], pin: string, extra: Partial<Part> = {}) => {
+      const part = { id: "U1", kind, at: [0, 0], rot: 0, params: {}, ...extra } as Part;
+      return mcuPinTitle(
+        part,
+        pinNamesOf(part)!.findIndex((n) => n.trim() === pin),
+      );
+    };
+    expect(at("arduinoUno", "D1")).toBe("D1 (PD1)");
+    expect(at("arduinoNano", "RX0")).toBe("RX0 (PD0)");
+    expect(at("esp32devkit", "TX2")).toBe("TX2 (GPIO17)");
+    // Datasheet: PD1 is pin 3 of the DIP-28.
+    expect(at("atmega328p", "PD1")).toBe("PD1, pin 3");
+    expect(at("atmega328p", "PD1", { pinout: "ports" })).toBe("PD1");
   });
 });

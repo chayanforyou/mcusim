@@ -4,7 +4,7 @@ import { historyReducer, initHistory } from "./history";
 import { PARTS } from "@/parts/registry";
 import { emptySchematic, onlyPart, type Schematic } from "./model";
 import { connectivity, pinPositions } from "./netlist";
-import { eq, onSegmentInterior } from "./geometry";
+import { samePoint, onSegmentInterior } from "./geometry";
 import { apply, canRename, copy, nextId, paste, type Edit } from "./ops";
 import { parseSchematic } from "./storage";
 
@@ -72,13 +72,14 @@ describe("ops", () => {
       const next = apply(s, edit);
       // Dropping a pin onto an unrelated wire or pin joins nets on purpose; skip those.
       const before = pinPositions(s.parts.find((p) => p.id === id)!);
-      const own = s.wires.filter((w) => before.some((q) => eq(q, w.a) || eq(q, w.b)));
+      const own = s.wires.filter((w) => before.some((q) => samePoint(q, w.a) || samePoint(q, w.b)));
       const others = s.parts.filter((p) => p.id !== id).flatMap(pinPositions);
       const drops = pinPositions(next.parts.find((p) => p.id === id)!).some(
         (q) =>
-          others.some((o) => eq(o, q)) ||
+          others.some((o) => samePoint(o, q)) ||
           s.wires.some(
-            (w) => !own.includes(w) && (eq(w.a, q) || eq(w.b, q) || onSegmentInterior(q, w.a, w.b)),
+            (w) =>
+              !own.includes(w) && (samePoint(w.a, q) || samePoint(w.b, q) || onSegmentInterior(q, w.a, w.b)),
           ),
       );
       if (drops) continue;

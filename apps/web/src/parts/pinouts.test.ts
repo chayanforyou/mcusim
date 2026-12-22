@@ -5,7 +5,9 @@
  * documents: DS70118J, DS70138G, DS41291D, DS41190G, DS41211D, DS39597C,
  * DS30325B, DS35007C, DS40300C, DS40044G, DS40039F, DS39582C. ATmega328P:
  * Atmel 8161CS and 8271DS (Microchip's own download refused the fetch, so
- * these two Atmel documents were read from university mirrors).
+ * these two Atmel documents were read from university mirrors). STC8G1K08A:
+ * STC8G family Reference Manual, 2022-03-09. PY32F002A: Puya PY32F002A
+ * datasheet Rev 0.1 (TSSOP20 pin diagram) and Rev 0.2 (SOP8, table 3-2).
  */
 import { describe, expect, it } from "vitest";
 import type { Part } from "@/editor/model";
@@ -18,10 +20,22 @@ import {
   ESP32_DEVKIT,
   NANO,
   NODEMCU,
+  CH32V003_EVT,
+  NUCLEO_F446,
+  stm32PinNames,
   PRO_MINI,
   UNO,
 } from "./boards";
-import { ATMEGA328P_PACKAGE, DSPIC30F2010_PACKAGE, DSPIC30F4013_PACKAGE } from "./chips";
+import {
+  ATMEGA328P_PACKAGE,
+  DSPIC30F2010_PACKAGE,
+  DSPIC30F4013_PACKAGE,
+  PY32F002A_PACKAGE,
+  PY32F002AL15S_PACKAGE,
+  ch32Pins,
+  STC8G1K08A_PACKAGE,
+  STM8S003_PACKAGE,
+} from "./chips";
 import { LCD_PINS } from "./lcdArt";
 import { PIC_DEVICES } from "./picDevices";
 import { pinNamesOf, TLP250_PINS, type PartKind } from "./registry";
@@ -41,6 +55,36 @@ describe("package pinouts", () => {
       words(`MCLR RB0 RB1 RB2 RB3 RB4 RB5 RB6 RB7 RB8 VDD VSS OSC1 RC15 RC13 RC14 RA11 RD9 RD3 VSS
              VDD RD2 RD8 RF6 RF3 RF2 RF5 RF4 RF1 RF0 VSS VDD RD1 RD0 RB12 RB11 RB10 RB9 AVSS AVDD`),
     );
+  });
+
+  it("STC8G1K08A SOP-8 / DIP-8 (STC8G manual)", () => {
+    expect(STC8G1K08A_PACKAGE.map((p) => p.name)).toEqual(words("P5.4 VCC P5.5 GND P3.0 P3.1 P3.2 P3.3"));
+  });
+
+  it("PY32F002A TSSOP-20 (PY32F002A datasheet)", () => {
+    expect(PY32F002A_PACKAGE.map((p) => p.name)).toEqual(
+      words("VSS PA13 PA14 PB3 PB6 PA6 PA5 PF0 PF1 PF2 PA0 PA1 PA2 PA3 PA4 PA7 PB0 PB2 PB1 VCC"),
+    );
+  });
+
+  it("PY32F002AL15S SOP-8 (PY32F002A datasheet)", () => {
+    expect(PY32F002AL15S_PACKAGE.map((p) => p.name)).toEqual(words("VCC PA4 PA3 PA14 PA13 PA2 PA1 GND"));
+  });
+
+  // DS7147 Rev 10, figure 4 (read off the drawing).
+  it("STM8S003F3P6 TSSOP-20 (STM8S003 datasheet)", () => {
+    expect(STM8S003_PACKAGE.map((p) => p.name)).toEqual(
+      words("PD4 PD5 PD6 NRST PA1 PA2 VSS VCAP VDD PA3 PB5 PB4 PC3 PC4 PC5 PC6 PC7 PD1 PD2 PD3"),
+    );
+  });
+
+  // CH32V003 datasheet V1.8, pin diagrams of chapter 2.1 (read off the drawings).
+  it.each([
+    ["ch32v003f4p6", "PD4 PD5 PD6 NRST PA1 PA2 VSS PD0 VDD PC0 PC1 PC2 PC3 PC4 PC5 PC6 PC7 PD1 PD2 PD3"],
+    ["ch32v003a4m6", "PC1 PC2 PC3 PC4 PC6 PC7 PD1 PD4 PD5 PD6 NRST PA1 PA2 VSS VDD PC0"],
+    ["ch32v003j4m6", "PD6/PA1 VSS PA2 VDD PC1 PC2 PC4 PD4/PD5/PD1"],
+  ] as const)("%s (CH32V003 datasheet)", (kind, pins) => {
+    expect(ch32Pins(kind).pkg.map((p) => p.name)).toEqual(words(pins));
   });
 
   it("ATmega328P PDIP-28 (Atmel 8161CS, 8271DS)", () => {
@@ -119,6 +163,7 @@ describe("module headers and small packages", () => {
     ["glcd", "st7920", "VSS VDD V0 RS R/W E DB0 DB1 DB2 DB3 DB4 DB5 DB6 DB7 PSB NC RST VOUT BLA BLK"],
     ["tft", "ili9341-28", "VCC GND CS RESET DC SDI SCK LED SDO T_CLK T_CS T_DIN T_DO T_IRQ"],
     ["tft", "st7735-18", "VCC GND CS RESET A0 SDA SCK LED"],
+    ["tft", "st7789-fpc", "NC GND CS DC SCK SDA RESET TE IOVCC VCI LED+ LED- LED- LED-"],
   ] as [PartKind, string | undefined, string][])("%s %s", (kind, model, pins) => {
     expect(names(kind, model).map((n) => n.split(" (")[0])).toEqual(words(pins));
   });
@@ -224,6 +269,41 @@ describe("board headers", () => {
     });
   });
 
+  // WCH's schematic CH32V003F4P6-R0-1v1 (P1, P2, P4) and the silkscreen on its photo.
+  it("CH32V003F4P6 EVT, headers P1, P2 and P4", () => {
+    const side = (left: boolean) =>
+      CH32V003_EVT.pins
+        .filter((q) => q.at[0] < 0 === left)
+        .sort((q, r) => q.at[1] - r.at[1])
+        .map((q) => q.name);
+    // Each row's outer pin, then its inner one.
+    expect(side(true)).toEqual(words("VCC VCC PD4 PD5 PD6 NRST PA1 PA2 PD0 PC0 GND GND GND GND"));
+    expect(side(false)).toEqual(words("LED2 LED1 VCC VCC GND GND PD1 PD3 PC7 PD2 PC5 PC6 PC3 PC4 PC1 PC2"));
+    // Every port pin of the chip is on a header, once.
+    const ports = CH32V003_EVT.pins.map((q) => q.signal).filter((s) => /^P[ACD]\d$/.test(s));
+    expect(ports.sort()).toEqual([...stm32PinNames("CH32V003F4P6")].sort());
+  });
+
+  // UM1724 Rev 17, table 19, both connectors of each side from the top.
+  it("Nucleo-F446RE, ARDUINO connectors", () => {
+    const side = (left: boolean) =>
+      NUCLEO_F446.pins
+        .filter((q) => q.at[0] < 0 === left)
+        .sort((q, r) => q.at[1] - r.at[1])
+        .map((q) => `${q.name}=${q.signal}`);
+    expect(side(true)).toEqual(
+      words(
+        "NC=NC IOREF=3V3 RESET=RESET 3V3=3V3 5V=5V GND=GND GND=GND VIN=VIN A0=PA0 A1=PA1 A2=PA4 A3=PB0 A4=PC1 A5=PC0",
+      ),
+    );
+    expect(side(false)).toEqual(
+      words(
+        "D15=PB8 D14=PB9 AREF=NC GND=GND D13=PA5 D12=PA6 D11=PA7 D10=PB6 D9=PC7 D8=PA9 " +
+          "D7=PA8 D6=PB10 D5=PB4 D4=PB5 D3=PB3 D2=PA10 D1=PA2 D0=PA3",
+      ),
+    );
+  });
+
   it("NodeMCU DevKit v1.0, USB at the left", () => {
     expect(headers(NODEMCU)).toEqual({
       top: words("VIN G RST EN 3V G CLK SD0 CMD SD1 SD2 SD3 RSV RSV A0"),
@@ -271,6 +351,8 @@ describe("board headers", () => {
  *   the bare sensor is VDD DATA NC GND per Aosong DHT11 V1.3 and DHT22).
  * - HC-SR501: GND OUT +Power from the jumper end (MPJA 31227SC); ours is
  *   the same sequence from the other end.
+ * - 0.96" SSD1306 I2C OLED: GND VCC SCL SDA, the common order (from
+ *   memory; some boards swap GND and VCC).
  * - SG90: brown GND, red V+, orange signal (TowerPro).
  * - 28BYJ-48: Kiatronics connector 1 blue, 2 pink, 3 yellow, 4 orange,
  *   5 red; ours is the same sequence from pin 5.
@@ -284,6 +366,7 @@ describe("module headers", () => {
   it.each([
     ["rtc", "ds3231", "32K SQW SCL SDA VCC GND"],
     ["rtc", "ds1307", "SQ DS SCL SDA VCC GND BAT"],
+    ["oled", undefined, "GND VCC SCL SDA"],
     ["hub75", undefined, "R1 G1 B1 GND R2 G2 B2 E A B C D CLK LAT OE GND"],
     ["dht", undefined, "+ OUT −"],
     ["pir", undefined, "VCC OUT GND"],

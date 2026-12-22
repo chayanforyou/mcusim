@@ -19,8 +19,8 @@ export type HistoryAction =
   /** Set (or with null clear) an instrument panel's layout: a view setting, not undoable. */
   | { type: "layout"; id: string; layout: PanelLayout | null };
 
-function withPanels(s: Schematic, panels: Schematic["panels"]): Schematic {
-  const rest = { ...s };
+function withPanels(schematic: Schematic, panels: Schematic["panels"]): Schematic {
+  const rest = { ...schematic };
   delete rest.panels;
   return panels && Object.keys(panels).length ? { ...rest, panels } : rest;
 }

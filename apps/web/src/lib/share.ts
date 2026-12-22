@@ -67,8 +67,8 @@ function fromBase64Url(text: string): Uint8Array {
 }
 
 /** Encode `s` as the value of a share fragment (without `#s=`). */
-export async function encodeShare(s: Schematic): Promise<string> {
-  const json = new TextEncoder().encode(JSON.stringify(withGeometry(s)));
+export async function encodeShare(schematic: Schematic): Promise<string> {
+  const json = new TextEncoder().encode(JSON.stringify(withGeometry(schematic)));
   const packed = await drain(pipe(json, new CompressionStream("deflate-raw")), Infinity);
   return VERSION + toBase64Url(packed);
 }
@@ -106,6 +106,6 @@ export function replacingWork(doc: Schematic): boolean {
 }
 
 /** A link to the page at `base` (without fragment) that opens `s`. */
-export async function shareUrl(base: string, s: Schematic): Promise<string> {
-  return `${base}#${SHARE_KEY}=${await encodeShare(s)}`;
+export async function shareUrl(base: string, schematic: Schematic): Promise<string> {
+  return `${base}#${SHARE_KEY}=${await encodeShare(schematic)}`;
 }

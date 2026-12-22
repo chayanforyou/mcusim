@@ -31,10 +31,10 @@
 //! are not modelled, nor the KS0108's read-modify-write timing.
 
 use super::{ChipDef, DotScreen, Io, IoDrive, Logic, PinKind, Screen, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const KS_PARAMS: [Param; 2] = [p(&["CSHIGH"], 1.0), p(&["VCC"], 5.0)];
-const ST_PARAMS: [Param; 1] = [p(&["VCC"], 5.0)];
+const KS_PARAMS: [Param; 2] = [param(&["CSHIGH"], 1.0), param(&["VCC"], 5.0)];
+const ST_PARAMS: [Param; 1] = [param(&["VCC"], 5.0)];
 
 const W: usize = 128;
 const H: usize = 64;
@@ -49,8 +49,8 @@ fn timing(vcc: f64, [vil, vih]: [f64; 2]) -> Timing {
         vcc,
         vil: vil * vcc,
         vih: vih * vcc,
-        tpd: 0.0,
-        tr: 20e-9,
+        delay: 0.0,
+        transition: 20e-9,
         rout: 200.0,
         rin: 1e9,
         rpull: 50e3,
@@ -118,7 +118,7 @@ impl Rst {
     /// Whether RST is high; turns the pull-up (`Io` pin `k`) on at first.
     fn high(&mut self, io: &mut Io<'_>, pin: usize, k: usize) -> bool {
         if !std::mem::replace(&mut self.started, true) {
-            io.forecast = Some((io.t, vec![(io.t, k, IoDrive::PullUp)]));
+            io.forecast = Some((io.time, vec![(io.time, k, IoDrive::PullUp)]));
         }
         self.open || io.inputs[pin]
     }
@@ -138,7 +138,7 @@ struct Half {
     on: bool,
     resetting: bool,
     page: usize,
-    y: usize,
+    column: usize,
     start: usize,
     output: u8,
 }
@@ -154,7 +154,7 @@ impl Half {
     fn instruction(&mut self, v: u8) {
         match v {
             0x3E | 0x3F => self.on = v & 1 == 1,
-            0x40..=0x7F => self.y = usize::from(v & 0x3F),
+            0x40..=0x7F => self.column = usize::from(v & 0x3F),
             0xB8..=0xBF => self.page = usize::from(v & 7),
             0xC0..=0xFF => self.start = usize::from(v & 0x3F),
             _ => {}
@@ -162,17 +162,17 @@ impl Half {
     }
 
     fn write(&mut self, v: u8) {
-        let (page, y) = (self.page, self.y);
+        let (page, y) = (self.page, self.column);
         self.ram()[page][y] = v;
-        self.y = (y + 1) % 64;
+        self.column = (y + 1) % 64;
     }
 
     /// Data read: the output register's byte, then load the next.
     fn read(&mut self) -> u8 {
         let out = self.output;
-        let (page, y) = (self.page, self.y);
+        let (page, y) = (self.page, self.column);
         self.output = self.ram()[page][y];
-        self.y = (y + 1) % 64;
+        self.column = (y + 1) % 64;
         out
     }
 
@@ -197,7 +197,7 @@ impl Ks0108 {
 
 impl Logic for Ks0108 {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         let (rs, rw) = (io.inputs[0], io.inputs[1]);
         // RST is `Io` pin 8 (after D0–D7).
         if !self.rst.high(io, 5 + 8, 8) {
@@ -467,7 +467,7 @@ mod tests {
         let mut outs: Vec<Option<bool>> = Vec::new();
         for (k, s) in steps.iter().enumerate() {
             let mut io = Io {
-                t: k as f64 * 1e-6,
+                time: k as f64 * 1e-6,
                 inputs: s,
                 prev: &prev,
                 analog: &[],
@@ -476,6 +476,7 @@ mod tests {
                 switches: &mut [],
                 wake: None,
                 forecast: None,
+                bursts: None,
             };
             l.eval(&mut io);
             prev = s.clone();

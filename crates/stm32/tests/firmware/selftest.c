@@ -229,7 +229,7 @@ static void floats(void) {
 }
 #endif
 
-#ifndef HOST
+#if !defined(HOST) && !defined(__riscv)
 #define REG(a) (*(volatile uint32_t *)(a))
 #define SYST_CSR REG(0xE000E010)
 #define SYST_RVR REG(0xE000E014)
@@ -421,11 +421,13 @@ int main(void) {
 #ifdef WITH_FLOAT
   out_str("fpctx ok\n");
 #endif
+#ifndef INTEGER_ONLY
   out_str("systick 5\nsvc 2 pendsv 1\nnest 12 12\nprimask 0 2\nfaults 2 cfsr 01008200\nexcl 1 0 1\nbitband 00000020 1\ncyccnt ok\n");
+#endif
 #ifdef WITH_FLOAT
   out_str("dsp 0\n");
 #endif
-#else
+#elif !defined(__riscv)
   exceptions();
 #ifdef __ARM_FEATURE_DSP
   dsp();

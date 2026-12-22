@@ -18,8 +18,8 @@ const L: usize = 19;
 fn edges(events: &[PinEvent], pin: usize, from: f64, to: f64) -> Vec<(f64, bool)> {
     events
         .iter()
-        .filter(|e| e.pin == pin && (from..to).contains(&e.t))
-        .map(|e| (e.t, e.drive == Drive::High))
+        .filter(|e| e.pin == pin && (from..to).contains(&e.time))
+        .map(|e| (e.time, e.drive == Drive::High))
         .collect()
 }
 
@@ -100,7 +100,10 @@ fn arduino_ledc_pwm_tone_and_fade() {
     // Duty 0 and full scale: steady levels, no edges.
     for (pin, drive) in [(A, Drive::Low), (B, Drive::High)] {
         assert_eq!(edges(&events, pin, levels + m, fade), []);
-        let last = events.iter().rfind(|e| e.pin == pin && e.t < fade).unwrap();
+        let last = events
+            .iter()
+            .rfind(|e| e.pin == pin && e.time < fade)
+            .unwrap();
         assert_eq!(last.drive, drive, "GPIO{pin}");
     }
     // The fade: 0 to 4096 (100 %) in 100 ms, in hardware steps; the duty

@@ -27,17 +27,17 @@ export function PatternPanel({ part, running, onSet, onText }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" data-testid={`panel-${part.id}`}>
       <div className="flex flex-wrap items-end gap-3">
-        {def.params.map((d) =>
-          d.choices ? (
-            <label key={d.key} className="flex flex-col text-xs text-muted">
-              {d.name}
+        {def.params.map((param) =>
+          param.choices ? (
+            <label key={param.key} className="flex flex-col text-xs text-muted">
+              {param.name}
               <select
-                aria-label={d.name}
-                value={part.params[d.key]}
-                onChange={(e) => onSet(d.key, Number(e.target.value))}
+                aria-label={param.name}
+                value={part.params[param.key]}
+                onChange={(e) => onSet(param.key, Number(e.target.value))}
                 className="mt-1 h-8 rounded-md border border-line bg-raised px-2 text-sm text-fg"
               >
-                {d.choices.map((c) => (
+                {param.choices.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -45,11 +45,11 @@ export function PatternPanel({ part, running, onSet, onText }: Props) {
               </select>
             </label>
           ) : (
-            <div key={`${d.key}:${part.params[d.key]}`} className="w-40">
+            <div key={`${param.key}:${part.params[param.key]}`} className="w-40">
               <ParamField
-                def={d}
-                value={part.params[d.key]}
-                onCommit={(v) => onSet(d.key, v)}
+                def={param}
+                value={part.params[param.key]}
+                onCommit={(v) => onSet(param.key, v)}
                 scaled={false}
               />
             </div>

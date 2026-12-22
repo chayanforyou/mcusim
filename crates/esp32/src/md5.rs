@@ -44,7 +44,7 @@ fn transform(h: &mut [u32; 4], block: &[u8]) {
 }
 
 struct Ctx {
-    h: [u32; 4],
+    digest: [u32; 4],
     /// Message length in bytes so far.
     len: u64,
     buf: [u8; 64],
@@ -57,11 +57,11 @@ fn word(bus: &mut dyn Bus, at: u32) -> Result<u32, String> {
 
 fn load(bus: &mut dyn Bus, at: u32) -> Result<Ctx, String> {
     let mut c = Ctx {
-        h: [0; 4],
+        digest: [0; 4],
         len: 0,
         buf: [0; 64],
     };
-    for (k, h) in c.h.iter_mut().enumerate() {
+    for (k, h) in c.digest.iter_mut().enumerate() {
         *h = word(bus, at + 4 * k as u32)?;
     }
     let bits = u64::from(word(bus, at + 16)?) | u64::from(word(bus, at + 20)?) << 32;
@@ -73,7 +73,7 @@ fn load(bus: &mut dyn Bus, at: u32) -> Result<Ctx, String> {
 }
 
 fn store(bus: &mut dyn Bus, at: u32, c: &Ctx) -> Result<(), String> {
-    for (k, &h) in c.h.iter().enumerate() {
+    for (k, &h) in c.digest.iter().enumerate() {
         bus.write(at + 4 * k as u32, 4, h);
     }
     let bits = c.len * 8;
@@ -91,14 +91,14 @@ fn update(c: &mut Ctx, data: &[u8]) {
         c.len += 1;
         if c.len % 64 == 0 {
             let block = c.buf;
-            transform(&mut c.h, &block);
+            transform(&mut c.digest, &block);
         }
     }
 }
 
 impl Ctx {
     const INIT: Self = Self {
-        h: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
+        digest: [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476],
         len: 0,
         buf: [0; 64],
     };
@@ -112,7 +112,7 @@ impl Ctx {
         }
         update(&mut self, &bits.to_le_bytes());
         let mut out = [0; 16];
-        for (o, w) in out.chunks_mut(4).zip(self.h) {
+        for (o, w) in out.chunks_mut(4).zip(self.digest) {
             o.copy_from_slice(&w.to_le_bytes());
         }
         out

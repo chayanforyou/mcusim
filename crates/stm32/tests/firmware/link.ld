@@ -7,7 +7,7 @@ MEMORY {
 ENTRY(reset_handler)
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 SECTIONS {
-  .vectors : { KEEP(*(.vectors)) } > FLASH
+  .vectors : { KEEP(*(.start)) KEEP(*(.vectors)) } > FLASH
   .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
   .ARM.exidx : { *(.ARM.exidx*) } > FLASH
   _sidata = LOADADDR(.data);

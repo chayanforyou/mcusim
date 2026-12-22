@@ -7,18 +7,18 @@ import type { Category, Example, Level } from "./types";
 const built = new WeakMap<Example, Schematic>();
 
 /** The example's schematic, built on first use. Treat it as read-only: it is shared. */
-export function schematicOf(e: Example): Schematic {
-  let s = built.get(e);
+export function schematicOf(example: Example): Schematic {
+  let s = built.get(example);
   if (!s) {
-    s = e.build();
-    built.set(e, s);
+    s = example.build();
+    built.set(example, s);
   }
   return s;
 }
 
 /** Components in the example: ground symbols and net labels are not counted. */
-export function partCount(e: Example): number {
-  return schematicOf(e).parts.filter((p) => p.kind !== "ground" && p.kind !== "label").length;
+export function partCount(example: Example): number {
+  return schematicOf(example).parts.filter((part) => part.kind !== "ground" && part.kind !== "label").length;
 }
 
 /** Lower-case text an example is found by. */
@@ -28,20 +28,28 @@ const haystacks = new WeakMap<Example, string>();
  * Build the example's search text (and its schematic) now, so a later search
  * does not have to: the dialog calls this for each example in idle time.
  */
-export function prepareSearch(e: Example): void {
-  haystack(e);
+export function prepareSearch(example: Example): void {
+  haystack(example);
 }
 
-function haystack(e: Example): string {
-  let text = haystacks.get(e);
+function haystack(example: Example): string {
+  let text = haystacks.get(example);
   if (text === undefined) {
-    const parts = schematicOf(e)
-      .parts.filter((p) => p.kind !== "ground" && p.kind !== "label")
-      .flatMap((p) => [p.kind, PARTS[p.kind].label, p.model ?? ""]);
-    text = [e.title, e.description, e.category, e.keywords, e.level, ...e.tags, ...new Set(parts)]
+    const parts = schematicOf(example)
+      .parts.filter((part) => part.kind !== "ground" && part.kind !== "label")
+      .flatMap((part) => [part.kind, PARTS[part.kind].label, part.model ?? ""]);
+    text = [
+      example.title,
+      example.description,
+      example.category,
+      example.keywords,
+      example.level,
+      ...example.tags,
+      ...new Set(parts),
+    ]
       .join(" ")
       .toLowerCase();
-    haystacks.set(e, text);
+    haystacks.set(example, text);
   }
   return text;
 }
@@ -53,8 +61,8 @@ function haystack(e: Example): string {
 export function searchExamples(examples: readonly Example[], query: string): Example[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...examples];
-  return examples.filter((e) => {
-    const text = haystack(e);
+  return examples.filter((example) => {
+    const text = haystack(example);
     return words.every((w) => text.includes(w));
   });
 }
@@ -69,7 +77,9 @@ export interface ExampleFilter {
 /** Examples passing every filter at once (level AND category AND search), in library order. */
 export function filterExamples(examples: readonly Example[], f: ExampleFilter): Example[] {
   return searchExamples(examples, f.query).filter(
-    (e) => (f.level === "all" || e.level === f.level) && (f.category === "all" || e.category === f.category),
+    (example) =>
+      (f.level === "all" || example.level === f.level) &&
+      (f.category === "all" || example.category === f.category),
   );
 }
 
@@ -84,6 +94,6 @@ export function categoryCounts(
 ): Record<Category | "all", number> {
   const pool = filterExamples(examples, { ...f, category: "all" });
   const counts = { all: pool.length } as Record<Category | "all", number>;
-  for (const c of categories) counts[c] = pool.filter((e) => e.category === c).length;
+  for (const c of categories) counts[c] = pool.filter((example) => example.category === c).length;
   return counts;
 }

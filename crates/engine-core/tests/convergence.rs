@@ -590,3 +590,77 @@ fn hundred_stage_inverter_chains_run_through_their_edges_with_gear2() {
     assert_chain_follows_the_pulse(&net, 100, Method::Gear2, "no capacitance");
     assert_edge_runs_down_the_chain(100, Method::Gear2);
 }
+
+/// A capacitor with both ends on one net carries nothing: its huge C/h must
+/// not round the net's small conductances away.
+#[test]
+fn a_shorted_capacitor_changes_nothing() {
+    let run = |shorted: bool| {
+        let mut elements = serde_json::json!([
+            { "kind": "functionGenerator", "id": "FG", "pos": "in", "neg": "0", "wave": "square",
+              "freq": 41908.3, "amplitude": 1.835 },
+            { "kind": "resistor", "id": "R1", "a": "in", "b": "e", "ohms": 369828.0 },
+            { "kind": "bjt", "id": "Q1", "c": "open", "b": "b", "e": "e", "pnp": true },
+            { "kind": "resistor", "id": "R2", "a": "b", "b": "0", "ohms": 1e6 },
+        ]);
+        if shorted {
+            let c = serde_json::json!({ "kind": "capacitor", "id": "C1", "a": "e", "b": "e",
+                "farads": 103.8e-6 });
+            elements.as_array_mut().unwrap().push(c);
+        }
+        let net: Netlist =
+            serde_json::from_value(serde_json::json!({ "elements": elements })).unwrap();
+        let p = TranParams {
+            tstop: 1e-4,
+            tstep: 1e-6,
+            max_step: None,
+            method: Method::Trapezoidal,
+            tolerances: Default::default(),
+            start: Default::default(),
+        };
+        transient::run(&net, &p).unwrap()
+    };
+    let (with, without) = (run(true), run(false));
+    for t in [2e-5, 5e-5, 9e-5] {
+        let [a, b] = [&with, &without].map(|r| r.voltage_at("e", t).unwrap());
+        assert!((a - b).abs() < 1e-3, "{t}: {a} {b}");
+    }
+}
+
+/// An ideal junction straight across a source: the message names the part,
+/// not a loop of sources.
+#[test]
+fn an_ideal_junction_across_a_source_is_named() {
+    let solve = |elements: serde_json::Value| {
+        let net: Netlist =
+            serde_json::from_value(serde_json::json!({ "elements": elements })).unwrap();
+        engine_core::operating_point(&net).unwrap_err()
+    };
+    let v = |volts: f64| serde_json::json!({ "kind": "voltageSource", "id": "V1", "pos": "a", "neg": "0", "volts": volts });
+    let diode = serde_json::json!({ "kind": "diode", "id": "D1", "anode": "a", "cathode": "0" });
+    let bjt = serde_json::json!({ "kind": "bjt", "id": "Q1", "c": "0", "b": "a", "e": "0" });
+    for (volts, part, id) in [
+        (24.0, &diode, "D1"),
+        (12.0, &bjt, "Q1"),
+        (325.0, &diode, "D1"),
+    ] {
+        let e = solve(serde_json::json!([v(volts), part]));
+        assert_eq!(e, engine_core::EngineError::Overcurrent { id: id.into() });
+        assert!(e.to_string().contains("resistor in series"), "{e}");
+    }
+    // While running too: the diode conducts on the sine's first half.
+    let net: Netlist = serde_json::from_value(serde_json::json!({ "elements": [
+        { "kind": "functionGenerator", "id": "FG", "pos": "a", "neg": "0", "wave": "sine",
+          "freq": 7345.0, "amplitude": 13.3 }, diode ]}))
+    .unwrap();
+    let p = TranParams {
+        tstop: 1e-3,
+        tstep: 1e-5,
+        max_step: None,
+        method: Default::default(),
+        tolerances: Default::default(),
+        start: Default::default(),
+    };
+    let e = transient::run(&net, &p).unwrap_err();
+    assert_eq!(e, engine_core::EngineError::Overcurrent { id: "D1".into() });
+}

@@ -76,7 +76,7 @@ pub fn exists(k: usize) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct Gpio {
     out: u64,
-    en: u64,
+    enabled: u64,
     /// Interrupt status.
     pub status: u64,
     pin: [u32; PINS],
@@ -104,7 +104,7 @@ impl Gpio {
         }
         Self {
             out: 0,
-            en: 0,
+            enabled: 0,
             status: 0,
             pin: [0; PINS],
             out_sel: [SIG_GPIO; PINS],
@@ -121,8 +121,8 @@ impl Gpio {
         match off {
             0x04 => lo(self.out),
             0x10 => hi(self.out),
-            0x20 => lo(self.en),
-            0x2c => hi(self.en),
+            0x20 => lo(self.enabled),
+            0x2c => hi(self.enabled),
             // Strapping: GPIO0, GPIO2, MTDI, MTDO, GPIO5 for a flash boot.
             0x38 => 0x13,
             0x3c => lo(levels),
@@ -152,12 +152,12 @@ impl Gpio {
             0x10 => self.out = self.out & LOW | hi,
             0x14 => self.out |= hi,
             0x18 => self.out &= !hi,
-            0x20 => self.en = self.en & !LOW | lo,
-            0x24 => self.en |= lo,
-            0x28 => self.en &= !lo,
-            0x2c => self.en = self.en & LOW | hi,
-            0x30 => self.en |= hi,
-            0x34 => self.en &= !hi,
+            0x20 => self.enabled = self.enabled & !LOW | lo,
+            0x24 => self.enabled |= lo,
+            0x28 => self.enabled &= !lo,
+            0x2c => self.enabled = self.enabled & LOW | hi,
+            0x30 => self.enabled |= hi,
+            0x34 => self.enabled &= !hi,
             0x44 => self.status = self.status & !LOW | lo,
             0x48 => self.status |= lo,
             0x4c => self.status &= !lo,
@@ -213,7 +213,7 @@ impl Gpio {
     /// The GPIO interrupt line of `core` (0 PRO, 1 APP): PIN register
     /// enable bit 15 or 13.
     pub fn irq(&self, core: usize) -> bool {
-        self.status & self.enabled(if core == 0 { 4 } else { 1 }) != 0
+        self.status != 0 && self.status & self.enabled(if core == 0 { 4 } else { 1 }) != 0
     }
 
     /// What GPIO `k` drives; `signal` gives the level of a peripheral
@@ -236,7 +236,7 @@ impl Gpio {
             2 => {
                 let sel = self.out_sel[k];
                 let sig = sel & 0x1ff;
-                let gpio_oe = self.en >> k & 1 != 0;
+                let gpio_oe = self.enabled >> k & 1 != 0;
                 let (oe, high) = if sig == SIG_GPIO {
                     (gpio_oe, self.out >> k & 1 != 0)
                 } else if let Some(high) = signal(sig) {
@@ -285,7 +285,7 @@ impl Gpio {
 
     /// Latch interrupt status for the pins that `changed` to `levels`.
     pub fn edges(&mut self, levels: u64, changed: u64) {
-        for k in 0..PINS {
+        for k in (0..PINS).filter(|&k| self.pin[k] >> 7 & 7 != 0) {
             let lvl = levels >> k & 1 != 0;
             let ch = changed >> k & 1 != 0;
             let hit = match self.pin[k] >> 7 & 7 {

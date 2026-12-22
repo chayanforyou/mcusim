@@ -3,11 +3,12 @@
  * markers go on the canvas. Signals go by scope key: `v:<net>` for a voltage, `i:<part id>` for
  * a current (`probeRefs.ts` makes them from the document).
  */
+import { mcuPinTitle } from "@/parts/chipIndex";
 import type { Box } from "@/parts/outline";
 import { flagExtent } from "@/parts/netFlag";
 import { PARTS, pinNamesOf } from "@/parts/registry";
 import { designatorAt, designatorBoxes } from "@/parts/symbols";
-import { key as keyOf, type Pt } from "./geometry";
+import { pointKey as keyOf, type Pt } from "./geometry";
 import type { Part, Schematic } from "./model";
 import { pinPositions, type Connectivity } from "./netlist";
 import { textBox } from "./notes";
@@ -21,32 +22,41 @@ export function currentElement(part: Part): string {
 /** `traces` with the buffer column to read where it is not named by the trace's key. */
 export const traceColumns = <T extends { key: string; col?: string }>(traces: T[], parts: Part[]): T[] =>
   traces.map((t) => {
-    const part = t.key.startsWith("i:") ? parts.find((p) => p.id === t.key.slice(2)) : undefined;
+    const part = t.key.startsWith("i:") ? parts.find((part) => part.id === t.key.slice(2)) : undefined;
     const col = part && `i:${currentElement(part)}`;
     return col && col !== t.key ? { ...t, col } : t;
   });
 
 /** What to call `net` in a list: its label's name, or for an unnamed net also the first pin on it. */
-export function netTitle(s: Schematic, nets: Record<string, string[]>, net: string): string {
+export function netTitle(schematic: Schematic, nets: Record<string, string[]>, net: string): string {
   if (!/^N\d+$/.test(net)) return net;
-  for (const p of s.parts) {
-    const k = nets[p.id]?.indexOf(net) ?? -1;
-    if (k >= 0) return `${p.id}.${pinNamesOf(p)?.[k] ?? k + 1} (${net})`;
+  for (const part of schematic.parts) {
+    const k = nets[part.id]?.indexOf(net) ?? -1;
+    if (k >= 0) return `${part.id}.${pinNamesOf(part)?.[k] ?? k + 1} (${net})`;
   }
   return net;
 }
 
+/** The microcontroller pin on `net`, "U1 D1 (PD1)"; null if none is on it. */
+export function mcuPinOn(schematic: Schematic, nets: Record<string, string[]>, net: string): string | null {
+  for (const part of schematic.parts) {
+    const k = PARTS[part.kind].firmware ? (nets[part.id]?.indexOf(net) ?? -1) : -1;
+    if (k >= 0) return `${part.id} ${mcuPinTitle(part, k)}`;
+  }
+  return null;
+}
+
 /**
  * A probe's marker on the canvas: a scope channel (round, letter A to D, in the channel's
- * colour), a logic channel (square, its number, in the logic colour) or a serial pin (diamond, RX or TX).
+ * colour) or a logic channel (square, its number, in the logic colour).
  */
 export interface ProbeMarker {
-  kind: "scope" | "logic" | "serial";
-  /** Scope key (`v:<net>`, `i:<id>`), or the logic channel's or serial pin's net. */
+  kind: "scope" | "logic";
+  /** Scope key (`v:<net>`, `i:<id>`), or the logic channel's net. */
   probe: string;
-  /** "A" to "D", "0" to "15", or "RX" or "TX". */
+  /** "A" to "D", or "0" to "15". */
   label: string;
-  /** Scope channel index (colour), or logic channel or serial pin index. */
+  /** Scope channel index (colour), or logic channel. */
   slot: number;
   at: Pt;
 }
@@ -61,16 +71,16 @@ const extent = (pts: Pt[]): Box => {
 };
 
 /** Boxes of the texts drawn in `s`: part ids and values, net labels (flag and name) and text notes. */
-export function textBoxes(s: Schematic): Box[] {
+export function textBoxes(schematic: Schematic): Box[] {
   return [
-    ...s.parts.flatMap((p) => {
-      const d = designatorAt(p);
-      return d ? designatorBoxes(p, d) : [];
+    ...schematic.parts.flatMap((part) => {
+      const d = designatorAt(part);
+      return d ? designatorBoxes(part, d) : [];
     }),
-    ...s.parts.flatMap((p) => (p.kind === "label" ? [extent(flagExtent(p))] : [])),
-    ...(s.notes ?? []).flatMap((n): Box[] => {
-      if (n.kind !== "text") return [];
-      const [[x0, y0], [x1, y1]] = textBox(n);
+    ...schematic.parts.flatMap((part) => (part.kind === "label" ? [extent(flagExtent(part))] : [])),
+    ...(schematic.notes ?? []).flatMap((note): Box[] => {
+      if (note.kind !== "text") return [];
+      const [[x0, y0], [x1, y1]] = textBox(note);
       return [[x0, y0, x1, y1]];
     }),
   ];
@@ -89,23 +99,29 @@ const hits = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[
  * room around it, to the markers already placed and to every text, wins; else one that just
  * clears the texts, else the first one free of markers, else the first.
  */
-function anchor(s: Schematic, conn: Connectivity, probe: string, texts: Box[], taken: Pt[]): Pt | null {
+function anchor(
+  schematic: Schematic,
+  conn: Connectivity,
+  probe: string,
+  texts: Box[],
+  taken: Pt[],
+): Pt | null {
   let spots: Pt[];
   if (probe.startsWith("i:")) {
-    const part = s.parts.find((p) => p.id === probe.slice(2));
+    const part = schematic.parts.find((part) => part.id === probe.slice(2));
     spots = part ? pinPositions(part) : [];
   } else {
     const net = probe.startsWith("v:") ? probe.slice(2) : probe;
-    const wires = s.wires
-      .filter((w) => conn.netAt.get(keyOf(w.a)) === net)
-      .map((w) => ({ w, len: Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) }))
+    const wires = schematic.wires
+      .filter((wire) => conn.netAt.get(keyOf(wire.a)) === net)
+      .map((wire) => ({ w: wire, len: Math.hypot(wire.b[0] - wire.a[0], wire.b[1] - wire.a[1]) }))
       .sort((a, b) => b.len - a.len);
     const along = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     spots = [
       ...wires.flatMap(({ w }) => [0.5, 0.25, 0.75].map((t) => along(w.a, w.b, t))),
-      ...s.parts
-        .filter((p) => p.kind !== "label" && p.kind !== "ground")
-        .flatMap((p) => pinPositions(p).filter((_, k) => conn.nets[p.id]?.[k] === net)),
+      ...schematic.parts
+        .filter((part) => part.kind !== "label" && part.kind !== "ground")
+        .flatMap((part) => pinPositions(part).filter((_, k) => conn.nets[part.id]?.[k] === net)),
     ];
   }
   const apart = (d: number) =>
@@ -116,19 +132,18 @@ function anchor(s: Schematic, conn: Connectivity, probe: string, texts: Box[], t
   return free.find(clear(2)) ?? free.find(clear(1)) ?? free[0] ?? spots[0] ?? null;
 }
 
-/** Markers for the scope's traces (by channel), the logic analyzer's nets (by index) and the serial pins. */
+/** Markers for the scope's traces (by channel) and the logic analyzer's nets (by index). */
 export function probeMarkers(
-  s: Schematic,
+  schematic: Schematic,
   conn: Connectivity,
   scope: { key: string; slot: number }[],
   logic: string[],
   channels: readonly string[],
-  serial: { rx: string | null; tx: string | null } = { rx: null, tx: null },
 ): ProbeMarker[] {
-  const texts = textBoxes(s);
+  const texts = textBoxes(schematic);
   const taken: Pt[] = [];
   const place = (m: Omit<ProbeMarker, "at">): ProbeMarker[] => {
-    const at = anchor(s, conn, m.probe, texts, taken);
+    const at = anchor(schematic, conn, m.probe, texts, taken);
     if (!at) return [];
     taken.push(at);
     return [{ ...m, at }];
@@ -138,9 +153,5 @@ export function probeMarkers(
       .sort((a, b) => a.slot - b.slot)
       .flatMap((t) => place({ kind: "scope", probe: t.key, label: channels[t.slot] ?? "", slot: t.slot })),
     ...logic.flatMap((net, k) => place({ kind: "logic", probe: net, label: String(k), slot: k })),
-    ...(["rx", "tx"] as const).flatMap((pin, slot) => {
-      const probe = serial[pin];
-      return probe ? place({ kind: "serial", probe, label: pin.toUpperCase(), slot }) : [];
-    }),
   ];
 }

@@ -1,0 +1,11 @@
+[package]
+name = "st-periph"
+description = "Timer, USART, SPI and I2C models shared by the simulators of ST-style microcontrollers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

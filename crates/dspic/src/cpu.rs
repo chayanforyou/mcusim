@@ -148,9 +148,9 @@ fn trap<T>(k: TrapKind) -> R<T> {
 /// State of a DIV sequence (iterations done, operands).
 #[derive(Clone, Copy, Debug, Default)]
 struct Div {
-    it: u32,
-    num: i64,
-    den: i64,
+    iteration: u32,
+    dividend: i64,
+    divisor: i64,
 }
 
 /// Static facts per SFR word.
@@ -174,13 +174,13 @@ struct Step {
     /// Next instruction reached by falling through (read-after-write stall applies).
     fall: bool,
     /// Next execution is a REPEAT iteration.
-    rep: bool,
+    repeating: bool,
 }
 
 /// A dsPIC30F device.
 #[derive(Clone, Debug)]
 pub struct Dspic {
-    pub(crate) dev: &'static Device,
+    pub(crate) device: &'static Device,
     /// Timing parameters (set before running).
     pub params: Params,
     /// Program words, decoded instructions and read-after-write stall
@@ -192,16 +192,16 @@ pub struct Dspic {
     /// Data EEPROM (512 words).
     pub eeprom: Vec<u16>,
     /// Data memory, 16-bit words (W0..W15 are words 0..15).
-    pub m: Vec<u16>,
-    sh: [u16; 5],
-    dv: Div,
+    pub memory: Vec<u16>,
+    shadow: [u16; 5],
+    division: Div,
     dv_stack: Vec<Div>,
     cycle: u64,
     pc: u32,
-    rep: bool,
+    repeating: bool,
     stall_next: bool,
     // per-instruction scratch
-    ex: u64,
+    extra_cycles: u64,
     resync: bool,
     pub(crate) disi_end: u64,
     no_int_until: u64,
@@ -325,8 +325,8 @@ pub const VEC_NAMES: [&str; 62] = [
 impl Dspic {
     /// A device running `words` (from [`crate::hex::parse`]); `eeprom`
     /// overrides the EEPROM contents in the image.
-    pub fn new(dev: &'static Device, words: &Words, eeprom: Option<&[u16]>) -> Self {
-        let n = (dev.prog_end / 2) as usize;
+    pub fn new(device: &'static Device, words: &Words, eeprom: Option<&[u16]>) -> Self {
+        let n = (device.prog_end / 2) as usize;
         let prog: Vec<u32> = (0..n)
             .map(|k| *words.get(&(2 * k as u32)).unwrap_or(&0xFF_FFFF))
             .collect();
@@ -352,22 +352,22 @@ impl Dspic {
             .map(|k| decode_at(word, 2 * k).map_err(|e| e.0))
             .collect();
         let mut d = Self {
-            dev,
+            device,
             params: Params::default(),
             stall: find_stalls(&code).into(),
             prog: prog.into(),
             code: code.into(),
             config,
             eeprom: ee,
-            m: vec![0; usize::from(dev.ram.1 / 2)],
-            sh: [0; 5],
-            dv: Div::default(),
+            memory: vec![0; usize::from(device.ram.1 / 2)],
+            shadow: [0; 5],
+            division: Div::default(),
             dv_stack: Vec::new(),
             cycle: 0,
             pc: 0,
-            rep: false,
+            repeating: false,
             stall_next: false,
-            ex: 0,
+            extra_cycles: 0,
             resync: false,
             disi_end: 0,
             no_int_until: 0,
@@ -379,7 +379,7 @@ impl Dspic {
             adc: Adc::default(),
             nvm: Nvm::default(),
             pwm: Pwm::default(),
-            levels: vec![[None; 16]; dev.ports.len()],
+            levels: vec![[None; 16]; device.ports.len()],
             sinfo: Vec::new(),
             hpol: (fbor >> 9) & 1 == 1,
             lpol: (fbor >> 8) & 1 == 1,
@@ -389,7 +389,7 @@ impl Dspic {
             warnings: Vec::new(),
             analog: [Analog::Code(0); 16],
             analog_fn: None,
-            inputs: vec![0; dev.ports.len()],
+            inputs: vec![0; device.ports.len()],
             pin_events: Vec::new(),
             instr_count: 0,
             int_count: 0,
@@ -408,7 +408,7 @@ impl Dspic {
 
     /// The device description.
     pub fn device(&self) -> &'static Device {
-        self.dev
+        self.device
     }
 
     /// Current cycle.
@@ -448,7 +448,7 @@ impl Dspic {
     }
 
     fn size(&self, pc: u32) -> u32 {
-        self.ins_at(pc).map_or(1, |i| u32::from(i.nw))
+        self.ins_at(pc).map_or(1, |i| u32::from(i.word_count))
     }
 
     fn setup_sfrs(&mut self) {
@@ -458,14 +458,14 @@ impl Dspic {
             "IPC5", "IPC9", "IPC10", "SR", "CORCON", "INTCON1", "INTCON2", "DISICNT", "ADCON1",
             "NVMCON", "SPLIM",
         ];
-        for &(addr, name, wm, cm, _) in self.dev.sfrs {
+        for &(addr, name, wm, cm, _) in self.device.sfrs {
             let i = (addr >> 1) as usize;
             if i < 0x10 {
                 continue;
             }
             let mut port = None;
             let mut lat = None;
-            for (k, p) in self.dev.ports.iter().enumerate() {
+            for (k, p) in self.device.ports.iter().enumerate() {
                 if addr == p.tris || addr == p.port || addr == p.lat {
                     port = Some(k);
                     if addr == p.port {
@@ -488,18 +488,18 @@ impl Dspic {
 
     /// Power-on reset (registers, peripherals, PC 0; EEPROM is kept).
     pub fn reset(&mut self) {
-        self.m.iter_mut().for_each(|w| *w = 0);
-        for &(addr, _, _, _, por) in self.dev.sfrs {
-            self.m[(addr >> 1) as usize] = por;
+        self.memory.iter_mut().for_each(|w| *w = 0);
+        for &(addr, _, _, _, por) in self.device.sfrs {
+            self.memory[(addr >> 1) as usize] = por;
         }
         self.reset_pwm_pins();
-        self.m[15] = 0x0800;
-        self.sh = [0; 5];
-        self.dv = Div::default();
+        self.memory[15] = 0x0800;
+        self.shadow = [0; 5];
+        self.division = Div::default();
         self.dv_stack.clear();
         self.cycle = 0;
         self.pc = 0;
-        self.rep = false;
+        self.repeating = false;
         self.stall_next = false;
         self.disi_end = 0;
         self.no_int_until = 0;
@@ -511,15 +511,15 @@ impl Dspic {
         self.adc = Adc::default();
         self.nvm = Nvm::default();
         self.pwm = Pwm::default();
-        self.levels = vec![[None; 16]; self.dev.ports.len()];
-        for k in 0..self.dev.ports.len() {
+        self.levels = vec![[None; 16]; self.device.ports.len()];
+        for k in 0..self.device.ports.len() {
             self.update_port(k, 0);
         }
     }
 
     // ------------------------------------------------------------ trace helpers
 
-    pub(crate) fn rec(&mut self, cycle: u64, kind: Kind) {
+    pub(crate) fn record(&mut self, cycle: u64, kind: Kind) {
         if let Some(t) = self.trace.as_mut() {
             t.push(Record { cycle, kind });
         }
@@ -530,7 +530,7 @@ impl Dspic {
     /// bounded; the trace, when on, records every occurrence.
     pub(crate) fn warn(&mut self, c: u64, msg: impl AsRef<str> + Into<String>) {
         if self.trace.is_some() {
-            self.rec(c, Kind::Warn(msg.as_ref().into()));
+            self.record(c, Kind::Warn(msg.as_ref().into()));
         }
         if !self.warnings.iter().any(|w| w.1 == msg.as_ref()) {
             self.warnings.push((c, msg.into()));
@@ -540,7 +540,7 @@ impl Dspic {
     // ------------------------------------------------------------ memory
 
     fn is_ram(&self, a: u16) -> bool {
-        self.dev.ram.0 <= a && a < self.dev.ram.1
+        self.device.ram.0 <= a && a < self.device.ram.1
     }
 
     /// Slow-path data read: SFR hooks, PSV, unimplemented memory, address error.
@@ -562,18 +562,18 @@ impl Dspic {
         if a < 0x800 {
             let i = (a >> 1) as usize;
             let v = if a < 0x20 || !self.has_read_hook(i) {
-                self.m[i]
+                self.memory[i]
             } else {
                 self.read_hook(i, c)
             };
             return Ok(sel(v));
         }
         if a >= 0x8000 {
-            if self.m[CORCON] & 0x4 == 0 {
+            if self.memory[CORCON] & 0x4 == 0 {
                 return Ok(0);
             }
-            let pc = u32::from(self.m[PSVPAG]) << 15 | u32::from(a & 0x7FFE);
-            let w = if pc < self.dev.prog_end {
+            let pc = u32::from(self.memory[PSVPAG]) << 15 | u32::from(a & 0x7FFE);
+            let w = if pc < self.device.prog_end {
                 self.prog_word(pc)
             } else {
                 0
@@ -588,8 +588,8 @@ impl Dspic {
                 w as u16
             });
         }
-        if a < self.dev.ram.1 {
-            return Ok(sel(self.m[(a >> 1) as usize]));
+        if a < self.device.ram.1 {
+            return Ok(sel(self.memory[(a >> 1) as usize]));
         }
         Ok(0)
     }
@@ -601,11 +601,11 @@ impl Dspic {
         }
         let i = (a >> 1) as usize;
         if a < 0x20 {
-            self.m[i] = merge(self.m[i], v, a, b);
+            self.memory[i] = merge(self.memory[i], v, a, b);
         } else if a < 0x800 {
             self.sfr_write(a, v, c, b);
-        } else if a < self.dev.ram.1 {
-            self.m[i] = merge(self.m[i], v, a, b);
+        } else if a < self.device.ram.1 {
+            self.memory[i] = merge(self.memory[i], v, a, b);
         }
         Ok(())
     }
@@ -613,7 +613,7 @@ impl Dspic {
     /// Read at a run-time address (indirect operand).
     fn rd_mem(&mut self, ea: u16, b: bool, c: u64) -> R<u16> {
         if self.is_ram(ea) && (b || ea & 1 == 0) {
-            let w = self.m[(ea >> 1) as usize];
+            let w = self.memory[(ea >> 1) as usize];
             return Ok(if b {
                 if ea & 1 == 1 {
                     w >> 8
@@ -626,7 +626,7 @@ impl Dspic {
         }
         let v = self.rd_slow(ea, c, b)?;
         if ea & 0x8000 != 0 {
-            self.ex += 1;
+            self.extra_cycles += 1;
         }
         Ok(v)
     }
@@ -634,7 +634,7 @@ impl Dspic {
     fn wr_mem(&mut self, ea: u16, v: u16, b: bool, c: u64) -> R<()> {
         if self.is_ram(ea) && (b || ea & 1 == 0) {
             let i = (ea >> 1) as usize;
-            self.m[i] = merge(self.m[i], v, ea, b);
+            self.memory[i] = merge(self.memory[i], v, ea, b);
             return Ok(());
         }
         self.wr_slow(ea, v, c, b)
@@ -659,12 +659,12 @@ impl Dspic {
             }
         };
         if fw < 0x20 || self.is_ram(fw) || (fw < 0x800 && !self.has_read_hook(i)) {
-            Ok(sel(self.m[i]))
+            Ok(sel(self.memory[i]))
         } else if fw < 0x800 {
             Ok(sel(self.read_hook(i, c)))
         } else if f >= 0x8000 {
             let v = self.rd_slow(f, c, b)?;
-            self.ex += 1;
+            self.extra_cycles += 1;
             Ok(v)
         } else {
             Ok(0)
@@ -678,7 +678,7 @@ impl Dspic {
         }
         if fw < 0x20 || self.is_ram(fw) {
             let i = (fw >> 1) as usize;
-            self.m[i] = merge(self.m[i], v, f, b);
+            self.memory[i] = merge(self.memory[i], v, f, b);
             Ok(())
         } else if fw < 0x800 {
             self.sfr_write(f, v, c, b);
@@ -695,23 +695,23 @@ impl Dspic {
             self.warn(c, format!("write to unimplemented SFR address 0x{a:03X}"));
             return;
         };
-        let old = self.m[i];
+        let old = self.memory[i];
         let v16 = merge(old, v, a, b);
         let new;
         if let Some(port) = info.port {
             if let Some(lat_i) = info.lat {
-                let lold = self.m[lat_i];
+                let lold = self.memory[lat_i];
                 let l16 = merge(lold, v, a, b);
                 let lwm = self.sinfo[lat_i].map_or(0, |s| s.wmask);
                 let lnew = (lold & !lwm) | (l16 & lwm);
-                self.m[lat_i] = lnew;
+                self.memory[lat_i] = lnew;
                 new = old;
                 if lnew != lold {
                     self.update_port(port, c);
                 }
             } else {
                 new = (old & !info.wmask) | (v16 & info.wmask);
-                self.m[i] = new;
+                self.memory[i] = new;
                 if new != old {
                     self.update_port(port, c);
                 }
@@ -722,12 +722,12 @@ impl Dspic {
             if self.has_write_hook(i) {
                 n = self.write_hook(i, old, n, c);
             }
-            self.m[i] = n;
+            self.memory[i] = n;
             new = n;
             self.check_unmodelled(info.name, new, c);
         }
         if self.trace.is_some() && (self.trace_sfr_unchanged || new != old || info.lat.is_some()) {
-            self.rec(c, Kind::Sfr(info.name, a, v, new, if b { 1 } else { 2 }));
+            self.record(c, Kind::Sfr(info.name, a, v, new, if b { 1 } else { 2 }));
         }
         if info.resync {
             self.resync = true;
@@ -761,39 +761,46 @@ impl Dspic {
         let s = s as usize;
         let inc = if b { 1 } else { 2 };
         match pm {
-            Mode::Direct | Mode::Ind => self.m[s],
+            Mode::Direct | Mode::Ind => self.memory[s],
             Mode::PostInc => {
-                let a = self.m[s];
-                self.m[s] = a.wrapping_add(inc);
+                let a = self.memory[s];
+                self.memory[s] = a.wrapping_add(inc);
                 a
             }
             Mode::PostDec => {
-                let a = self.m[s];
-                self.m[s] = a.wrapping_sub(inc);
+                let a = self.memory[s];
+                self.memory[s] = a.wrapping_sub(inc);
                 a
             }
             Mode::PreInc => {
-                let a = self.m[s].wrapping_add(inc);
-                self.m[s] = a;
+                let a = self.memory[s].wrapping_add(inc);
+                self.memory[s] = a;
                 a
             }
             Mode::PreDec => {
-                let a = self.m[s].wrapping_sub(inc);
-                self.m[s] = a;
+                let a = self.memory[s].wrapping_sub(inc);
+                self.memory[s] = a;
                 a
             }
-            Mode::Indexed => self.m[s].wrapping_add(self.m[wb as usize]),
+            Mode::Indexed => self.memory[s].wrapping_add(self.memory[wb as usize]),
         }
     }
 
     /// Fetch a source operand; returns (value, effective address).
-    fn src(&mut self, pm: Mode, s: u8, b: bool, wb: u8, c: u64) -> R<(u16, u16)> {
-        if pm == Mode::Direct {
-            let v = self.m[s as usize];
-            return Ok((if b { v & 0xFF } else { v }, 0));
+    fn read_source(
+        &mut self,
+        mode: Mode,
+        reg: u8,
+        byte_mode: bool,
+        offset_reg: u8,
+        cycle: u64,
+    ) -> R<(u16, u16)> {
+        if mode == Mode::Direct {
+            let value = self.memory[reg as usize];
+            return Ok((if byte_mode { value & 0xFF } else { value }, 0));
         }
-        let a = self.src_ea(pm, s, b, wb);
-        Ok((self.rd_mem(a, b, c)?, a))
+        let address = self.src_ea(mode, reg, byte_mode, offset_reg);
+        Ok((self.rd_mem(address, byte_mode, cycle)?, address))
     }
 
     /// Destination address (with pointer update); `None` for register direct.
@@ -809,45 +816,54 @@ impl Dspic {
     }
 
     fn stack_check(&self, pc: u32) -> R<()> {
-        let lim = self.m[SPLIM];
-        if lim != 0 && self.m[15] > lim {
+        let lim = self.memory[SPLIM];
+        if lim != 0 && self.memory[15] > lim {
             return Err(Exc::Trap(TrapKind::StkErr, Some(pc + 2)));
         }
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dst(&mut self, qm: Mode, d: u8, b: bool, v: u16, wb: u8, c: u64, pc: u32) -> R<()> {
-        match self.dst_ea(qm, d, b, wb, pc)? {
+    fn write_dest(
+        &mut self,
+        mode: Mode,
+        reg: u8,
+        byte_mode: bool,
+        value: u16,
+        offset_reg: u8,
+        cycle: u64,
+        pc: u32,
+    ) -> R<()> {
+        match self.dst_ea(mode, reg, byte_mode, offset_reg, pc)? {
             None => {
-                let i = d as usize;
-                self.m[i] = if b {
-                    (self.m[i] & 0xFF00) | (v & 0xFF)
+                let i = reg as usize;
+                self.memory[i] = if byte_mode {
+                    (self.memory[i] & 0xFF00) | (value & 0xFF)
                 } else {
-                    v
+                    value
                 };
                 Ok(())
             }
-            Some(a) => self.wr_mem(a, v, b, c),
+            Some(a) => self.wr_mem(a, value, byte_mode, cycle),
         }
     }
 
     fn push(&mut self, v: u16, c: u64, pc: u32) -> R<()> {
-        self.dst(Mode::PostInc, 15, false, v, 0, c, pc)
+        self.write_dest(Mode::PostInc, 15, false, v, 0, c, pc)
     }
 
     fn pop(&mut self, c: u64) -> R<u16> {
-        Ok(self.src(Mode::PreDec, 15, false, 0, c)?.0)
+        Ok(self.read_source(Mode::PreDec, 15, false, 0, c)?.0)
     }
 
     // ------------------------------------------------------------ flags
 
     fn sr(&self) -> u16 {
-        self.m[SR]
+        self.memory[SR]
     }
 
     fn flags_add(&mut self, b: bool, a: u32, bb: u32, r: u32, sticky: bool) -> u16 {
-        let s = u32::from(self.m[SR]);
+        let s = u32::from(self.memory[SR]);
         let (res, n_c, dc, n, ov) = if b {
             let res = r & 0xFF;
             (
@@ -878,49 +894,55 @@ impl Dspic {
         } else {
             0
         };
-        self.m[SR] = ((s & 0xFEF0) | (n_c & 1) | dc | n | ov | z) as u16;
+        self.memory[SR] = ((s & 0xFEF0) | (n_c & 1) | dc | n | ov | z) as u16;
         res as u16
     }
 
     fn flags_nz(&mut self, b: bool, v: u16) {
         let n = if b { (v >> 4) & 8 } else { (v >> 12) & 8 };
-        self.m[SR] = (self.m[SR] & 0xFFF5) | n | if v == 0 { 2 } else { 0 };
+        self.memory[SR] = (self.memory[SR] & 0xFFF5) | n | if v == 0 { 2 } else { 0 };
     }
 
     fn flags_nzc(&mut self, b: bool, v: u16, cf: u16) {
         let n = if b { (v >> 4) & 8 } else { (v >> 12) & 8 };
-        self.m[SR] = (self.m[SR] & 0xFFF4) | n | if v == 0 { 2 } else { 0 } | (cf & 1);
+        self.memory[SR] = (self.memory[SR] & 0xFFF4) | n | if v == 0 { 2 } else { 0 } | (cf & 1);
     }
 
-    fn alu(&mut self, op: Op, b: bool, a: u16, bv: u16) -> u16 {
-        let m: u32 = if b { 0xFF } else { 0xFFFF };
-        let (a, bv) = (u32::from(a), u32::from(bv));
-        let carry = u32::from(self.m[SR] & 1);
+    fn alu(&mut self, op: Op, byte_mode: bool, a: u16, b: u16) -> u16 {
+        let mask: u32 = if byte_mode { 0xFF } else { 0xFFFF };
+        let (a, b) = (u32::from(a), u32::from(b));
+        let carry = u32::from(self.memory[SR] & 1);
         match op {
-            Op::Add => self.flags_add(b, a, bv, a + bv, false),
-            Op::Addc => self.flags_add(b, a, bv, a + bv + carry, true),
+            Op::Add => self.flags_add(byte_mode, a, b, a + b, false),
+            Op::Addc => self.flags_add(byte_mode, a, b, a + b + carry, true),
             Op::Sub | Op::Subb | Op::Subr | Op::Subbr => {
                 let (x, y) = if matches!(op, Op::Subr | Op::Subbr) {
-                    (bv, a)
+                    (b, a)
                 } else {
-                    (a, bv)
+                    (a, b)
                 };
-                let nb = y ^ m;
-                let cin = if matches!(op, Op::Sub | Op::Subr) {
+                let inverted_b = y ^ mask;
+                let carry_in = if matches!(op, Op::Sub | Op::Subr) {
                     1
                 } else {
                     carry
                 };
-                self.flags_add(b, x, nb, x + nb + cin, matches!(op, Op::Subb | Op::Subbr))
+                self.flags_add(
+                    byte_mode,
+                    x,
+                    inverted_b,
+                    x + inverted_b + carry_in,
+                    matches!(op, Op::Subb | Op::Subbr),
+                )
             }
             Op::And | Op::Ior | Op::Xor => {
-                let res = match op {
-                    Op::And => a & bv,
-                    Op::Ior => a | bv,
-                    _ => a ^ bv,
+                let result = match op {
+                    Op::And => a & b,
+                    Op::Ior => a | b,
+                    _ => a ^ b,
                 } as u16;
-                self.flags_nz(b, res);
-                res
+                self.flags_nz(byte_mode, result);
+                result
             }
             _ => unreachable!("alu {op:?}"),
         }
@@ -929,7 +951,7 @@ impl Dspic {
     fn unary(&mut self, op: Op, b: bool, v: u16) -> u16 {
         let m: u16 = if b { 0xFF } else { 0xFFFF };
         let msb = if b { 7 } else { 15 };
-        let c = self.m[SR] & 1;
+        let c = self.memory[SR] & 1;
         let v32 = u32::from(v);
         match op {
             Op::Inc | Op::Inc2 => {
@@ -993,7 +1015,7 @@ impl Dspic {
         }
     }
 
-    fn cond(&self, cc: u8) -> bool {
+    fn condition_met(&self, cc: u8) -> bool {
         let s = self.sr();
         let (c, z, ov, n) = (s & 1 != 0, s & 2 != 0, s & 4 != 0, s & 8 != 0);
         let nov = n != ov;
@@ -1020,63 +1042,66 @@ impl Dspic {
 
     /// Execute the instruction at `pc` starting in cycle `c`. `xc` is the
     /// read-after-write stall (0 or 1).
-    fn exec(&mut self, pc: u32, c: u64, xc: u64) -> R<Step> {
-        self.ex = 0;
-        let i = match self.code.get((pc / 2) as usize) {
-            Some(Ok(i)) => *i,
+    fn execute(&mut self, pc: u32, cycle: u64, stall_cycles: u64) -> R<Step> {
+        self.extra_cycles = 0;
+        let ins = match self.code.get((pc / 2) as usize) {
+            Some(Ok(ins)) => *ins,
             Some(Err(w)) => return Err(Exc::Sim(SimError::Unknown(pc, *w))),
             None => return Err(Exc::Sim(SimError::BadPc(pc))),
         };
-        let b = i.b;
-        let m: u16 = if b { 0xFF } else { 0xFFFF };
-        let nw = u32::from(i.nw);
-        let nxt = pc + 2 * nw;
+        let byte_mode = ins.byte_mode;
+        let mask: u16 = if byte_mode { 0xFF } else { 0xFFFF };
+        let nw = u32::from(ins.word_count);
+        let next_pc = pc + 2 * nw;
         let one = |s: &Self| Step {
-            next: nxt,
-            cycles: 1 + xc + s.ex,
+            next: next_pc,
+            cycles: 1 + stall_cycles + s.extra_cycles,
             fall: true,
-            rep: false,
+            repeating: false,
         };
         let jump = |t: u32, cy: u64| Step {
             next: t,
             cycles: cy,
             fall: false,
-            rep: false,
+            repeating: false,
         };
         let skip = |s: &Self| {
-            let n2 = s.size(pc + 2);
+            let skipped_words = s.size(pc + 2);
             Step {
-                next: pc + 2 + 2 * n2,
-                cycles: 1 + u64::from(n2) + xc + s.ex,
+                next: pc + 2 + 2 * skipped_words,
+                cycles: 1 + u64::from(skipped_words) + stall_cycles + s.extra_cycles,
                 fall: false,
-                rep: false,
+                repeating: false,
             }
         };
-        match i.form {
+        match ins.form {
             Form::WbWsWd => {
-                let a = self.m[i.wb as usize] & m;
-                let bv = match i.pm {
-                    None => (i.lit as u16) & m,
-                    Some(pm) => self.src(pm, i.ws, b, i.wb, c)?.0,
+                let a = self.memory[ins.wb as usize] & mask;
+                let operand_b = match ins.src_mode {
+                    None => (ins.literal as u16) & mask,
+                    Some(src_mode) => {
+                        self.read_source(src_mode, ins.ws, byte_mode, ins.wb, cycle)?
+                            .0
+                    }
                 };
-                let res = self.alu(i.op, b, a, bv);
-                self.dst(i.qm, i.wd, b, res, 0, c, pc)?;
+                let result = self.alu(ins.op, byte_mode, a, operand_b);
+                self.write_dest(ins.dst_mode, ins.wd, byte_mode, result, 0, cycle, pc)?;
                 Ok(one(self))
             }
             Form::Lit10Wn => {
-                if i.op == Op::Mov {
-                    self.m[i.wd as usize] = i.lit as u16;
+                if ins.op == Op::Mov {
+                    self.memory[ins.wd as usize] = ins.literal as u16;
                     return Ok(one(self));
                 }
-                let a = self.m[i.wd as usize] & m;
-                let res = self.alu(i.op, b, a, i.lit as u16);
-                self.dst(Mode::Direct, i.wd, b, res, 0, c, pc)?;
+                let a = self.memory[ins.wd as usize] & mask;
+                let result = self.alu(ins.op, byte_mode, a, ins.literal as u16);
+                self.write_dest(Mode::Direct, ins.wd, byte_mode, result, 0, cycle, pc)?;
                 Ok(one(self))
             }
             Form::FWreg => {
-                let a = self.f_read(i.f, b, c)?;
-                let res = if matches!(
-                    i.op,
+                let a = self.f_read(ins.file_addr, byte_mode, cycle)?;
+                let result = if matches!(
+                    ins.op,
                     Op::Add
                         | Op::Addc
                         | Op::Sub
@@ -1087,54 +1112,65 @@ impl Dspic {
                         | Op::Ior
                         | Op::Xor
                 ) {
-                    let w = self.m[0] & m;
-                    self.alu(i.op, b, a, w)
+                    let w = self.memory[0] & mask;
+                    self.alu(ins.op, byte_mode, a, w)
                 } else {
-                    self.unary(i.op, b, a)
+                    self.unary(ins.op, byte_mode, a)
                 };
-                if i.d {
-                    self.f_write(i.f, b, res, c)?;
+                if ins.to_file {
+                    self.f_write(ins.file_addr, byte_mode, result, cycle)?;
                 } else {
-                    self.dst(Mode::Direct, 0, b, res, 0, c, pc)?;
+                    self.write_dest(Mode::Direct, 0, byte_mode, result, 0, cycle, pc)?;
                 }
                 Ok(one(self))
             }
             Form::F => {
-                match i.op {
+                match ins.op {
                     Op::Cp0 | Op::Cp | Op::Cpb => {
-                        let a = u32::from(self.f_read(i.f, b, c)?);
-                        let bv = if i.op == Op::Cp0 {
+                        let a = u32::from(self.f_read(ins.file_addr, byte_mode, cycle)?);
+                        let operand_b = if ins.op == Op::Cp0 {
                             0
                         } else {
-                            u32::from(self.m[0] & m)
+                            u32::from(self.memory[0] & mask)
                         };
-                        let nb = bv ^ u32::from(m);
-                        let cin = if i.op == Op::Cpb {
-                            u32::from(self.m[SR] & 1)
+                        let inverted_b = operand_b ^ u32::from(mask);
+                        let carry_in = if ins.op == Op::Cpb {
+                            u32::from(self.memory[SR] & 1)
                         } else {
                             1
                         };
-                        self.flags_add(b, a, nb, a + nb + cin, i.op == Op::Cpb);
+                        self.flags_add(
+                            byte_mode,
+                            a,
+                            inverted_b,
+                            a + inverted_b + carry_in,
+                            ins.op == Op::Cpb,
+                        );
                     }
                     Op::Clr | Op::Setm => {
-                        self.f_write(i.f, b, if i.op == Op::Clr { 0 } else { m }, c)?;
+                        self.f_write(
+                            ins.file_addr,
+                            byte_mode,
+                            if ins.op == Op::Clr { 0 } else { mask },
+                            cycle,
+                        )?;
                     }
                     Op::Push => {
-                        let v = self.f_read(i.f & 0xFFFE, false, c)?;
-                        self.push(v, c, pc)?;
+                        let v = self.f_read(ins.file_addr & 0xFFFE, false, cycle)?;
+                        self.push(v, cycle, pc)?;
                     }
                     Op::Pop => {
-                        let v = self.pop(c)?;
-                        self.f_write(i.f & 0xFFFE, false, v, c)?;
+                        let v = self.pop(cycle)?;
+                        self.f_write(ins.file_addr & 0xFFFE, false, v, cycle)?;
                     }
                     Op::Mul => {
-                        let a = u32::from(self.f_read(i.f, b, c)?);
-                        if b {
-                            self.m[2] = (a * u32::from(self.m[0] & 0xFF)) as u16;
+                        let a = u32::from(self.f_read(ins.file_addr, byte_mode, cycle)?);
+                        if byte_mode {
+                            self.memory[2] = (a * u32::from(self.memory[0] & 0xFF)) as u16;
                         } else {
-                            let p = a * u32::from(self.m[0]);
-                            self.m[2] = p as u16;
-                            self.m[3] = (p >> 16) as u16;
+                            let p = a * u32::from(self.memory[0]);
+                            self.memory[2] = p as u16;
+                            self.memory[3] = (p >> 16) as u16;
                         }
                     }
                     _ => unreachable!(),
@@ -1142,438 +1178,515 @@ impl Dspic {
                 Ok(one(self))
             }
             Form::MovFWn => {
-                let v = self.f_read(i.f, false, c)?;
-                self.m[i.wd as usize] = v;
+                let v = self.f_read(ins.file_addr, false, cycle)?;
+                self.memory[ins.wd as usize] = v;
                 Ok(one(self))
             }
             Form::MovWnF => {
-                let v = self.m[i.ws as usize];
-                self.f_write(i.f, false, v, c)?;
+                let v = self.memory[ins.ws as usize];
+                self.f_write(ins.file_addr, false, v, cycle)?;
                 Ok(one(self))
             }
             Form::MovWregF => {
-                let v = self.m[0] & m;
-                self.f_write(i.f, b, v, c)?;
+                let v = self.memory[0] & mask;
+                self.f_write(ins.file_addr, byte_mode, v, cycle)?;
                 Ok(one(self))
             }
             Form::MovF => {
-                let res = self.f_read(i.f, b, c)?;
-                self.flags_nz(b, res);
-                if i.d {
-                    self.f_write(i.f, b, res, c)?;
+                let result = self.f_read(ins.file_addr, byte_mode, cycle)?;
+                self.flags_nz(byte_mode, result);
+                if ins.to_file {
+                    self.f_write(ins.file_addr, byte_mode, result, cycle)?;
                 } else {
-                    self.dst(Mode::Direct, 0, b, res, 0, c, pc)?;
+                    self.write_dest(Mode::Direct, 0, byte_mode, result, 0, cycle, pc)?;
                 }
                 Ok(one(self))
             }
             Form::MovLit16 => {
-                self.m[i.wd as usize] = i.lit as u16;
+                self.memory[ins.wd as usize] = ins.literal as u16;
                 Ok(one(self))
             }
             Form::MovLit8 => {
-                let k = i.wd as usize;
-                self.m[k] = (self.m[k] & 0xFF00) | i.lit as u16;
+                let k = ins.wd as usize;
+                self.memory[k] = (self.memory[k] & 0xFF00) | ins.literal as u16;
                 Ok(one(self))
             }
             Form::MovOffRd => {
-                let a = self.m[i.ws as usize].wrapping_add(i.lit as u16);
-                let v = self.rd_mem(a, b, c)?;
-                self.dst(Mode::Direct, i.wd, b, v, 0, c, pc)?;
+                let a = self.memory[ins.ws as usize].wrapping_add(ins.literal as u16);
+                let v = self.rd_mem(a, byte_mode, cycle)?;
+                self.write_dest(Mode::Direct, ins.wd, byte_mode, v, 0, cycle, pc)?;
                 Ok(one(self))
             }
             Form::MovOffWr => {
-                let v = self.m[i.ws as usize] & m;
-                let a = self.m[i.wd as usize].wrapping_add(i.lit as u16);
-                self.wr_mem(a, v, b, c)?;
+                let v = self.memory[ins.ws as usize] & mask;
+                let a = self.memory[ins.wd as usize].wrapping_add(ins.literal as u16);
+                self.wr_mem(a, v, byte_mode, cycle)?;
                 Ok(one(self))
             }
             Form::MovWsWd => {
-                let (v, _) = self.src(i.pm.unwrap_or(Mode::Direct), i.ws, b, i.wb, c)?;
-                self.dst(i.qm, i.wd, b, v, i.wb, c, pc)?;
+                let (v, _) = self.read_source(
+                    ins.src_mode.unwrap_or(Mode::Direct),
+                    ins.ws,
+                    byte_mode,
+                    ins.wb,
+                    cycle,
+                )?;
+                self.write_dest(ins.dst_mode, ins.wd, byte_mode, v, ins.wb, cycle, pc)?;
                 Ok(one(self))
             }
             Form::BitF => {
-                let v = self.f_read(i.f, true, c)?;
-                self.bitop(&i, v, 1 << i.bit, c, pc, BitDst::F(i.f), xc)
+                let v = self.f_read(ins.file_addr, true, cycle)?;
+                self.bitop(
+                    &ins,
+                    v,
+                    1 << ins.bit,
+                    cycle,
+                    pc,
+                    BitDst::F(ins.file_addr),
+                    stall_cycles,
+                )
             }
             Form::BitWs => {
-                let msk = 1u16 << i.bit;
-                let pm = i.pm.unwrap_or(Mode::Direct);
-                if pm == Mode::Direct {
-                    let v = self.m[i.ws as usize];
-                    self.bitop(&i, v, msk, c, pc, BitDst::Reg(i.ws, b), xc)
+                let bit_mask = 1u16 << ins.bit;
+                let src_mode = ins.src_mode.unwrap_or(Mode::Direct);
+                if src_mode == Mode::Direct {
+                    let v = self.memory[ins.ws as usize];
+                    self.bitop(
+                        &ins,
+                        v,
+                        bit_mask,
+                        cycle,
+                        pc,
+                        BitDst::Reg(ins.ws, byte_mode),
+                        stall_cycles,
+                    )
                 } else {
-                    let (v, a) = self.src(pm, i.ws, b, 0, c)?;
-                    self.bitop(&i, v, msk, c, pc, BitDst::Mem(a, b), xc)
+                    let (v, a) = self.read_source(src_mode, ins.ws, byte_mode, 0, cycle)?;
+                    self.bitop(
+                        &ins,
+                        v,
+                        bit_mask,
+                        cycle,
+                        pc,
+                        BitDst::Mem(a, byte_mode),
+                        stall_cycles,
+                    )
                 }
             }
             Form::BitWsWb => {
-                let pm = i.pm.unwrap_or(Mode::Direct);
-                let (v, a) = self.src(pm, i.ws, false, 0, c)?;
-                let bm = 1u16 << (self.m[i.wb as usize] & 15);
-                if i.op == Op::Btst {
-                    if i.z {
-                        self.m[SR] = (self.m[SR] & 0xFFFD) | if v & bm != 0 { 0 } else { 2 };
+                let src_mode = ins.src_mode.unwrap_or(Mode::Direct);
+                let (v, a) = self.read_source(src_mode, ins.ws, false, 0, cycle)?;
+                let bit_mask_w = 1u16 << (self.memory[ins.wb as usize] & 15);
+                if ins.op == Op::Btst {
+                    if ins.z_variant {
+                        self.memory[SR] =
+                            (self.memory[SR] & 0xFFFD) | if v & bit_mask_w != 0 { 0 } else { 2 };
                     } else {
-                        self.m[SR] = (self.m[SR] & 0xFFFE) | u16::from(v & bm != 0);
+                        self.memory[SR] =
+                            (self.memory[SR] & 0xFFFE) | u16::from(v & bit_mask_w != 0);
                     }
                     return Ok(one(self));
                 }
-                let flag = if i.z {
-                    self.m[SR] & 2 != 0
+                let flag = if ins.z_variant {
+                    self.memory[SR] & 2 != 0
                 } else {
-                    self.m[SR] & 1 != 0
+                    self.memory[SR] & 1 != 0
                 };
-                let nv = if i.z == flag { v & !bm } else { v | bm };
-                if pm == Mode::Direct {
-                    self.m[i.ws as usize] = nv;
+                let nv = if ins.z_variant == flag {
+                    v & !bit_mask_w
                 } else {
-                    self.wr_mem(a, nv, false, c)?;
+                    v | bit_mask_w
+                };
+                if src_mode == Mode::Direct {
+                    self.memory[ins.ws as usize] = nv;
+                } else {
+                    self.wr_mem(a, nv, false, cycle)?;
                 }
                 Ok(one(self))
             }
             Form::BraU => {
-                if i.target == pc {
+                if ins.target == pc {
                     return Ok(jump(pc, 2));
                 }
-                Ok(jump(i.target, 2))
+                Ok(jump(ins.target, 2))
             }
             Form::BraCond => {
-                if self.cond(i.cond) {
-                    return Ok(jump(i.target, 2));
+                if self.condition_met(ins.cond) {
+                    return Ok(jump(ins.target, 2));
                 }
                 Ok(one(self))
             }
             Form::Rel => {
-                self.push_pc(pc + 2, c, pc)?;
-                Ok(jump(i.target, 2))
+                self.push_pc(pc + 2, cycle, pc)?;
+                Ok(jump(ins.target, 2))
             }
             Form::Abs => {
-                if i.op == Op::Call {
-                    self.push_pc(pc + 4, c, pc)?;
+                if ins.op == Op::Call {
+                    self.push_pc(pc + 4, cycle, pc)?;
                 }
-                Ok(jump(i.target & 0x7F_FFFE, 2))
+                Ok(jump(ins.target & 0x7F_FFFE, 2))
             }
             Form::Wn => {
-                let wn = self.m[i.ws as usize];
-                if i.op == Op::Repeat {
-                    self.m[RCOUNT] = wn & 0x3FFF;
-                    self.m[SR] |= 0x10;
-                    self.dv.it = 0;
+                let wn = self.memory[ins.ws as usize];
+                if ins.op == Op::Repeat {
+                    self.memory[RCOUNT] = wn & 0x3FFF;
+                    self.memory[SR] |= 0x10;
+                    self.division.iteration = 0;
                     return Ok(Step {
                         next: pc + 2,
                         cycles: 1,
                         fall: false,
-                        rep: true,
+                        repeating: true,
                     });
                 }
-                if matches!(i.op, Op::Call | Op::Rcall) {
-                    self.push_pc(pc + 2, c, pc)?;
+                if matches!(ins.op, Op::Call | Op::Rcall) {
+                    self.push_pc(pc + 2, cycle, pc)?;
                 }
-                let t = if matches!(i.op, Op::Call | Op::Goto) {
+                let t = if matches!(ins.op, Op::Call | Op::Goto) {
                     u32::from(wn & 0xFFFE)
                 } else {
                     ((pc as i64 + 2 + 2 * i64::from(wn as i16)) as u32) & 0x7F_FFFE
                 };
                 Ok(jump(t, 2))
             }
-            Form::Retlw | Form::None if matches!(i.op, Op::Return | Op::Retlw) => {
-                if i.op == Op::Retlw {
-                    let k = i.wd as usize;
-                    self.m[k] = if b {
-                        (self.m[k] & 0xFF00) | i.lit as u16
+            Form::Retlw | Form::None if matches!(ins.op, Op::Return | Op::Retlw) => {
+                if ins.op == Op::Retlw {
+                    let k = ins.wd as usize;
+                    self.memory[k] = if byte_mode {
+                        (self.memory[k] & 0xFF00) | ins.literal as u16
                     } else {
-                        i.lit as u16
+                        ins.literal as u16
                     };
                 }
-                let hi = self.pop(c)?;
-                let lo = self.pop(c)?;
+                let hi = self.pop(cycle)?;
+                let lo = self.pop(cycle)?;
                 Ok(jump(
                     u32::from(hi & 0x7F) << 16 | u32::from(lo),
-                    3 + self.ex,
+                    3 + self.extra_cycles,
                 ))
             }
-            Form::None if i.op == Op::Retfie => Ok(self.retfie(c)),
-            Form::Lit if i.op == Op::Repeat => {
-                self.m[RCOUNT] = i.lit as u16;
-                self.m[SR] |= 0x10;
-                self.dv.it = 0;
+            Form::None if ins.op == Op::Retfie => Ok(self.retfie(cycle)),
+            Form::Lit if ins.op == Op::Repeat => {
+                self.memory[RCOUNT] = ins.literal as u16;
+                self.memory[SR] |= 0x10;
+                self.division.iteration = 0;
                 Ok(Step {
                     next: pc + 2,
                     cycles: 1,
                     fall: false,
-                    rep: true,
+                    repeating: true,
                 })
             }
-            Form::Lit if i.op == Op::Lnk => {
-                let w14 = self.m[14];
-                self.push(w14, c, pc)?;
-                self.m[14] = self.m[15];
-                self.m[15] = self.m[15].wrapping_add(i.lit as u16);
+            Form::Lit if ins.op == Op::Lnk => {
+                let w14 = self.memory[14];
+                self.push(w14, cycle, pc)?;
+                self.memory[14] = self.memory[15];
+                self.memory[15] = self.memory[15].wrapping_add(ins.literal as u16);
                 self.stack_check(pc)?;
                 Ok(one(self))
             }
-            Form::None if i.op == Op::Ulnk => {
-                self.m[15] = self.m[14];
-                self.m[14] = self.pop(c)?;
+            Form::None if ins.op == Op::Ulnk => {
+                self.memory[15] = self.memory[14];
+                self.memory[14] = self.pop(cycle)?;
                 Ok(one(self))
             }
-            Form::Lit if i.op == Op::Disi => {
-                self.m[DISICNT] = i.lit as u16;
-                self.disi_end = c + 1 + i.lit as u64;
-                self.m[INTCON2] |= 0x4000;
+            Form::Lit if ins.op == Op::Disi => {
+                self.memory[DISICNT] = ins.literal as u16;
+                self.disi_end = cycle + 1 + ins.literal as u64;
+                self.memory[INTCON2] |= 0x4000;
                 self.resync = true;
                 Ok(one(self))
             }
             Form::CpWs => {
-                let (a, _) = self.src(i.pm.unwrap_or(Mode::Direct), i.ws, b, 0, c)?;
-                let (a, nb) = (u32::from(a), u32::from(m));
-                self.flags_add(b, a, nb, a + nb + 1, false);
+                let (a, _) = self.read_source(
+                    ins.src_mode.unwrap_or(Mode::Direct),
+                    ins.ws,
+                    byte_mode,
+                    0,
+                    cycle,
+                )?;
+                let (a, inverted_b) = (u32::from(a), u32::from(mask));
+                self.flags_add(byte_mode, a, inverted_b, a + inverted_b + 1, false);
                 Ok(one(self))
             }
             Form::CpWbWs => {
-                let a = u32::from(self.m[i.wb as usize] & m);
-                let bv = match i.pm {
-                    None => i.lit as u32,
-                    Some(pm) => u32::from(self.src(pm, i.ws, b, 0, c)?.0),
+                let a = u32::from(self.memory[ins.wb as usize] & mask);
+                let operand_b = match ins.src_mode {
+                    None => ins.literal as u32,
+                    Some(src_mode) => {
+                        u32::from(self.read_source(src_mode, ins.ws, byte_mode, 0, cycle)?.0)
+                    }
                 };
-                let nb = bv ^ u32::from(m);
-                let cin = if i.op == Op::Cpb {
-                    u32::from(self.m[SR] & 1)
+                let inverted_b = operand_b ^ u32::from(mask);
+                let carry_in = if ins.op == Op::Cpb {
+                    u32::from(self.memory[SR] & 1)
                 } else {
                     1
                 };
-                self.flags_add(b, a, nb, a + nb + cin, i.op == Op::Cpb);
+                self.flags_add(
+                    byte_mode,
+                    a,
+                    inverted_b,
+                    a + inverted_b + carry_in,
+                    ins.op == Op::Cpb,
+                );
                 Ok(one(self))
             }
             Form::Cps => {
-                let (a, bv) = (self.m[i.wb as usize] & m, self.m[i.ws as usize] & m);
+                let (a, operand_b) = (
+                    self.memory[ins.wb as usize] & mask,
+                    self.memory[ins.ws as usize] & mask,
+                );
                 let sx = |v: u16| {
-                    if b {
+                    if byte_mode {
                         i32::from(v as u8 as i8)
                     } else {
                         i32::from(v as i16)
                     }
                 };
-                let hit = match i.op {
-                    Op::Cpseq => a == bv,
-                    Op::Cpsne => a != bv,
-                    Op::Cpsgt => sx(a) > sx(bv),
-                    _ => sx(a) < sx(bv),
+                let hit = match ins.op {
+                    Op::Cpseq => a == operand_b,
+                    Op::Cpsne => a != operand_b,
+                    Op::Cpsgt => sx(a) > sx(operand_b),
+                    _ => sx(a) < sx(operand_b),
                 };
                 Ok(if hit { skip(self) } else { one(self) })
             }
             Form::WsWd => {
-                let pm = i.pm.unwrap_or(Mode::Direct);
-                match i.op {
+                let src_mode = ins.src_mode.unwrap_or(Mode::Direct);
+                match ins.op {
                     Op::Se | Op::Ze => {
-                        let (v, _) = self.src(pm, i.ws, true, 0, c)?;
-                        let res;
-                        if i.op == Op::Ze {
-                            res = v;
-                            self.m[SR] = (self.m[SR] & 0xFFF4) | if res == 0 { 2 } else { 0 } | 1;
+                        let (v, _) = self.read_source(src_mode, ins.ws, true, 0, cycle)?;
+                        let result;
+                        if ins.op == Op::Ze {
+                            result = v;
+                            self.memory[SR] =
+                                (self.memory[SR] & 0xFFF4) | if result == 0 { 2 } else { 0 } | 1;
                         } else {
-                            res = v as u8 as i8 as i16 as u16;
-                            self.m[SR] = (self.m[SR] & 0xFFF4)
-                                | ((res >> 12) & 8)
-                                | if res == 0 { 2 } else { 0 }
-                                | if res & 0x8000 != 0 { 0 } else { 1 };
+                            result = v as u8 as i8 as i16 as u16;
+                            self.memory[SR] = (self.memory[SR] & 0xFFF4)
+                                | ((result >> 12) & 8)
+                                | if result == 0 { 2 } else { 0 }
+                                | if result & 0x8000 != 0 { 0 } else { 1 };
                         }
-                        self.m[i.wd as usize] = res;
+                        self.memory[ins.wd as usize] = result;
                     }
                     Op::Ff1l | Op::Ff1r => {
-                        let (v, _) = self.src(pm, i.ws, false, 0, c)?;
-                        let res = if v == 0 {
+                        let (v, _) = self.read_source(src_mode, ins.ws, false, 0, cycle)?;
+                        let result = if v == 0 {
                             0
-                        } else if i.op == Op::Ff1r {
+                        } else if ins.op == Op::Ff1r {
                             v.trailing_zeros() as u16 + 1
                         } else {
                             v.leading_zeros() as u16 + 1
                         };
-                        self.m[SR] = (self.m[SR] & 0xFFFE) | u16::from(v == 0);
-                        self.m[i.wd as usize] = res;
+                        self.memory[SR] = (self.memory[SR] & 0xFFFE) | u16::from(v == 0);
+                        self.memory[ins.wd as usize] = result;
                     }
                     Op::Fbcl => return Err(Exc::Sim(SimError::Unsupported(pc, "fbcl"))),
                     _ => {
-                        let (v, _) = self.src(pm, i.ws, b, 0, c)?;
-                        let res = self.unary(i.op, b, v);
-                        self.dst(i.qm, i.wd, b, res, 0, c, pc)?;
+                        let (v, _) = self.read_source(src_mode, ins.ws, byte_mode, 0, cycle)?;
+                        let result = self.unary(ins.op, byte_mode, v);
+                        self.write_dest(ins.dst_mode, ins.wd, byte_mode, result, 0, cycle, pc)?;
                     }
                 }
                 Ok(one(self))
             }
             Form::Wd => {
-                self.dst(i.qm, i.wd, b, if i.op == Op::Clr { 0 } else { m }, 0, c, pc)?;
+                self.write_dest(
+                    ins.dst_mode,
+                    ins.wd,
+                    byte_mode,
+                    if ins.op == Op::Clr { 0 } else { mask },
+                    0,
+                    cycle,
+                    pc,
+                )?;
                 Ok(one(self))
             }
             Form::ShiftLit | Form::ShiftReg => {
-                let v = self.m[i.wb as usize];
-                let n = if i.form == Form::ShiftLit {
-                    i.lit as u32
+                let v = self.memory[ins.wb as usize];
+                let n = if ins.form == Form::ShiftLit {
+                    ins.literal as u32
                 } else {
-                    u32::from(self.m[i.ws as usize] & 15)
+                    u32::from(self.memory[ins.ws as usize] & 15)
                 };
-                let res = match i.op {
+                let result = match ins.op {
                     Op::Sl => ((u32::from(v) << n) & 0xFFFF) as u16,
                     Op::Lsr => v >> n,
                     _ => ((v as i16) >> n) as u16,
                 };
-                self.flags_nz(false, res);
-                self.m[i.wd as usize] = res;
+                self.flags_nz(false, result);
+                self.memory[ins.wd as usize] = result;
                 Ok(one(self))
             }
             Form::MulW => {
-                let a = self.m[i.wb as usize];
-                let (bv, lit) = match i.pm {
-                    None => (i.lit as u16, true),
-                    Some(pm) => (self.src(pm, i.ws, false, 0, c)?.0, false),
+                let a = self.memory[ins.wb as usize];
+                let (operand_b, lit) = match ins.src_mode {
+                    None => (ins.literal as u16, true),
+                    Some(src_mode) => (
+                        self.read_source(src_mode, ins.ws, false, 0, cycle)?.0,
+                        false,
+                    ),
                 };
-                let a = if matches!(i.op, Op::MulSs | Op::MulSu) {
+                let a = if matches!(ins.op, Op::MulSs | Op::MulSu) {
                     i64::from(a as i16)
                 } else {
                     i64::from(a)
                 };
-                let bv = if matches!(i.op, Op::MulSs | Op::MulUs) && !lit {
-                    i64::from(bv as i16)
+                let operand_b = if matches!(ins.op, Op::MulSs | Op::MulUs) && !lit {
+                    i64::from(operand_b as i16)
                 } else {
-                    i64::from(bv)
+                    i64::from(operand_b)
                 };
-                let p = (a * bv) as u32;
-                self.m[i.wd as usize] = p as u16;
-                self.m[i.wd as usize + 1] = (p >> 16) as u16;
+                let p = (a * operand_b) as u32;
+                self.memory[ins.wd as usize] = p as u16;
+                self.memory[ins.wd as usize + 1] = (p >> 16) as u16;
                 Ok(one(self))
             }
             Form::Div => {
-                if i.op == Op::Divf {
+                if ins.op == Op::Divf {
                     return Err(Exc::Sim(SimError::Unsupported(pc, "divf")));
                 }
-                let signed = matches!(i.op, Op::DivSw | Op::DivSd);
-                self.div(c, pc, signed, i.d, i.wb, i.ext, i.ws)?;
+                let signed = matches!(ins.op, Op::DivSw | Op::DivSd);
+                self.div(cycle, pc, signed, ins.to_file, ins.wb, ins.ext, ins.ws)?;
                 Ok(one(self))
             }
             Form::Tblrd => {
-                let a = self.src_ea(i.pm.unwrap_or(Mode::Direct), i.ws, b, 0);
-                let v = self.tblrd(a, i.op == Op::Tblrdh, b);
-                self.dst(i.qm, i.wd, b, v, 0, c, pc)?;
+                let a = self.src_ea(ins.src_mode.unwrap_or(Mode::Direct), ins.ws, byte_mode, 0);
+                let v = self.tblrd(a, ins.op == Op::Tblrdh, byte_mode);
+                self.write_dest(ins.dst_mode, ins.wd, byte_mode, v, 0, cycle, pc)?;
                 Ok(Step {
-                    cycles: 2 + xc + self.ex,
+                    cycles: 2 + stall_cycles + self.extra_cycles,
                     ..one(self)
                 })
             }
             Form::Tblwt => {
-                let (v, _) = self.src(i.pm.unwrap_or(Mode::Direct), i.ws, b, 0, c)?;
-                let d = self.src_ea(i.qm, i.wd, b, 0);
-                let addr = u32::from(self.m[TBLPAG]) << 16 | u32::from(d);
-                self.nvm_tblwt(addr, v, i.op == Op::Tblwth, b, c);
+                let (v, _) = self.read_source(
+                    ins.src_mode.unwrap_or(Mode::Direct),
+                    ins.ws,
+                    byte_mode,
+                    0,
+                    cycle,
+                )?;
+                let d = self.src_ea(ins.dst_mode, ins.wd, byte_mode, 0);
+                let addr = u32::from(self.memory[TBLPAG]) << 16 | u32::from(d);
+                self.nvm_tblwt(addr, v, ins.op == Op::Tblwth, byte_mode, cycle);
                 Ok(Step {
-                    cycles: 2 + xc + self.ex,
+                    cycles: 2 + stall_cycles + self.extra_cycles,
                     ..one(self)
                 })
             }
             Form::MovdRd => {
-                let pm = i.pm.unwrap_or(Mode::Direct);
-                let (lo, hi) = if pm == Mode::Direct {
-                    (self.m[i.ws as usize], self.m[i.ws as usize + 1])
+                let src_mode = ins.src_mode.unwrap_or(Mode::Direct);
+                let (lo, hi) = if src_mode == Mode::Direct {
+                    (
+                        self.memory[ins.ws as usize],
+                        self.memory[ins.ws as usize + 1],
+                    )
                 } else {
-                    let a = self.ea4(pm, i.ws);
-                    let lo = self.rd_mem(a, false, c)?;
-                    let hi = self.rd_mem(a.wrapping_add(2), false, c)?;
+                    let a = self.double_word_address(src_mode, ins.ws);
+                    let lo = self.rd_mem(a, false, cycle)?;
+                    let hi = self.rd_mem(a.wrapping_add(2), false, cycle)?;
                     (lo, hi)
                 };
-                self.m[i.wd as usize] = lo;
-                self.m[i.wd as usize + 1] = hi;
+                self.memory[ins.wd as usize] = lo;
+                self.memory[ins.wd as usize + 1] = hi;
                 Ok(Step {
-                    cycles: 2 + xc + self.ex,
+                    cycles: 2 + stall_cycles + self.extra_cycles,
                     ..one(self)
                 })
             }
             Form::MovdWr => {
-                let (lo, hi) = (self.m[i.ws as usize], self.m[i.ws as usize + 1]);
-                if i.qm == Mode::Direct {
-                    self.m[i.wd as usize] = lo;
-                    self.m[i.wd as usize + 1] = hi;
+                let (lo, hi) = (
+                    self.memory[ins.ws as usize],
+                    self.memory[ins.ws as usize + 1],
+                );
+                if ins.dst_mode == Mode::Direct {
+                    self.memory[ins.wd as usize] = lo;
+                    self.memory[ins.wd as usize + 1] = hi;
                 } else {
-                    let a = self.ea4(i.qm, i.wd);
-                    if i.qm == Mode::PostInc && i.wd == 15 {
+                    let a = self.double_word_address(ins.dst_mode, ins.wd);
+                    if ins.dst_mode == Mode::PostInc && ins.wd == 15 {
                         self.stack_check(pc)?;
                     }
-                    self.wr_mem(a, lo, false, c)?;
-                    self.wr_mem(a.wrapping_add(2), hi, false, c)?;
+                    self.wr_mem(a, lo, false, cycle)?;
+                    self.wr_mem(a.wrapping_add(2), hi, false, cycle)?;
                 }
                 Ok(Step {
-                    cycles: 2 + xc + self.ex,
+                    cycles: 2 + stall_cycles + self.extra_cycles,
                     ..one(self)
                 })
             }
             Form::Exch => {
-                self.m.swap(i.ws as usize, i.wd as usize);
+                self.memory.swap(ins.ws as usize, ins.wd as usize);
                 Ok(one(self))
             }
             Form::Swap => {
-                let k = i.ws as usize;
-                let v = self.m[k];
-                self.m[k] = if b {
+                let k = ins.ws as usize;
+                let v = self.memory[k];
+                self.memory[k] = if byte_mode {
                     (v & 0xFF00) | ((v << 4) & 0xF0) | ((v >> 4) & 0xF)
                 } else {
                     v.rotate_left(8)
                 };
                 Ok(one(self))
             }
-            Form::None => match i.op {
+            Form::None => match ins.op {
                 Op::Nop | Op::Nopr | Op::Clrwdt => Ok(one(self)),
                 Op::PushS => {
-                    self.sh = [
-                        self.m[0],
-                        self.m[1],
-                        self.m[2],
-                        self.m[3],
-                        self.m[SR] & 0x10F,
+                    self.shadow = [
+                        self.memory[0],
+                        self.memory[1],
+                        self.memory[2],
+                        self.memory[3],
+                        self.memory[SR] & 0x10F,
                     ];
                     Ok(one(self))
                 }
                 Op::PopS => {
-                    self.m[..4].copy_from_slice(&self.sh[..4]);
-                    self.m[SR] = (self.m[SR] & 0xFEF0) | self.sh[4];
+                    self.memory[..4].copy_from_slice(&self.shadow[..4]);
+                    self.memory[SR] = (self.memory[SR] & 0xFEF0) | self.shadow[4];
                     Ok(one(self))
                 }
                 Op::Reset => {
-                    self.warn(c, "RESET instruction executed");
+                    self.warn(cycle, "RESET instruction executed");
                     self.reset();
-                    self.cycle = c + 1;
+                    self.cycle = cycle + 1;
                     self.resync = true;
                     Ok(jump(0, 1))
                 }
                 Op::Break => Err(Exc::Sim(SimError::Halt(pc))),
-                _ => Err(Exc::Sim(SimError::Unsupported(pc, i.op.name()))),
+                _ => Err(Exc::Sim(SimError::Unsupported(pc, ins.op.name()))),
             },
             Form::Pwrsav => Err(Exc::Sim(SimError::Unsupported(pc, "pwrsav"))),
-            _ => Err(Exc::Sim(SimError::Unsupported(pc, i.op.name()))),
+            _ => Err(Exc::Sim(SimError::Unsupported(pc, ins.op.name()))),
         }
     }
 
     /// Address for MOV.D (steps of 4).
-    fn ea4(&mut self, mode: Mode, r: u8) -> u16 {
+    fn double_word_address(&mut self, mode: Mode, r: u8) -> u16 {
         let k = r as usize;
         match mode {
             Mode::PostInc => {
-                let a = self.m[k];
-                self.m[k] = a.wrapping_add(4);
+                let a = self.memory[k];
+                self.memory[k] = a.wrapping_add(4);
                 a
             }
             Mode::PostDec => {
-                let a = self.m[k];
-                self.m[k] = a.wrapping_sub(4);
+                let a = self.memory[k];
+                self.memory[k] = a.wrapping_sub(4);
                 a
             }
             Mode::PreInc => {
-                self.m[k] = self.m[k].wrapping_add(4);
-                self.m[k]
+                self.memory[k] = self.memory[k].wrapping_add(4);
+                self.memory[k]
             }
             Mode::PreDec => {
-                self.m[k] = self.m[k].wrapping_sub(4);
-                self.m[k]
+                self.memory[k] = self.memory[k].wrapping_sub(4);
+                self.memory[k]
             }
-            _ => self.m[k],
+            _ => self.memory[k],
         }
     }
 
@@ -1586,16 +1699,16 @@ impl Dspic {
     fn bitop(&mut self, i: &Ins, v: u16, msk: u16, c: u64, pc: u32, d: BitDst, xc: u64) -> R<Step> {
         let one = |s: &Self| Step {
             next: pc + 2,
-            cycles: 1 + xc + s.ex,
+            cycles: 1 + xc + s.extra_cycles,
             fall: true,
-            rep: false,
+            repeating: false,
         };
-        let zflag = i.form == Form::BitF || i.z;
+        let zflag = i.form == Form::BitF || i.z_variant;
         let test = |s: &mut Self| {
             if zflag {
-                s.m[SR] = (s.m[SR] & 0xFFFD) | if v & msk != 0 { 0 } else { 2 };
+                s.memory[SR] = (s.memory[SR] & 0xFFFD) | if v & msk != 0 { 0 } else { 2 };
             } else {
-                s.m[SR] = (s.m[SR] & 0xFFFE) | u16::from(v & msk != 0);
+                s.memory[SR] = (s.memory[SR] & 0xFFFE) | u16::from(v & msk != 0);
             }
         };
         let val = match i.op {
@@ -1616,9 +1729,9 @@ impl Dspic {
                     let n2 = self.size(pc + 2);
                     return Ok(Step {
                         next: pc + 2 + 2 * n2,
-                        cycles: 1 + u64::from(n2) + xc + self.ex,
+                        cycles: 1 + u64::from(n2) + xc + self.extra_cycles,
                         fall: false,
-                        rep: false,
+                        repeating: false,
                     });
                 }
                 return Ok(one(self));
@@ -1629,8 +1742,8 @@ impl Dspic {
             BitDst::F(f) => self.f_write(f, true, val, c)?,
             BitDst::Reg(r, byte) => {
                 let k = r as usize;
-                self.m[k] = if byte {
-                    (self.m[k] & 0xFF00) | (val & 0xFF)
+                self.memory[k] = if byte {
+                    (self.memory[k] & 0xFF00) | (val & 0xFF)
                 } else {
                     val
                 };
@@ -1643,83 +1756,93 @@ impl Dspic {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn div(&mut self, c: u64, pc: u32, signed: bool, dbl: bool, m: u8, t: u8, n: u8) -> R<()> {
-        let mut it = self.dv.it;
-        if it == 0 {
-            let num = if dbl {
-                let v = u32::from(self.m[t as usize]) << 16 | u32::from(self.m[m as usize]);
+    fn div(
+        &mut self,
+        cycle: u64,
+        pc: u32,
+        signed: bool,
+        double_word: bool,
+        low_reg: u8,
+        high_reg: u8,
+        divisor_reg: u8,
+    ) -> R<()> {
+        let mut iteration = self.division.iteration;
+        if iteration == 0 {
+            let dividend = if double_word {
+                let v = u32::from(self.memory[high_reg as usize]) << 16
+                    | u32::from(self.memory[low_reg as usize]);
                 if signed {
                     i64::from(v as i32)
                 } else {
                     i64::from(v)
                 }
             } else {
-                let v = self.m[m as usize];
+                let v = self.memory[low_reg as usize];
                 if signed {
                     i64::from(v as i16)
                 } else {
                     i64::from(v)
                 }
             };
-            let d = self.m[n as usize];
-            let den = if signed {
+            let d = self.memory[divisor_reg as usize];
+            let divisor = if signed {
                 i64::from(d as i16)
             } else {
                 i64::from(d)
             };
-            if den == 0 {
+            if divisor == 0 {
                 return Err(Exc::Trap(TrapKind::MathErr, Some(pc + 2)));
             }
-            self.dv.num = num;
-            self.dv.den = den;
+            self.division.dividend = dividend;
+            self.division.divisor = divisor;
         }
-        it += 1;
-        let last = self.m[SR] & 0x10 == 0 || self.m[RCOUNT] == 0;
-        if it >= 18 || last {
-            if it != 18 {
+        iteration += 1;
+        let last = self.memory[SR] & 0x10 == 0 || self.memory[RCOUNT] == 0;
+        if iteration >= 18 || last {
+            if iteration != 18 {
                 self.warn(
-                    c,
+                    cycle,
                     format!(
-                        "DIV executed {it} times (REPEAT count != 17): result modelled as complete"
+                        "DIV executed {iteration} times (REPEAT count != 17): result modelled as complete"
                     ),
                 );
             }
-            let (num, den) = (self.dv.num, self.dv.den);
-            let mut q = num.abs() / den.abs();
-            if (num < 0) != (den < 0) {
-                q = -q;
+            let (dividend, divisor) = (self.division.dividend, self.division.divisor);
+            let mut quotient = dividend.abs() / divisor.abs();
+            if (dividend < 0) != (divisor < 0) {
+                quotient = -quotient;
             }
-            let r = num - q * den;
-            let ov = if signed {
-                !(-0x8000..=0x7FFF).contains(&q)
+            let remainder = dividend - quotient * divisor;
+            let overflow = if signed {
+                !(-0x8000..=0x7FFF).contains(&quotient)
             } else {
-                q > 0xFFFF
+                quotient > 0xFFFF
             };
-            let q16 = q as u16;
-            self.m[0] = q16;
-            self.m[1] = r as u16;
-            let mut s = self.m[SR] & 0xFFF1;
+            let q16 = quotient as u16;
+            self.memory[0] = q16;
+            self.memory[1] = remainder as u16;
+            let mut status = self.memory[SR] & 0xFFF1;
             if q16 & 0x8000 != 0 {
-                s |= 8;
+                status |= 8;
             }
             if q16 == 0 {
-                s |= 2;
+                status |= 2;
             }
-            if ov {
-                s |= 4;
+            if overflow {
+                status |= 4;
             }
-            self.m[SR] = s;
-            self.dv.it = 0;
+            self.memory[SR] = status;
+            self.division.iteration = 0;
         } else {
-            self.dv.it = it;
+            self.division.iteration = iteration;
         }
         Ok(())
     }
 
     fn tblrd(&self, a: u16, high: bool, b: bool) -> u16 {
-        let addr = u32::from(self.m[TBLPAG]) << 16 | u32::from(a);
+        let addr = u32::from(self.memory[TBLPAG]) << 16 | u32::from(a);
         let wa = addr & !1;
-        let w = if wa < self.dev.prog_end {
+        let w = if wa < self.device.prog_end {
             self.prog_word(wa)
         } else if (EE_BASE..EE_BASE + 2 * EE_WORDS as u32).contains(&wa) {
             u32::from(self.eeprom[((wa - EE_BASE) >> 1) as usize])
@@ -1748,10 +1871,10 @@ impl Dspic {
     }
 
     fn retfie(&mut self, c: u64) -> Step {
-        let sp = self.m[15].wrapping_sub(2);
+        let sp = self.memory[15].wrapping_sub(2);
         let rd = |s: &mut Self, a: u16| {
             if s.is_ram(a) {
-                s.m[(a >> 1) as usize]
+                s.memory[(a >> 1) as usize]
             } else {
                 s.rd_slow(a, c, false).unwrap_or(0)
             }
@@ -1759,23 +1882,23 @@ impl Dspic {
         let hi = rd(self, sp);
         let sp = sp.wrapping_sub(2);
         let lo = rd(self, sp);
-        self.m[15] = sp;
-        self.m[SR] = (self.m[SR] & 0xFF00) | (hi >> 8);
-        self.m[CORCON] = (self.m[CORCON] & !0x8) | ((hi >> 4) & 0x8);
+        self.memory[15] = sp;
+        self.memory[SR] = (self.memory[SR] & 0xFF00) | (hi >> 8);
+        self.memory[CORCON] = (self.memory[CORCON] & !0x8) | ((hi >> 4) & 0x8);
         let pc = u32::from(hi & 0x7F) << 16 | u32::from(lo);
         if let Some(d) = self.dv_stack.pop() {
-            self.dv = d;
+            self.division = d;
         }
         if self.params.retfie_one_instr {
             self.no_int_until = c + 4;
         }
-        self.rec(c, Kind::Reti(pc));
+        self.record(c, Kind::Reti(pc));
         self.resync = true;
         Step {
             next: pc,
             cycles: 3,
             fall: false,
-            rep: self.m[SR] & 0x10 != 0,
+            repeating: self.memory[SR] & 0x10 != 0,
         }
     }
 
@@ -1783,9 +1906,9 @@ impl Dspic {
 
     fn pending(&self, cyc: u64) -> Option<(u8, u16)> {
         let f = [
-            self.m[IFS0] & self.m[IEC0],
-            self.m[IFS0 + 1] & self.m[IEC0 + 1],
-            self.m[IFS2] & self.m[IEC0 + 2],
+            self.memory[IFS0] & self.memory[IEC0],
+            self.memory[IFS0 + 1] & self.memory[IEC0 + 1],
+            self.memory[IFS2] & self.memory[IEC0 + 2],
         ];
         if f.iter().all(|&x| x == 0) {
             return None;
@@ -1797,7 +1920,7 @@ impl Dspic {
                 let b = fl.trailing_zeros() as usize;
                 fl &= fl - 1;
                 let n = reg * 16 + b;
-                let p = (self.m[IPC0 + (n >> 2)] >> ((n & 3) * 4)) & 7;
+                let p = (self.memory[IPC0 + (n >> 2)] >> ((n & 3) * 4)) & 7;
                 if p > bp {
                     bp = p;
                     best = Some(n as u8);
@@ -1805,7 +1928,7 @@ impl Dspic {
             }
         }
         let best = best?;
-        let cpu = (self.m[CORCON] & 0x8) | ((self.m[SR] >> 5) & 7);
+        let cpu = (self.memory[CORCON] & 0x8) | ((self.memory[SR] >> 5) & 7);
         if bp <= cpu
             || (cyc < self.disi_end && bp <= 6)
             || cyc < self.no_int_until
@@ -1818,32 +1941,33 @@ impl Dspic {
 
     /// Exception processing: push PC and SR, raise IPL, vector. Returns (cycle, pc).
     fn enter(&mut self, cyc: u64, pc: u32, vec: u8, prio: u16, entry: Option<u64>) -> (u64, u32) {
-        let mut sp = self.m[15];
+        let mut sp = self.memory[15];
         let w1 = pc as u16;
-        let w2 =
-            ((self.m[SR] & 0xFF) << 8) | ((self.m[CORCON] & 0x8) << 4) | ((pc >> 16) & 0x7F) as u16;
+        let w2 = ((self.memory[SR] & 0xFF) << 8)
+            | ((self.memory[CORCON] & 0x8) << 4)
+            | ((pc >> 16) & 0x7F) as u16;
         for w in [w1, w2] {
             if self.is_ram(sp) {
-                self.m[(sp >> 1) as usize] = w;
+                self.memory[(sp >> 1) as usize] = w;
             } else {
                 let _ = self.wr_slow(sp, w, cyc, false);
             }
             sp = sp.wrapping_add(2);
         }
-        self.m[15] = sp;
+        self.memory[15] = sp;
         if prio >= 8 {
-            self.m[CORCON] |= 0x8;
-            self.m[SR] = (self.m[SR] & 0xFF0F) | ((prio - 8) << 5);
+            self.memory[CORCON] |= 0x8;
+            self.memory[SR] = (self.memory[SR] & 0xFF0F) | ((prio - 8) << 5);
         } else {
-            self.m[SR] = (self.m[SR] & 0xFF0F) | (prio << 5);
+            self.memory[SR] = (self.memory[SR] & 0xFF0F) | (prio << 5);
         }
-        self.dv_stack.push(self.dv);
-        self.dv = Div::default();
-        let alt = self.m[INTCON2] & 0x8000 != 0;
+        self.dv_stack.push(self.division);
+        self.division = Div::default();
+        let alt = self.memory[INTCON2] & 0x8000 != 0;
         let vaddr = if alt { 0x84 } else { 0x04 } + 2 * u32::from(vec);
         let target = self.prog_word(vaddr) & 0x7F_FFFE;
         self.int_count += 1;
-        self.rec(cyc, Kind::Int(vec, pc));
+        self.record(cyc, Kind::Int(vec, pc));
         (cyc + entry.unwrap_or(self.params.int_entry_cycles), target)
     }
 
@@ -1853,10 +1977,10 @@ impl Dspic {
             TrapKind::StkErr => (3, 12, 0x04, "stkerr"),
             TrapKind::MathErr => (4, 11, 0x10, "matherr"),
         };
-        self.m[INTCON1] |= bit;
+        self.memory[INTCON1] |= bit;
         self.warn(cyc, format!("trap {name} at PC 0x{pc:04X}"));
         let ret = retpc.unwrap_or(pc + 2);
-        self.rep = false;
+        self.repeating = false;
         self.stall_next = false;
         self.enter(cyc + 1, ret, vec, prio, None)
     }
@@ -1900,25 +2024,25 @@ impl Dspic {
         if let Some(s) = steps {
             s.push((*cyc, pc));
         }
-        let xc = u64::from(self.params.raw_stall && self.stall_next && !self.rep);
-        let rep = self.rep;
+        let xc = u64::from(self.params.raw_stall && self.stall_next && !self.repeating);
+        let rep = self.repeating;
         self.instr_count += 1;
-        match self.exec(pc, *cyc, xc) {
+        match self.execute(pc, *cyc, xc) {
             Ok(st) => {
                 if rep {
-                    if self.m[RCOUNT] != 0 {
-                        self.m[RCOUNT] -= 1;
+                    if self.memory[RCOUNT] != 0 {
+                        self.memory[RCOUNT] -= 1;
                         *cyc += st.cycles;
                         self.pc = pc;
-                        self.rep = true;
+                        self.repeating = true;
                         self.stall_next = false;
                         return Ok(());
                     }
-                    self.m[SR] &= !0x10;
+                    self.memory[SR] &= !0x10;
                 }
                 *cyc += st.cycles;
                 self.pc = st.next;
-                self.rep = st.rep;
+                self.repeating = st.repeating;
                 self.stall_next = st.fall
                     && self
                         .stall
@@ -1985,7 +2109,7 @@ impl Dspic {
                     }
                     let (n, prio) = p.expect("pending");
                     let pc = self.pc;
-                    self.rep = false;
+                    self.repeating = false;
                     self.stall_next = false;
                     let (c2, pc2) = self.enter(cyc, pc, n + 8, prio, entry);
                     cyc = c2;
@@ -2063,11 +2187,11 @@ fn dst_regs(i: &Ins) -> u32 {
     };
     match i.form {
         Form::WbWsWd | Form::MovWsWd | Form::WsWd | Form::Wd | Form::Tblrd => {
-            dmode(i.qm, i.wd, false)
+            dmode(i.dst_mode, i.wd, false)
         }
         Form::Tblwt | Form::MovdWr => {
-            if i.qm != Mode::Direct {
-                dmode(i.qm, i.wd, false);
+            if i.dst_mode != Mode::Direct {
+                dmode(i.dst_mode, i.wd, false);
             } else {
                 r |= 3 << i.wd;
             }
@@ -2080,7 +2204,7 @@ fn dst_regs(i: &Ins) -> u32 {
         | Form::MovOffRd
         | Form::Retlw => r |= 1 << i.wd,
         Form::FWreg | Form::MovF => {
-            if !i.d {
+            if !i.to_file {
                 r |= 1;
             }
         }
@@ -2089,9 +2213,9 @@ fn dst_regs(i: &Ins) -> u32 {
         Form::Exch => r |= 1 << i.ws | 1 << i.wd,
         Form::ShiftLit | Form::ShiftReg => r |= 1 << i.wd,
         Form::BitWs if matches!(i.op, Op::Bset | Op::Bclr | Op::Btg | Op::Btsts) => {
-            dmode(i.pm.unwrap_or(Mode::Direct), i.ws, false)
+            dmode(i.src_mode.unwrap_or(Mode::Direct), i.ws, false)
         }
-        Form::BitWsWb if i.op == Op::Bsw => dmode(i.pm.unwrap_or(Mode::Direct), i.ws, false),
+        Form::BitWsWb if i.op == Op::Bsw => dmode(i.src_mode.unwrap_or(Mode::Direct), i.ws, false),
         Form::Swap => r |= 1 << i.ws,
         _ if matches!(i.op, Op::Lnk | Op::Ulnk) => r |= 0xC000,
         _ if i.op == Op::PopS => r |= 0xF,
@@ -2123,8 +2247,8 @@ fn src_addr_regs(i: &Ins) -> u32 {
         | Form::MovdRd
         | Form::BitWs
         | Form::BitWsWb
-        | Form::MulW => smode(&mut r, i.pm, i.ws, None),
-        Form::MovWsWd => smode(&mut r, i.pm, i.ws, Some(i.wb)),
+        | Form::MulW => smode(&mut r, i.src_mode, i.ws, None),
+        Form::MovWsWd => smode(&mut r, i.src_mode, i.ws, Some(i.wb)),
         Form::MovOffRd => r |= 1 << i.ws,
         _ => {}
     }
@@ -2146,7 +2270,7 @@ fn find_stalls(code: &[Result<Ins, u32>]) -> Vec<bool> {
             let prev = [2u32, 4].iter().find_map(|&back| {
                 let p = pc.checked_sub(back)?;
                 let pi = at(p)?;
-                (p + 2 * u32::from(pi.nw) == pc).then_some(pi)
+                (p + 2 * u32::from(pi.word_count) == pc).then_some(pi)
             });
             let Some(p) = prev else { return false };
             let no_fall = matches!(

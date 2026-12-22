@@ -39,7 +39,9 @@ dependencies = [
  "pic",
  "serde",
  "serde_json",
+ "stc8",
  "stm32",
+ "stm8",
 ]
 
 [[package]]
@@ -158,10 +160,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-periph"
+version = "0.1.0"
+
+[[package]]
+name = "stc8"
+version = "0.1.0"
+dependencies = [
+ "ihex",
+]
+
+[[package]]
 name = "stm32"
 version = "0.1.0"
 dependencies = [
  "ihex",
+ "st-periph",
+]
+
+[[package]]
+name = "stm8"
+version = "0.1.0"
+dependencies = [
+ "ihex",
+ "st-periph",
 ]
 
 [[package]]

@@ -190,7 +190,7 @@ impl Bus {
         let mut rises = Vec::new();
         for e in self.events.iter().filter(|e| e.pin == self.scl) {
             if low && e.drive != Drive::Low {
-                rises.push(e.t);
+                rises.push(e.time);
             }
             low = e.drive == Drive::Low;
         }

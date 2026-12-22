@@ -13,4 +13,13 @@ pub trait Bus {
     /// Interrupt request lines, bit `n` = IRQ `n` (level: high while the
     /// peripheral's flag is set and enabled).
     fn irq_lines(&self) -> u128;
+    /// Cycles the core waits for a word of memory at `addr` beyond the
+    /// access itself (flash wait states; default: none).
+    fn wait_states(&self, _addr: u32) -> u32 {
+        0
+    }
+    /// Whether a peripheral sent the core an event since the last call.
+    fn take_event(&mut self) -> bool {
+        false
+    }
 }

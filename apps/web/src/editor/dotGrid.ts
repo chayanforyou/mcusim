@@ -8,7 +8,7 @@ import { GRID } from "./geometry";
 /** Closest dots allowed on screen (px) before the grid drops to a coarser pitch. */
 const MIN_GAP = 7;
 /** Dot radius on screen (px). */
-const DOT = 0.75;
+const DOT_RADIUS = 0.75;
 
 export interface DotGrid {
   /** Dot pitch in world units. */
@@ -23,7 +23,8 @@ export interface DotGrid {
 export function dotGrid(k: number): DotGrid | null {
   for (const pitch of [GRID / 2, GRID, GRID * 5]) {
     const gap = pitch * k;
-    if (gap >= MIN_GAP) return { pitch, r: DOT / k, opacity: Math.min(1, (gap - MIN_GAP) / MIN_GAP + 0.4) };
+    if (gap >= MIN_GAP)
+      return { pitch, r: DOT_RADIUS / k, opacity: Math.min(1, (gap - MIN_GAP) / MIN_GAP + 0.4) };
   }
   return null;
 }

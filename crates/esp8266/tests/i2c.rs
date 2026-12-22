@@ -154,7 +154,7 @@ fn arduino_wire_talks_to_an_i2c_memory() {
             if nscl && !scl {
                 dev.scl_rise(nsda);
             } else if !nscl && scl {
-                scl_falls.push(e.t);
+                scl_falls.push(e.time);
                 dev.scl_fall();
             }
             (sda, scl) = (!(m_sda || dev.low), nscl);

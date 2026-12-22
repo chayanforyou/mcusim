@@ -22,8 +22,8 @@ import { PRESETS } from "./models";
 import type { PartDef } from "./registry";
 import { SymbolText } from "./upright";
 
-const ledModel = (name: string): ModelParams => PRESETS.led.find((m) => m.name === name)!.params;
-const ledColor = (name: string) => PRESETS.led.find((m) => m.name === name)?.color ?? "#ff3b30";
+const ledModel = (name: string): ModelParams => PRESETS.led.find((preset) => preset.name === name)!.params;
+const ledColor = (name: string) => PRESETS.led.find((preset) => preset.name === name)?.color ?? "#ff3b30";
 /** Brightness 0..1 at a forward current (full at 20 mA), as the LED symbol. */
 const glow = (i: number | undefined) => (i !== undefined && i > 1e-6 ? Math.min(1, Math.sqrt(i / 20e-3)) : 0);
 
@@ -47,31 +47,31 @@ export const buzzer: PartDef = {
   pinNames: ["+", "−"],
   params: [],
   types: BUZZERS.map(({ name, title }) => ({ name, title })),
-  summary: (p) => buzzerType(p).name,
-  toElements: (p, [plus, minus]): ElementSpec[] => {
-    const n = `${p.id}:n`;
-    const { name, ohms } = buzzerType(p);
+  summary: (part) => buzzerType(part).name,
+  toElements: (part, [plus, minus]): ElementSpec[] => {
+    const n = `${part.id}:n`;
+    const { name, ohms } = buzzerType(part);
     return name === "passive"
       ? [
-          { kind: "resistor", id: `${p.id}:R`, a: plus, b: n, ohms },
-          { kind: "inductor", id: `${p.id}:L`, a: n, b: minus, henries: 1e-3 },
+          { kind: "resistor", id: `${part.id}:R`, a: plus, b: n, ohms },
+          { kind: "inductor", id: `${part.id}:L`, a: n, b: minus, henries: 1e-3 },
         ]
       : [
-          { kind: "diode", id: `${p.id}:D`, anode: plus, cathode: n, model: POLARITY },
-          { kind: "resistor", id: `${p.id}:R`, a: n, b: minus, ohms },
+          { kind: "diode", id: `${part.id}:D`, anode: plus, cathode: n, model: POLARITY },
+          { kind: "resistor", id: `${part.id}:R`, a: n, b: minus, ohms },
         ];
   },
   currentElement: "R",
-  pinCurrents: (p, dev) => {
-    const r = dev[`${p.id}:R`];
+  pinCurrents: (part, dev) => {
+    const r = dev[`${part.id}:R`];
     return r ? [r[0], -r[0]] : undefined;
   },
 };
 
 /** True if the buzzer sounds with `i` flowing in at its + pin. */
-export function sounding(p: Part, i: number | undefined): boolean {
+export function sounding(part: Part, i: number | undefined): boolean {
   if (i === undefined) return false;
-  const t = buzzerType(p);
+  const t = buzzerType(part);
   return t.name === "passive" ? Math.abs(i) >= t.on : i >= t.on;
 }
 
@@ -109,22 +109,22 @@ export const rgbLed: PartDef = {
     [-40, 20],
     [40, 0],
   ],
-  pinNames: (p) => ["R", "G", "B", commonAnode(p) ? "common anode" : "common cathode"],
+  pinNames: (part) => ["R", "G", "B", commonAnode(part) ? "common anode" : "common cathode"],
   params: [],
   types: RGB_TYPES,
-  summary: (p) => (commonAnode(p) ? "CA" : "CC"),
-  toElements: (p, nets, { open }) => {
+  summary: (part) => (commonAnode(part) ? "CA" : "CC"),
+  toElements: (part, nets, { open }) => {
     if (open.includes(3)) return [];
     return RGB.flatMap(([pin, color], k): ElementSpec[] => {
       if (open.includes(k)) return [];
-      const [anode, cathode] = commonAnode(p) ? [nets[3], nets[k]] : [nets[k], nets[3]];
-      return [{ kind: "diode", id: `${p.id}:${pin}`, anode, cathode, model: ledModel(color) }];
+      const [anode, cathode] = commonAnode(part) ? [nets[3], nets[k]] : [nets[k], nets[3]];
+      return [{ kind: "diode", id: `${part.id}:${pin}`, anode, cathode, model: ledModel(color) }];
     });
   },
   // Pins R, G, B and common; then each colour's forward current, for the symbol.
-  pinCurrents: (p, dev) => {
-    const fwd = RGB.map(([pin]) => dev[`${p.id}:${pin}`]?.[0] ?? 0);
-    const sign = commonAnode(p) ? -1 : 1;
+  pinCurrents: (part, dev) => {
+    const fwd = RGB.map(([pin]) => dev[`${part.id}:${pin}`]?.[0] ?? 0);
+    const sign = commonAnode(part) ? -1 : 1;
     return [...fwd.map((i) => sign * i), -sign * fwd.reduce((a, b) => a + b, 0), ...fwd];
   },
 };
@@ -184,23 +184,23 @@ export const ledBar: PartDef = {
   ],
   params: [],
   types: BAR_COLORS.map((c) => ({ name: c, title: `${c} segments` })),
-  summary: (p) => p.model ?? BAR_COLORS[0],
-  toElements: (p, nets, { open }) =>
+  summary: (part) => part.model ?? BAR_COLORS[0],
+  toElements: (part, nets, { open }) =>
     Array.from({ length: BAR_SEGMENTS }, (_, k): ElementSpec[] =>
       open.includes(k) || open.includes(BAR_SEGMENTS + k)
         ? []
         : [
             {
               kind: "diode",
-              id: `${p.id}:${k + 1}`,
+              id: `${part.id}:${k + 1}`,
               anode: nets[k],
               cathode: nets[BAR_SEGMENTS + k],
-              model: ledModel(p.model ?? BAR_COLORS[0]),
+              model: ledModel(part.model ?? BAR_COLORS[0]),
             },
           ],
     ).flat(),
-  pinCurrents: (p, dev) => {
-    const i = Array.from({ length: BAR_SEGMENTS }, (_, k) => dev[`${p.id}:${k + 1}`]?.[0] ?? 0);
+  pinCurrents: (part, dev) => {
+    const i = Array.from({ length: BAR_SEGMENTS }, (_, k) => dev[`${part.id}:${k + 1}`]?.[0] ?? 0);
     return [...i, ...i.map((x) => -x)];
   },
 };

@@ -41,7 +41,7 @@ import type { PartDef } from "./registry";
 import { supplyPins } from "./supplyPins";
 import { useFlipped } from "./upright";
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 
 /** Angle outputs: 0.01 V per degree into 1 MΩ, so 1 A of probe current = 1e8 degrees. */
 const DEG_PER_AMP = 1e8;
@@ -76,10 +76,10 @@ const DRY = 0.95;
 const REST = 0.05;
 
 /** Electrical and mechanical constants of DC motor `p`. */
-export function motorConstants(p: Part) {
-  const custom = p.model === CUSTOM;
-  const { volts, rpm, stall, tau } = custom ? p.params : presetOf(p);
-  const given = custom ? undefined : presetOf(p).i0;
+export function motorConstants(part: Part) {
+  const custom = part.model === CUSTOM;
+  const { volts, rpm, stall, tau } = custom ? part.params : presetOf(part);
+  const given = custom ? undefined : presetOf(part).i0;
   const ra = volts / stall;
   const w0 = (rpm * 2 * Math.PI) / 60;
   const i0 = given ?? 0.05 * stall;
@@ -117,10 +117,11 @@ export const dcMotor: PartDef = {
     { key: "stall", name: "Stall current (custom)", unit: "A", default: 2, positive: true },
     { key: "tau", name: "Mechanical time constant (custom)", unit: "s", default: 0.05, positive: true },
   ],
-  summary: (p) => (p.model === CUSTOM ? `${p.params.volts} V · ${p.params.rpm} rpm` : presetOf(p).title),
-  toElements: (p, [a, b]) => {
-    const { ra, la, rp, ke, dry, b: friction, j } = motorConstants(p);
-    const n = (s: string) => `${p.id}:${s}`;
+  summary: (part) =>
+    part.model === CUSTOM ? `${part.params.volts} V · ${part.params.rpm} rpm` : presetOf(part).title,
+  toElements: (part, [a, b]) => {
+    const { ra, la, rp, ke, dry, b: friction, j } = motorConstants(part);
+    const n = (s: string) => `${part.id}:${s}`;
     return [
       { kind: "resistor", id: n("Ra"), a, b: n("a1"), ohms: ra },
       { kind: "inductor", id: n("L"), a: n("a1"), b: n("a2"), henries: la },
@@ -147,9 +148,9 @@ export const dcMotor: PartDef = {
   },
   currentElement: "Ra",
   // Past the pins: the shaft speed (rad/s), from the friction resistor's current.
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:Ra`]?.[0] ?? 0;
-    const w = (dev[`${p.id}:Rf`]?.[0] ?? 0) / motorConstants(p).b;
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:Ra`]?.[0] ?? 0;
+    const w = (dev[`${part.id}:Rf`]?.[0] ?? 0) / motorConstants(part).b;
     return [i, -i, w];
   },
 };
@@ -183,20 +184,20 @@ export const servo: PartDef = {
     { key: "pmax", name: "Pulse for 180°", unit: "s", default: 2400e-6, positive: true },
     { key: "start", name: "Start angle", unit: "°", default: 90, nonNegative: true },
   ],
-  summary: (p) => servoType(p).title,
-  toElements: (p, [gnd, vcc, sig], { open }) => {
-    const n = (s: string) => `${p.id}:${s}`;
+  summary: (part) => servoType(part).title,
+  toElements: (part, [gnd, vcc, sig], { open }) => {
+    const n = (s: string) => `${part.id}:${s}`;
     const out: ElementSpec[] = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: "servo",
         pins: [open.includes(2) ? "" : sig, n("angle")],
         model: {
-          PMIN: p.params.pmin,
-          PMAX: p.params.pmax,
-          RATE: servoType(p).rate,
-          START: Math.min(180, p.params.start),
+          PMIN: part.params.pmin,
+          PMAX: part.params.pmax,
+          RATE: servoType(part).rate,
+          START: Math.min(180, part.params.start),
         },
         // Without both supply wires it does not move.
         power: open.includes(0) || open.includes(1) ? supplyPins("", "") : supplyPins(vcc, gnd),
@@ -207,9 +208,9 @@ export const servo: PartDef = {
       out.push({ kind: "resistor", id: n("Rsupply"), a: vcc, b: gnd, ohms: 500 });
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:Rsupply`]?.[0] ?? 0;
-    return [-i, i, 0, (dev[`${p.id}:Rangle`]?.[0] ?? 0) * DEG_PER_AMP];
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:Rsupply`]?.[0] ?? 0;
+    return [-i, i, 0, (dev[`${part.id}:Rangle`]?.[0] ?? 0) * DEG_PER_AMP];
   },
 };
 
@@ -226,13 +227,13 @@ export const stepper: PartDef = {
   pinNames: STEPPER_PINS,
   params: [],
   summary: () => "28BYJ-48 5 V",
-  toElements: (p, nets, { open }) => {
-    const n = (s: string) => `${p.id}:${s}`;
+  toElements: (part, nets, { open }) => {
+    const n = (s: string) => `${part.id}:${s}`;
     const wire = (k: number) => (open.includes(k) ? "" : nets[k]);
     const out: ElementSpec[] = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: "stepper",
         pins: [wire(1), wire(2), wire(3), wire(4), n("angle")],
         model: {},
@@ -244,12 +245,12 @@ export const stepper: PartDef = {
         out.push({ kind: "resistor", id: n(`coil${k}`), a: wire(0), b: wire(k), ohms: 50 });
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const coil = [1, 2, 3, 4].map((k) => dev[`${p.id}:coil${k}`]?.[0] ?? 0);
+  pinCurrents: (part, dev) => {
+    const coil = [1, 2, 3, 4].map((k) => dev[`${part.id}:coil${k}`]?.[0] ?? 0);
     return [
       coil.reduce((a, b) => a + b, 0),
       ...coil.map((i) => -i),
-      (dev[`${p.id}:Rangle`]?.[0] ?? 0) * DEG_PER_AMP,
+      (dev[`${part.id}:Rangle`]?.[0] ?? 0) * DEG_PER_AMP,
     ];
   },
 };
@@ -339,7 +340,7 @@ export function DcMotorArt({ speed, paused, part }: { speed?: number; paused?: b
 }
 
 /** Servos are drawn at 60 % of true scale, so that they do not dwarf the circuit around them. */
-const SERVO_MM = 0.6 * MM;
+const SERVO_MM = 0.6 * UNITS_PER_MM;
 
 /** Drawn extent of servo `p` (body, tabs and the horn's sweep). */
 export function servoBounds(p?: Part): [number, number, number, number] {
@@ -388,25 +389,39 @@ export function ServoArt({ part, angle }: { part?: Part; angle?: number }) {
 }
 
 /** Drawn at half scale, like the other motors, so that it does not dwarf the circuit around it. */
-const STEPPER_MM = MM / 2;
+const STEPPER_MM = UNITS_PER_MM / 2;
 
-/**
- * Centre of the stepper's can: the left mounting ear starts where the leads
- * end (x 30). The earlier drawing centred the can 14 mm past x 30, so its
- * ear covered the pins; moved right so the pins stay visible.
- */
-const STEPPER_C: Pt = [30 + 21 * STEPPER_MM, 40];
-/** Drawn extent of the stepper: the can and its mounting ears. */
+/** Radius of the stepper's 28 mm can. */
+const STEPPER_R = 14 * STEPPER_MM;
+/** Its centre: the can starts where the leads end (x 30), so that it does not cover the pins. */
+const STEPPER_C: Pt = [30 + STEPPER_R, 40];
+/** How far its small mounting ears stand out above and below, and their width. */
+const STEPPER_EAR = { out: 11, width: 24 };
+/** Drawn extent of the stepper: the can and its ears. */
 export const STEPPER_BOUNDS: [number, number, number, number] = [
   30,
-  40 - 14 * STEPPER_MM,
-  30 + 42 * STEPPER_MM,
-  40 + 14 * STEPPER_MM,
+  40 - STEPPER_R - STEPPER_EAR.out,
+  30 + 2 * STEPPER_R,
+  40 + STEPPER_R + STEPPER_EAR.out,
 ];
 
-/** 28BYJ-48 front view: the 28 mm can, mounting ears and the shaft flat at `angle`. */
-export function StepperArt({ angle }: { angle?: number }) {
-  const r = 14 * STEPPER_MM;
+/** The stepper rotor's four bands: 54° arcs around the shaft, with round ends. */
+const STEPPER_BANDS = [0, 90, 180, 270]
+  .map((at) => {
+    const [x, y] = [27, -27].map((d) => {
+      const a = ((at + 45 + d) * Math.PI) / 180;
+      return `${(36 * Math.cos(a)).toFixed(1)} ${(36 * Math.sin(a)).toFixed(1)}`;
+    });
+    return `M${y}A36 36 0 0 1 ${x}`;
+  })
+  .join("");
+
+/**
+ * 28BYJ-48 front view: the 28 mm can with an ear above and below, and in it, like the DC motor's, a
+ * rotor of four bands around the shaft at `angle` (the shaft's true angle; coloured while a coil is `on`).
+ * Drawn in the middle; the real shaft sits 8 mm off it.
+ */
+export function StepperArt({ part, angle, on }: { part?: Part; angle?: number; on?: boolean }) {
   const c = STEPPER_C;
   // A flip mirrors the drawing, not the way the shaft turns.
   const drawn = (useFlipped() ? -1 : 1) * (angle ?? 0);
@@ -416,21 +431,32 @@ export function StepperArt({ angle }: { angle?: number }) {
         <line key={y} x1={0} y1={y} x2={30} y2={c[1]} strokeWidth={1.2} opacity={0.7} />
       ))}
       <rect
-        x={c[0] - 21 * STEPPER_MM}
-        y={c[1] - 3.5 * STEPPER_MM}
-        width={42 * STEPPER_MM}
-        height={7 * STEPPER_MM}
-        rx={3.5 * STEPPER_MM}
+        x={c[0] - STEPPER_EAR.width / 2}
+        y={c[1] - STEPPER_R - STEPPER_EAR.out}
+        width={STEPPER_EAR.width}
+        height={2 * (STEPPER_R + STEPPER_EAR.out)}
+        rx={STEPPER_EAR.width / 2}
         fill="var(--surface)"
       />
-      <circle cx={c[0]} cy={c[1]} r={r} fill="var(--surface)" />
+      <circle cx={c[0]} cy={c[1]} r={STEPPER_R} fill="var(--surface)" />
       <g
-        transform={`translate(${c[0]} ${c[1] - 8 * STEPPER_MM}) rotate(${-drawn})`}
+        transform={`translate(${c[0]} ${c[1]}) rotate(${-drawn})`}
+        // Glides from one reported angle to the next; back to the start at once when the run stops.
+        style={{
+          transform: `translate(${c[0]}px, ${c[1]}px) rotate(${-drawn}deg)`,
+          transition: angle === undefined ? undefined : "transform 250ms linear",
+        }}
         data-angle={(angle ?? 0).toFixed(2)}
+        data-testid={part ? `stepper-${part.id}` : undefined}
       >
+        <path
+          d={STEPPER_BANDS}
+          fill="none"
+          stroke={on ? "var(--accent)" : "currentColor"}
+          strokeWidth={13}
+          opacity={on ? 1 : 0.5}
+        />
         <circle r={4.5 * STEPPER_MM} fill="var(--surface)" />
-        <path d={`M${-2.5 * STEPPER_MM} 0H${2.5 * STEPPER_MM}`} strokeWidth={3} />
-        <circle cx={2.5 * STEPPER_MM} r={3} stroke="none" className="fill-current" />
       </g>
     </g>
   );
@@ -449,14 +475,14 @@ export const solenoid: PartDef = {
     { key: "henries", name: "Coil inductance", unit: "H", default: 20e-3, positive: true },
     { key: "pull", name: "Pull-in current", unit: "A", default: 0.3, positive: true },
   ],
-  summary: (p) => `${p.params.ohms} Ω`,
-  toElements: (p, [a, b]) => [
-    { kind: "resistor", id: `${p.id}:R`, a, b: `${p.id}:n`, ohms: p.params.ohms },
-    { kind: "inductor", id: `${p.id}:L`, a: `${p.id}:n`, b, henries: p.params.henries },
+  summary: (part) => `${part.params.ohms} Ω`,
+  toElements: (part, [a, b]) => [
+    { kind: "resistor", id: `${part.id}:R`, a, b: `${part.id}:n`, ohms: part.params.ohms },
+    { kind: "inductor", id: `${part.id}:L`, a: `${part.id}:n`, b, henries: part.params.henries },
   ],
   currentElement: "R",
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:L`]?.[0];
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:L`]?.[0];
     return i === undefined ? undefined : [i, -i];
   },
 };

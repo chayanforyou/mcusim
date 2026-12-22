@@ -50,7 +50,7 @@ export const IN_AMPS = [
     op: { GBW: 150e3, SR: 0.16e6, VDROP: 0.05, IQ: 25e-6 },
   },
 ];
-const inAmpType = (p: Part) => IN_AMPS.find((t) => t.name === p.model) ?? IN_AMPS[0];
+const inAmpType = (part: Part) => IN_AMPS.find((t) => t.name === part.model) ?? IN_AMPS[0];
 
 /** Pins: −IN, +IN, RG, RG, OUT, REF, +VS, −VS. */
 export const inAmp: PartDef = {
@@ -70,10 +70,10 @@ export const inAmp: PartDef = {
   pinNames: ["−IN", "+IN", "RG", "RG ", "OUT", "REF", "+VS", "−VS"],
   types: IN_AMPS.map(({ name, title }) => ({ name, title })),
   params: [],
-  summary: (p) => inAmpType(p).name,
-  toElements: (p, [inn, inp, rg1, rg2, out, ref, vcc, vee]): ElementSpec[] => {
-    const t = inAmpType(p);
-    const n = (s: string) => `${p.id}:${s}`;
+  summary: (part) => inAmpType(part).name,
+  toElements: (part, [inn, inp, rg1, rg2, out, ref, vcc, vee]): ElementSpec[] => {
+    const t = inAmpType(part);
+    const n = (s: string) => `${part.id}:${s}`;
     const op = (id: string, ip: string, im: string, o: string): ElementSpec => ({
       kind: "opAmp",
       id: n(id),
@@ -132,15 +132,15 @@ export const sampleHold: PartDef = {
   pinNames: ["IN", "OUT", "CH", "LOGIC", "LOGIC REF", "V+", "V−"],
   params: [],
   summary: () => "LF398",
-  toElements: (p, [inp, out, ch, logic, lref, vcc, vee]): ElementSpec[] => {
+  toElements: (part, [inp, out, ch, logic, lref, vcc, vee]): ElementSpec[] => {
     // Hold-capacitor charging current: sourced from V+, sunk into V−.
     const i = `(V(${inp}) - V(${ch})) / 580 * (V(${logic}, ${lref}) > 1.4)`;
     return [
-      { kind: "behavioralCurrent", id: `${p.id}:S+`, pos: vcc, neg: ch, expr: `max(${i}, 0)` },
-      { kind: "behavioralCurrent", id: `${p.id}:S-`, pos: ch, neg: vee, expr: `max(-(${i}), 0)` },
+      { kind: "behavioralCurrent", id: `${part.id}:S+`, pos: vcc, neg: ch, expr: `max(${i}, 0)` },
+      { kind: "behavioralCurrent", id: `${part.id}:S-`, pos: ch, neg: vee, expr: `max(-(${i}), 0)` },
       {
         kind: "opAmp",
-        id: `${p.id}:B`,
+        id: `${part.id}:B`,
         inp: ch,
         inn: out,
         out,
@@ -178,14 +178,14 @@ export const vco: PartDef = {
     { key: "fmax", name: "Frequency at VIN = VCC", unit: "Hz", default: 10e3, positive: true },
     { key: "vcc", name: "Supply (output high, VIN full scale)", unit: "V", default: 5, positive: true },
   ],
-  summary: (p) => `${p.params.fmin}–${p.params.fmax} Hz`,
-  toElements: (p, [vin, inh, out], { open }) => [
+  summary: (part) => `${part.params.fmin}–${part.params.fmax} Hz`,
+  toElements: (part, [vin, inh, out], { open }) => [
     {
       kind: "logic",
-      id: p.id,
+      id: part.id,
       chip: "vco",
       pins: [open.includes(0) ? "0" : vin, open.includes(1) ? "0" : inh, out],
-      model: { FMIN: p.params.fmin, FMAX: p.params.fmax, VCC: p.params.vcc },
+      model: { FMIN: part.params.fmin, FMAX: part.params.fmax, VCC: part.params.vcc },
     },
   ],
 };
@@ -205,21 +205,21 @@ export const tl431: PartDef = {
   pinNames: ["cathode", "anode", "ref"],
   params: [],
   summary: () => "TL431",
-  toElements: (p, [k, a, ref]): ElementSpec[] => {
+  toElements: (part, [k, a, ref]): ElementSpec[] => {
     const { vref, imax, w } = TL431;
     return [
       {
         kind: "behavioralCurrent",
-        id: p.id,
+        id: part.id,
         pos: k,
         neg: a,
         expr: `${imax / 2} * (1 + tanh((V(${ref}, ${a}) - ${vref}) / ${w})) * (1 + tanh((V(${k}, ${a}) - 1) / 0.1)) / 2`,
       },
-      { kind: "diode", id: `${p.id}:D`, anode: a, cathode: k, model: { IS: 1e-14, N: 1 } },
+      { kind: "diode", id: `${part.id}:D`, anode: a, cathode: k, model: { IS: 1e-14, N: 1 } },
     ];
   },
-  pinCurrents: (p, dev) => {
-    const [i, d] = [dev[p.id]?.[0], dev[`${p.id}:D`]?.[0]];
+  pinCurrents: (part, dev) => {
+    const [i, d] = [dev[part.id]?.[0], dev[`${part.id}:D`]?.[0]];
     if (i === undefined || d === undefined) return undefined;
     return [i - d, d - i, 0];
   },

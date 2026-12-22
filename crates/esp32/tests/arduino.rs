@@ -52,7 +52,7 @@ fn arduino_blink_sketch() {
         events
             .iter()
             .filter(|e| e.pin == 2 && e.drive == d)
-            .map(|e| e.t)
+            .map(|e| e.time)
             .collect::<Vec<_>>()
     };
     // pinMode() enables the output low just before the first HIGH.

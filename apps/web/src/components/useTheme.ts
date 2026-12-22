@@ -2,7 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-const KEY = "mcusim-theme";
+const THEME_KEY = "mcusim-theme";
 const listeners = new Set<() => void>();
 
 function subscribe(cb: () => void) {
@@ -18,7 +18,7 @@ export function useTheme() {
   const toggle = useCallback(() => {
     const next = !isDark();
     document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem(KEY, next ? "dark" : "light");
+    localStorage.setItem(THEME_KEY, next ? "dark" : "light");
     listeners.forEach((l) => l());
   }, []);
   return { dark, toggle };

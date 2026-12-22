@@ -68,7 +68,7 @@
  * - A new pin whose place a wire or another part's pin already touches would
  *   join that net unseen: a red note there asks the user to check it.
  */
-import { add, eq, GRID, key, onSegmentInterior, type Pt, type Rot } from "./geometry";
+import { addPoints, samePoint, GRID, pointKey, onSegmentInterior, type Pt, type Rot } from "./geometry";
 import { orient } from "./orient";
 import type { Note, Part, Wire } from "./model";
 import { connectivity, GROUND_NET, pinPositions } from "./netlist";
@@ -96,10 +96,10 @@ import { BOX_X } from "@/parts/chips";
  */
 interface Correction {
   since: number;
-  applies: (p: Part) => boolean;
-  oldOffset: (k: number, offsets: (Pt | null)[], p: Part) => Pt | null;
+  applies: (part: Part) => boolean;
+  oldOffset: (k: number, offsets: (Pt | null)[], part: Part) => Pt | null;
   removed?: [name: string, offset: Pt][];
-  out: (offset: Pt, p: Part) => Pt;
+  out: (offset: Pt, part: Part) => Pt;
 }
 
 /** `oldOffset` of a layout whose pins changed places among themselves: current pin `k` sat at pin `index(k, n)`. */
@@ -155,31 +155,31 @@ const TIMER_OLD: Partial<Record<number, Pt>> = { 3: [-20, -80], 7: [20, -80] };
 const CORRECTIONS: Correction[] = [
   {
     since: 3,
-    applies: (p) => p.kind === "dspic30f2010",
+    applies: (part) => part.kind === "dspic30f2010",
     oldOffset: byIndex((k) => (k === 16 ? 17 : k === 17 ? 16 : k)),
     out: sideways,
   },
   {
     since: 3,
-    applies: (p) => p.kind === "picmid" && p.model === "PIC16F887",
+    applies: (part) => part.kind === "picmid" && part.model === "PIC16F887",
     oldOffset: byIndex((k, n) => (k + 15) % n),
     out: sideways,
   },
   {
     since: 4,
-    applies: (p) => p.kind === "bluePill" || p.kind === "blackPill",
+    applies: (part) => part.kind === "bluePill" || part.kind === "blackPill",
     oldOffset: byIndex((k) => (k < PILL_ROW ? PILL_ROW - 1 - k : k)),
     out: ([, y]) => [0, Math.sign(y)],
   },
   {
     since: 4,
-    applies: (p) => p.kind === "rtc" && rtcType(p).name === "ds1307",
+    applies: (part) => part.kind === "rtc" && rtcType(part).name === "ds1307",
     oldOffset: byIndex((k) => DS1307_OLD[k] ?? null),
     out: () => [-1, 0],
   },
   {
     since: 6,
-    applies: (p) => p.kind === "esp01" || p.kind === "esp01s",
+    applies: (part) => part.kind === "esp01" || part.kind === "esp01s",
     oldOffset: (k) => {
       const was = ESP01_WAS[k];
       return was ? ESP01_OLD[was] : null;
@@ -189,30 +189,30 @@ const CORRECTIONS: Correction[] = [
   },
   {
     since: 6,
-    applies: (p) => p.kind === "max7219",
-    oldOffset: (k, offsets, p) => {
+    applies: (part) => part.kind === "max7219",
+    oldOffset: (k, offsets, part) => {
       if (k < 5) return offsets[k];
       if (k > 5) return null;
-      return legacyDout(p);
+      return legacyDout(part);
     },
     out: sideways,
   },
   {
     since: 7,
-    applies: (p) => p.kind in LEADS_OUT,
-    oldOffset: (k, _, p) => {
-      const q = LEADS_OUT[p.kind]!.pins[k];
+    applies: (part) => part.kind in LEADS_OUT,
+    oldOffset: (k, _, part) => {
+      const q = LEADS_OUT[part.kind]!.pins[k];
       return q.pad ?? q.at;
     },
     // Along the lead, away from the pad.
-    out: (o, p) => {
-      const q = LEADS_OUT[p.kind]!.pins.find((q) => eq(q.at, o));
+    out: (o, part) => {
+      const q = LEADS_OUT[part.kind]!.pins.find((q) => samePoint(q.at, o));
       return q?.pad ? [Math.sign(o[0] - q.pad[0]), Math.sign(o[1] - q.pad[1])] : [0, Math.sign(o[1])];
     },
   },
   {
     since: 8,
-    applies: (p) => PACKAGED_MCUS.has(p.kind) && pinOffsets(p).some(([x]) => Math.abs(x) > BOX_X),
+    applies: (part) => PACKAGED_MCUS.has(part.kind) && pinOffsets(part).some(([x]) => Math.abs(x) > BOX_X),
     oldOffset: (k, offsets) => {
       const o = offsets[k];
       return o && [Math.sign(o[0]) * BOX_X, o[1]];
@@ -221,13 +221,13 @@ const CORRECTIONS: Correction[] = [
   },
   {
     since: 10,
-    applies: (p) => p.kind === "relay",
+    applies: (part) => part.kind === "relay",
     oldOffset: (k) => RELAY_OLD[k],
     out: ([, y]) => [0, Math.sign(y)],
   },
   {
     since: 10,
-    applies: (p) => p.kind === "timer555",
+    applies: (part) => part.kind === "timer555",
     oldOffset: (k, offsets) => TIMER_OLD[k] ?? offsets[k],
     out: ([x, y]) => (x ? [Math.sign(x), 0] : [0, Math.sign(y)]),
   },
@@ -262,66 +262,70 @@ interface Move {
 const rotToward = ([dx, dy]: Pt): Rot => (dx > 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3);
 /** One grid step from `a` toward `b` (on a horizontal or vertical line). */
 const stepToward = (a: Pt, b: Pt): Pt =>
-  add(a, [Math.sign(b[0] - a[0]) * GRID, Math.sign(b[1] - a[1]) * GRID]);
+  addPoints(a, [Math.sign(b[0] - a[0]) * GRID, Math.sign(b[1] - a[1]) * GRID]);
 const dist = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
-const isFlag = (p: Part) => p.kind === "label" || p.kind === "ground";
+const isFlag = (part: Part) => part.kind === "label" || part.kind === "ground";
 
 /**
  * Where each pin of `p` sat in a file saved at `revision` (default 2), by
  * current pin index (null for a pin added since); null if `p` is unaffected.
  */
-export function oldPinPlaces(p: Part, revision = 2): (Pt | null)[] | null {
-  const fix = correctionOf(p, revision);
+export function oldPinPlaces(part: Part, revision = 2): (Pt | null)[] | null {
+  const fix = correctionOf(part, revision);
   if (!fix) return null;
-  const offsets = pinOffsets(p);
+  const offsets = pinOffsets(part);
   return offsets.map((_, k) => {
-    const o = fix.oldOffset(k, offsets, p);
-    return o && place(p, o);
+    const o = fix.oldOffset(k, offsets, part);
+    return o && place(part, o);
   });
 }
 
 /** Canvas point of offset `o` of part `p`. */
-const place = (p: Part, o: Pt): Pt => add(p.at, orient(p, o));
+const place = (part: Part, o: Pt): Pt => addPoints(part.at, orient(part, o));
 
 /** Pins of `p` added by a correction after `revision`: name and canvas place. */
-function addedOf(p: Part, revision: number) {
-  const old = oldPinPlaces(p, revision);
+function addedOf(part: Part, revision: number) {
+  const old = oldPinPlaces(part, revision);
   if (!old) return [];
-  const names = pinNamesOf(p) ?? [];
-  return pinPositions(p).flatMap((at, k) => (old[k] ? [] : [{ part: p, name: names[k], at }]));
+  const names = pinNamesOf(part) ?? [];
+  return pinPositions(part).flatMap((at, k) => (old[k] ? [] : [{ part, name: names[k], at }]));
 }
 
 /** Pins of `p` removed by a correction after `revision`: name and old canvas place. */
-const removedOf = (p: Part, revision: number) =>
-  (correctionOf(p, revision)?.removed ?? []).map(([name, o]) => ({ part: p, name, at: place(p, o) }));
+const removedOf = (part: Part, revision: number) =>
+  (correctionOf(part, revision)?.removed ?? []).map(([name, o]) => ({ part, name, at: place(part, o) }));
 
-function movesOf(p: Part, revision: number): Move[] {
-  const old = oldPinPlaces(p, revision);
+function movesOf(part: Part, revision: number): Move[] {
+  const old = oldPinPlaces(part, revision);
   if (!old) return [];
-  const fix = correctionOf(p, revision)!;
+  const fix = correctionOf(part, revision)!;
   // Pins by their first function ("RB0/AN12" -> RB0), numbered where one repeats (VDD).
-  const names = (pinNamesOf(p) ?? []).map((n) => n.split("/")[0]);
-  const offsets = pinOffsets(p);
-  return pinPositions(p).flatMap((to, k) => {
+  const names = (pinNamesOf(part) ?? []).map((n) => n.split("/")[0]);
+  const offsets = pinOffsets(part);
+  return pinPositions(part).flatMap((to, k) => {
     const from = old[k];
-    if (!from || eq(from, to)) return [];
+    if (!from || samePoint(from, to)) return [];
     const repeated = names.filter((n) => n === names[k]).length > 1;
-    const net = `${p.id}.${names[k]}${repeated ? `.${k + 1}` : ""}`;
-    const rot = rotToward(orient(p, fix.out(offsets[k], p)));
-    return [{ part: p, name: names[k], net, from, to, rot }];
+    const net = `${part.id}.${names[k]}${repeated ? `.${k + 1}` : ""}`;
+    const rot = rotToward(orient(part, fix.out(offsets[k], part)));
+    return [{ part, name: names[k], net, from, to, rot }];
   });
 }
 
 /** Parts, wires and notes of a document saved at `revision` with the later pinout corrections applied. */
 export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision = 2) {
-  const moves = parts.flatMap((p) => movesOf(p, revision));
-  const removed = parts.flatMap((p) => removedOf(p, revision));
-  const added = parts.flatMap((p) => addedOf(p, revision));
+  const moves = parts.flatMap((part) => movesOf(part, revision));
+  const removed = parts.flatMap((part) => removedOf(part, revision));
+  const added = parts.flatMap((part) => addedOf(part, revision));
   if (!moves.length && !removed.length && !added.length) return { parts, wires, notes };
-  const moveAt = new Map(moves.map((m) => [key(m.from), m]));
-  const removedAt = new Set(removed.map((r) => key(r.at)));
+  const moveAt = new Map(moves.map((m) => [pointKey(m.from), m]));
+  const removedAt = new Set(removed.map((r) => pointKey(r.at)));
 
-  const taken = new Set([...parts.map((p) => p.id), ...wires.map((w) => w.id), ...notes.map((n) => n.id)]);
+  const taken = new Set([
+    ...parts.map((part) => part.id),
+    ...wires.map((wire) => wire.id),
+    ...notes.map((note) => note.id),
+  ]);
   const fresh = (prefix: string) => {
     let k = 1;
     while (taken.has(`${prefix}${k}`)) k++;
@@ -330,12 +334,12 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
   };
 
   // Wires split at every moved pin, so each piece touches moved pins at its ends only.
-  const pieces = wires.flatMap((w): Wire[] => {
+  const pieces = wires.flatMap((wire): Wire[] => {
     const cuts = [...moves.map((m) => m.from), ...removed.map((r) => r.at)]
-      .filter((q) => onSegmentInterior(q, w.a, w.b))
-      .sort((p, q) => dist(w.a, p) - dist(w.a, q));
-    const points = [w.a, ...cuts, w.b];
-    return points.slice(1).map((b, i) => ({ id: i ? fresh(`${w.id}.`) : w.id, a: points[i], b }));
+      .filter((q) => onSegmentInterior(q, wire.a, wire.b))
+      .sort((p, q) => dist(wire.a, p) - dist(wire.a, q));
+    const points = [wire.a, ...cuts, wire.b];
+    return points.slice(1).map((b, i) => ({ id: i ? fresh(`${wire.id}.`) : wire.id, a: points[i], b }));
   });
 
   // Pins joined by a piece between them (a jumper) share one label name.
@@ -344,8 +348,8 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
   const labelled = new Set<Move>();
   const kept: Wire[] = [];
   const cutBack: { m: Move; pin: Pt; far: Pt; id: string }[] = [];
-  for (const w of pieces) {
-    const [ma, mb] = [moveAt.get(key(w.a)), moveAt.get(key(w.b))];
+  for (const wire of pieces) {
+    const [ma, mb] = [moveAt.get(pointKey(wire.a)), moveAt.get(pointKey(wire.b))];
     if (ma && mb) {
       if (root(ma) !== root(mb)) joined.set(root(ma), root(mb));
       labelled.add(ma).add(mb);
@@ -353,13 +357,15 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
       const m = (ma ?? mb)!;
       labelled.add(m);
       // A wire from a moved pin to a removed one has nothing left to carry.
-      if (!removedAt.has(key(ma ? w.b : w.a)))
-        cutBack.push(ma ? { m, pin: w.a, far: w.b, id: w.id } : { m, pin: w.b, far: w.a, id: w.id });
-    } else if (removedAt.has(key(w.a)) !== removedAt.has(key(w.b))) {
-      const [pin, far] = removedAt.has(key(w.a)) ? [w.a, w.b] : [w.b, w.a];
+      if (!removedAt.has(pointKey(ma ? wire.b : wire.a)))
+        cutBack.push(
+          ma ? { m, pin: wire.a, far: wire.b, id: wire.id } : { m, pin: wire.b, far: wire.a, id: wire.id },
+        );
+    } else if (removedAt.has(pointKey(wire.a)) !== removedAt.has(pointKey(wire.b))) {
+      const [pin, far] = removedAt.has(pointKey(wire.a)) ? [wire.a, wire.b] : [wire.b, wire.a];
       const end = stepToward(pin, far);
-      if (!eq(end, far)) kept.push({ id: w.id, a: far, b: end });
-    } else if (!removedAt.has(key(w.a))) kept.push(w);
+      if (!samePoint(end, far)) kept.push({ id: wire.id, a: far, b: end });
+    } else if (!removedAt.has(pointKey(wire.a))) kept.push(wire);
   }
 
   // The net each moved pin was on, with the moved parts left out: a net named
@@ -369,13 +375,13 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
   const before = connectivity({
     version: 1,
     name: "",
-    parts: parts.filter((p) => !moved.has(p)),
+    parts: parts.filter((part) => !moved.has(part)),
     wires: pieces,
   });
-  const used = new Set(parts.filter((p) => p.kind === "label").map((p) => p.text));
+  const used = new Set(parts.filter((part) => part.kind === "label").map((part) => part.text));
   const names = new Map<Move, string>();
   const nameOf = (m: Move) => {
-    const n = before.netAt.get(key(m.from));
+    const n = before.netAt.get(pointKey(m.from));
     if (n === GROUND_NET || (n && used.has(n))) return n;
     const r = root(m);
     if (!names.has(r)) {
@@ -395,24 +401,25 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
   // where that step lands on another pin of a moved part (a package widened
   // by one step puts its pins there). A one-step wire whose far end is such a
   // pin goes, and the labels or grounds on that end follow the pin instead.
-  const movedPins = new Set([...moved].flatMap((p) => pinPositions(p).map(key)));
-  const follow = new Map(moves.map((m) => [key(m.from), m]));
+  const movedPins = new Set([...moved].flatMap((part) => pinPositions(part).map(pointKey)));
+  const follow = new Map(moves.map((m) => [pointKey(m.from), m]));
   const ends: Part[] = [];
   const carried = new Set<Move>();
   for (const { m, pin, far, id } of cutBack) {
     let end = stepToward(pin, far);
-    while (!eq(end, far) && !eq(end, m.to) && movedPins.has(key(end))) end = stepToward(end, far);
-    if (eq(end, far) && !eq(far, m.to) && movedPins.has(key(far))) {
-      follow.set(key(far), m);
+    while (!samePoint(end, far) && !samePoint(end, m.to) && movedPins.has(pointKey(end)))
+      end = stepToward(end, far);
+    if (samePoint(end, far) && !samePoint(far, m.to) && movedPins.has(pointKey(far))) {
+      follow.set(pointKey(far), m);
       carried.add(m);
       continue;
     }
-    if (!eq(end, far)) kept.push({ id, a: far, b: end });
+    if (!samePoint(end, far)) kept.push({ id, a: far, b: end });
     ends.push(label(end, nameOf(m), rotToward([far[0] - pin[0], far[1] - pin[1]])));
   }
-  const outParts = parts.map((p) => {
-    const m = isFlag(p) && follow.get(key(p.at));
-    return m ? { ...p, at: m.to, ...(p.kind === "label" ? { rot: m.rot } : {}) } : p;
+  const outParts = parts.map((part) => {
+    const m = isFlag(part) && follow.get(pointKey(part.at));
+    return m ? { ...part, at: m.to, ...(part.kind === "label" ? { rot: m.rot } : {}) } : part;
   });
   outParts.push(...ends);
   for (const m of moves) if (labelled.has(m) && !carried.has(m)) outParts.push(label(m.to, nameOf(m), m.rot));
@@ -420,41 +427,47 @@ export function fixPinouts(parts: Part[], wires: Wire[], notes: Note[], revision
   const outNotes = [...notes];
   for (const m of moves) {
     const touching = parts.filter(
-      (p) => p !== m.part && !isFlag(p) && pinPositions(p).some((q) => eq(q, m.from)),
+      (part) => part !== m.part && !isFlag(part) && pinPositions(part).some((q) => samePoint(q, m.from)),
     );
     if (!touching.length) continue;
     outNotes.push({
       id: fresh("n"),
       kind: "text",
-      at: add(m.from, [GRID / 2, GRID / 2]),
-      text: `${m.part.id} pin ${m.name} moved to its datasheet place: check ${touching.map((p) => p.id).join(", ")} here`,
+      at: addPoints(m.from, [GRID / 2, GRID / 2]),
+      text: `${m.part.id} pin ${m.name} moved to its datasheet place: check ${touching.map((part) => part.id).join(", ")} here`,
       size: 12,
       color: "red",
     });
   }
-  const wired = new Set(pieces.flatMap((w) => [key(w.a), key(w.b)]));
+  const wired = new Set(pieces.flatMap((wire) => [pointKey(wire.a), pointKey(wire.b)]));
   for (const r of removed) {
-    const touching = parts.filter((p) => p !== r.part && pinPositions(p).some((q) => eq(q, r.at)));
-    if (!touching.length && !wired.has(key(r.at))) continue;
-    const what = touching.length ? touching.map((p) => p.id).join(", ") : "the wire";
+    const touching = parts.filter(
+      (part) => part !== r.part && pinPositions(part).some((q) => samePoint(q, r.at)),
+    );
+    if (!touching.length && !wired.has(pointKey(r.at))) continue;
+    const what = touching.length ? touching.map((part) => part.id).join(", ") : "the wire";
     outNotes.push({
       id: fresh("n"),
       kind: "text",
-      at: add(r.at, [GRID / 2, GRID / 2]),
+      at: addPoints(r.at, [GRID / 2, GRID / 2]),
       text: `${r.part.id} pin ${r.name} no longer exists: check ${what} here`,
       size: 12,
       color: "red",
     });
   }
   for (const a of added) {
-    const touching = parts.filter((p) => p !== a.part && pinPositions(p).some((q) => eq(q, a.at)));
-    const wired = kept.some((w) => eq(w.a, a.at) || eq(w.b, a.at) || onSegmentInterior(a.at, w.a, w.b));
+    const touching = parts.filter(
+      (part) => part !== a.part && pinPositions(part).some((q) => samePoint(q, a.at)),
+    );
+    const wired = kept.some(
+      (wire) => samePoint(wire.a, a.at) || samePoint(wire.b, a.at) || onSegmentInterior(a.at, wire.a, wire.b),
+    );
     if (!touching.length && !wired) continue;
     outNotes.push({
       id: fresh("n"),
       kind: "text",
-      at: add(a.at, [GRID / 2, GRID / 2]),
-      text: `${a.part.id} pin ${a.name} is new here: check ${touching.length ? touching.map((p) => p.id).join(", ") : "the wire"}`,
+      at: addPoints(a.at, [GRID / 2, GRID / 2]),
+      text: `${a.part.id} pin ${a.name} is new here: check ${touching.length ? touching.map((part) => part.id).join(", ") : "the wire"}`,
       size: 12,
       color: "red",
     });

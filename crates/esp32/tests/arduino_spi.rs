@@ -73,7 +73,7 @@ fn frames(events: &[PinEvent], sck_pin: usize, mosi_pin: usize, cs: Option<usize
             if rise && open {
                 let f = out.last_mut().unwrap();
                 f.bits.push(mosi);
-                f.rises.push(e.t);
+                f.rises.push(e.time);
             }
         }
     }

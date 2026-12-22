@@ -277,10 +277,10 @@ export function ExamplesDialog({ onPick, onClose }: Props) {
               onKeyDown={onGridKey}
               className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3"
             >
-              {found.map((e, k) => (
-                <li key={e.id}>
+              {found.map((example, k) => (
+                <li key={example.id}>
                   <ExampleCard
-                    example={e}
+                    example={example}
                     tabbable={k === current}
                     onFocus={() => setActive(k)}
                     onPick={onPick}
@@ -312,7 +312,7 @@ function ExampleCard({
   /** Only one card is in the Tab order; arrow keys move between them. */
   tabbable: boolean;
   onFocus(): void;
-  onPick(e: Example): void;
+  onPick(example: Example): void;
 }) {
   const Icon = CATEGORY_ICON[e.category];
   // Counting parts builds the schematic: only for cards near the visible list.

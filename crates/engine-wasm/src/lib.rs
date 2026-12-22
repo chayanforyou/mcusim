@@ -192,6 +192,18 @@ impl TransientSession {
         Ok(())
     }
 
+    /// Say which nets' waveforms are wanted, besides the probed devices'
+    /// currents (until the first call: every net's). Serial transfers between
+    /// chips on other nets may then leave those at rest, which is much faster.
+    #[wasm_bindgen(js_name = setWatched)]
+    pub fn set_watched(&mut self, nets: Vec<String>) {
+        let names = &self.mixed.circuit().node_names;
+        let nodes: Vec<usize> = (nets.iter())
+            .filter_map(|net| names.iter().position(|n| n == net))
+            .collect();
+        self.mixed.set_watched(&nodes, &self.probes);
+    }
+
     /// Set input `index` of element `id` (switch: 1 closed; potentiometer:
     /// wiper 0..1) from now on.
     #[wasm_bindgen(js_name = setInput)]

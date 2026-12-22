@@ -22,15 +22,15 @@ export function byteLabel(v: number): string {
 }
 
 /** Level at `t` (null if undecided). Edges are in time order. */
-function levelAt(d: Digital, t: number): boolean | null {
+function levelAt(digital: Digital, t: number): boolean | null {
   let lo = 0;
-  let hi = d.edges.length;
+  let hi = digital.edges.length;
   while (lo < hi) {
     const m = (lo + hi) >> 1;
-    if (d.edges[m].t <= t) lo = m + 1;
+    if (digital.edges[m].t <= t) lo = m + 1;
     else hi = m;
   }
-  return lo === 0 ? d.start : d.edges[lo - 1].high;
+  return lo === 0 ? digital.start : digital.edges[lo - 1].high;
 }
 
 /** UART frames on `rx` (row 0). */
@@ -71,7 +71,7 @@ export function spiAnnotations(ch: SpiChannels, mode: number, lsbFirst = false):
   for (const e of ch.sck.edges) {
     // A deselect between clocks drops a partial byte.
     while (csAt < csEdges.length && csEdges[csAt].t <= e.t) {
-      if (csEdges[csAt].high) bits = 0;
+      if (csEdges[csAt].high) bits = mosi = miso = 0;
       csAt++;
     }
     if (ch.cs && levelAt(ch.cs, e.t) !== false) continue;

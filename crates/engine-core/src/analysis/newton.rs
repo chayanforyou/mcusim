@@ -1,6 +1,6 @@
 //! Newton–Raphson iteration over the stamped MNA system.
 
-use crate::circuit::Circuit;
+use crate::circuit::{Circuit, Placed};
 use crate::device::{Ctx, Integration, Mode, Stamper, States};
 use crate::error::EngineError;
 use crate::linalg::{CscBuilder, LuError, SparseLu, Triplets};
@@ -43,9 +43,9 @@ pub(crate) enum Failure {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Workspace {
     lu: SparseLu,
-    a: Triplets,
+    matrix: Triplets,
     csc: CscBuilder,
-    z: Vec<f64>,
+    rhs: Vec<f64>,
     /// The next iterate.
     x_new: Vec<f64>,
 }
@@ -53,77 +53,80 @@ pub(crate) struct Workspace {
 /// Newton–Raphson solver for one circuit.
 pub(crate) struct Newton<'c> {
     pub circuit: &'c Circuit,
-    pub tol: Tolerances,
-    ws: Workspace,
+    pub tolerances: Tolerances,
+    workspace: Workspace,
     /// Node voltages the `node_gmin` shunts pull towards (empty: ground).
     anchor: Vec<f64>,
 }
 
 impl<'c> Newton<'c> {
-    pub fn new(circuit: &'c Circuit, tol: Tolerances) -> Self {
-        Self::reuse(circuit, tol, Workspace::default())
+    pub fn new(circuit: &'c Circuit, tolerances: Tolerances) -> Self {
+        Self::reuse(circuit, tolerances, Workspace::default())
     }
 
-    /// A solver using `ws` (from [`Self::into_workspace`]) if it fits the circuit.
-    pub fn reuse(circuit: &'c Circuit, tol: Tolerances, ws: Workspace) -> Self {
+    /// A solver using `workspace` (from [`Self::into_workspace`]) if it fits the circuit.
+    pub fn reuse(circuit: &'c Circuit, tolerances: Tolerances, workspace: Workspace) -> Self {
         let n = circuit.unknown_count();
-        let ws = if ws.a.size() == n && ws.z.len() == n {
-            ws
+        let workspace = if workspace.matrix.size() == n && workspace.rhs.len() == n {
+            workspace
         } else {
             Workspace {
-                a: Triplets::new(n),
-                z: vec![0.0; n],
+                matrix: Triplets::new(n),
+                rhs: vec![0.0; n],
                 ..Workspace::default()
             }
         };
         Self {
             circuit,
-            tol,
-            ws,
+            tolerances,
+            workspace,
             anchor: Vec::new(),
         }
     }
 
     /// The buffers, for a later [`Self::reuse`].
     pub fn into_workspace(self) -> Workspace {
-        self.ws
+        self.workspace
     }
 
     /// Iterate from `x` until converged; `x` holds the result on success.
     /// `states.now` must hold the starting device state.
     pub fn solve(
         &mut self,
-        x: &mut Vec<f64>,
+        iterate: &mut Vec<f64>,
         states: &mut States,
         env: &Env,
         max_iter: usize,
     ) -> Result<usize, Failure> {
         for iter in 0..max_iter {
-            let (limited, _) = self.load(x, states, env);
+            let (limited, _) = self.load(iterate, states, env);
             // A non-finite matrix or right-hand side comes from a device
             // evaluated far from its domain: let the caller back off (gmin or
             // source stepping, a shorter step) instead of giving up as singular.
-            if self.ws.z.iter().any(|v| !v.is_finite()) {
+            if self.workspace.rhs.iter().any(|v| !v.is_finite()) {
                 return Err(Failure::NoConvergence);
             }
-            self.ws
+            self.workspace
                 .lu
-                .factor(self.ws.csc.build(&self.ws.a))
+                .factor(self.workspace.csc.build(&self.workspace.matrix))
                 .map_err(|e| match e {
                     LuError::Singular { .. } => Failure::Singular,
                     LuError::NonFinite { .. } => Failure::NoConvergence,
                 })?;
-            self.ws.lu.solve_into(&self.ws.z, &mut self.ws.x_new);
-            let x_new = &self.ws.x_new;
+            self.workspace
+                .lu
+                .solve_into(&self.workspace.rhs, &mut self.workspace.x_new);
+            let x_new = &self.workspace.x_new;
             if x_new.iter().any(|v| !v.is_finite()) {
                 return Err(Failure::NoConvergence);
             }
-            let converged = iter > 0 && !limited && self.close(x, x_new, self.current_floor(x_new));
-            std::mem::swap(x, &mut self.ws.x_new);
+            let converged =
+                iter > 0 && !limited && self.close(iterate, x_new, self.current_floor(x_new));
+            std::mem::swap(iterate, &mut self.workspace.x_new);
             if !self.circuit.nonlinear || converged {
                 // Re-evaluate devices at the solution so `states.now` (charges,
-                // junction voltages) belongs to `x`, not to the previous iterate.
-                let (_, switched) = self.load(x, states, env);
+                // junction voltages) belongs to `iterate`, not to the previous iterate.
+                let (_, switched) = self.load(iterate, states, env);
                 // A linear circuit is solved exactly in one step unless a
                 // piecewise-linear device was stamped on another segment
                 // than the one the solution lies on: solve again from there.
@@ -143,8 +146,8 @@ impl<'c> Newton<'c> {
     fn current_floor(&self, x: &[f64]) -> f64 {
         let nodes = self.circuit.node_count();
         let gmax = self
-            .ws
-            .a
+            .workspace
+            .matrix
             .entries()
             .iter()
             .fold(0.0_f64, |m, e| m.max(e.2.abs()));
@@ -154,37 +157,57 @@ impl<'c> Newton<'c> {
 
     /// Stamp every device at iterate `x`. Returns whether any device limited
     /// its update and whether any piecewise-linear device changed segment.
-    fn load(&mut self, x: &[f64], states: &mut States, env: &Env) -> (bool, bool) {
+    fn load(&mut self, iterate: &[f64], states: &mut States, env: &Env) -> (bool, bool) {
         let nodes = self.circuit.node_count();
-        self.ws.a.clear();
-        self.ws.z.fill(0.0);
+        self.workspace.matrix.clear();
+        self.workspace.rhs.fill(0.0);
         let mut ctx = Ctx {
-            x,
+            iterate,
             states,
             mode: env.mode,
             time: env.time,
             integration: env.integration,
             source_scale: env.source_scale,
-            gmin: self.tol.gmin,
+            gmin: self.tolerances.gmin,
             limited: false,
             switched: false,
         };
-        let mut s = Stamper::new(&mut self.ws.a, &mut self.ws.z, nodes);
-        for p in &self.circuit.devices {
-            p.device.stamp(&mut s, &mut ctx, p.at);
+        let mut stamper = Stamper::new(&mut self.workspace.matrix, &mut self.workspace.rhs, nodes);
+        for placed in &self.circuit.devices {
+            placed.device.stamp(&mut stamper, &mut ctx, placed.at);
         }
         for &i in &self.circuit.floating {
-            s.add(Some(i), Some(i), self.tol.gmin);
+            stamper.add(Some(i), Some(i), self.tolerances.gmin);
         }
         if env.node_gmin > 0.0 {
             for i in 0..nodes {
-                s.add(Some(i), Some(i), env.node_gmin);
+                stamper.add(Some(i), Some(i), env.node_gmin);
                 if let Some(&v) = self.anchor.get(i) {
-                    s.add_rhs(Some(i), env.node_gmin * v);
+                    stamper.add_rhs(Some(i), env.node_gmin * v);
                 }
             }
         }
         (ctx.limited, ctx.switched)
+    }
+
+    /// Stamp one device into an otherwise empty system at iterate `x`.
+    fn stamp_alone(&mut self, placed: &Placed, x: &[f64], states: &mut States, env: &Env) {
+        let nodes = self.circuit.node_count();
+        self.workspace.matrix.clear();
+        self.workspace.rhs.fill(0.0);
+        let mut ctx = Ctx {
+            iterate: x,
+            states,
+            mode: env.mode,
+            time: env.time,
+            integration: env.integration,
+            source_scale: env.source_scale,
+            gmin: self.tolerances.gmin,
+            limited: false,
+            switched: false,
+        };
+        let mut stamper = Stamper::new(&mut self.workspace.matrix, &mut self.workspace.rhs, nodes);
+        placed.device.stamp(&mut stamper, &mut ctx, placed.at);
     }
 
     /// Current flowing into each terminal of device `index` at solution `x`
@@ -198,33 +221,18 @@ impl<'c> Newton<'c> {
         states: &mut States,
         env: &Env,
     ) -> Vec<f64> {
-        let nodes = self.circuit.node_count();
         let placed = &self.circuit.devices[index];
-        self.ws.a.clear();
-        self.ws.z.fill(0.0);
-        let mut ctx = Ctx {
-            x,
-            states,
-            mode: env.mode,
-            time: env.time,
-            integration: env.integration,
-            source_scale: env.source_scale,
-            gmin: self.tol.gmin,
-            limited: false,
-            switched: false,
-        };
-        let mut s = Stamper::new(&mut self.ws.a, &mut self.ws.z, nodes);
-        placed.device.stamp(&mut s, &mut ctx, placed.at);
+        self.stamp_alone(placed, x, states, env);
         let residual = |row: usize| {
             let ax: f64 = self
-                .ws
-                .a
+                .workspace
+                .matrix
                 .entries()
                 .iter()
                 .filter(|e| e.0 == row)
                 .map(|&(_, c, v)| v * x[c])
                 .sum();
-            ax - self.ws.z[row]
+            ax - self.workspace.rhs[row]
         };
         let terminals = placed.device.terminals();
         let mut out: Vec<f64> = terminals
@@ -246,12 +254,50 @@ impl<'c> Newton<'c> {
         let nodes = self.circuit.node_count();
         old.iter().zip(new).enumerate().all(|(i, (&a, &b))| {
             let abs = if i < nodes {
-                self.tol.vntol
+                self.tolerances.vntol
             } else {
-                self.tol.abstol.max(current_floor)
+                self.tolerances.abstol.max(current_floor)
             };
-            (a - b).abs() <= self.tol.reltol * a.abs().max(b.abs()) + abs
+            (a - b).abs() <= self.tolerances.reltol * a.abs().max(b.abs()) + abs
         })
+    }
+
+    /// The error to report for a solve that failed with `failure` at iterate
+    /// `x`. A junction there whose conductance is beyond anything physical
+    /// swamps the rest of the matrix, so it is named as the cause.
+    pub fn error(
+        &mut self,
+        failure: Failure,
+        x: &[f64],
+        states: &mut States,
+        env: &Env,
+    ) -> EngineError {
+        /// Siemens; the junctions' own, so without their capacitances.
+        const IMPOSSIBLE: f64 = 1e8;
+        let dc = Env {
+            integration: None,
+            ..*env
+        };
+        let states_now = states.now.clone();
+        let circuit = self.circuit;
+        let culprit = (circuit.devices.iter())
+            .filter(|placed| placed.device.has_junctions())
+            .find(|placed| {
+                self.stamp_alone(placed, x, states, &dc);
+                let entries = self.workspace.matrix.entries();
+                // Not finite: the exponential overflowed.
+                entries
+                    .iter()
+                    .any(|e| e.2.is_nan() || e.2.abs() > IMPOSSIBLE)
+            });
+        states.now = states_now;
+        match (culprit, failure) {
+            (Some(placed), _) => EngineError::Overcurrent {
+                id: placed.device.id().to_owned(),
+            },
+            (None, Failure::Singular) => EngineError::SingularMatrix,
+            (None, Failure::NoConvergence) => EngineError::NoConvergence { time: env.time },
+        }
     }
 
     /// Gmin stepping: solve with a large shunt from every node to ground,
@@ -290,7 +336,7 @@ impl<'c> Newton<'c> {
         max_iter: usize,
     ) -> Result<(), Failure> {
         const MAX_STEPS: usize = 2000;
-        let (g_end, nodes) = (self.tol.gmin.max(1e-12), self.circuit.node_count());
+        let (g_end, nodes) = (self.tolerances.gmin.max(1e-12), self.circuit.node_count());
         let mut g = 1e-2;
         let (mut x_ok, mut s_ok) = (x.clone(), states.now.clone());
         let mut result = Err(Failure::NoConvergence);
@@ -354,11 +400,6 @@ impl<'c> Newton<'c> {
     pub fn operating_point(&mut self, states: &mut States) -> Result<Vec<f64>, EngineError> {
         const MAX_ITER: usize = 100;
         let n = self.circuit.unknown_count();
-        let fail = |f: Failure| match f {
-            Failure::Singular => EngineError::SingularMatrix,
-            Failure::NoConvergence => EngineError::NoConvergence { time: 0.0 },
-        };
-
         let mut x = vec![0.0; n];
         let initial = states.now.clone();
         // A singular matrix here is not always structural: at a far-off
@@ -368,7 +409,7 @@ impl<'c> Newton<'c> {
         // every fallback still reports `SingularMatrix`.
         let first = match self.solve(&mut x, states, &Env::dc(), MAX_ITER) {
             Ok(_) => return Ok(x),
-            Err(f) => f,
+            Err(f) => (f, self.error(f, &x, states, &Env::dc())),
         };
 
         x.fill(0.0);
@@ -398,7 +439,12 @@ impl<'c> Newton<'c> {
                     states.now = s_save;
                     step /= 4.0;
                     if step < 1e-6 {
-                        return Err(fail(if first == Failure::Singular { first } else { f }));
+                        return Err(match first {
+                            (Failure::NoConvergence, EngineError::NoConvergence { .. }) => {
+                                self.error(f, &x, states, &env)
+                            }
+                            (_, error) => error,
+                        });
                     }
                 }
             }

@@ -16,12 +16,12 @@
 //! the busy flag still reads as set for the typical 37 µs / 1.52 ms.
 
 use super::{ChipDef, Io, IoDrive, Logic, PinKind, Screen, TextScreen, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
 const PARAMS: [Param; 3] = [
-    p(&["VDD", "VCC"], 5.0),
-    p(&["COLS"], 16.0),
-    p(&["ROWS"], 2.0),
+    param(&["VDD", "VCC"], 5.0),
+    param(&["COLS"], 16.0),
+    param(&["ROWS"], 2.0),
 ];
 
 const RS: usize = 0;
@@ -58,8 +58,8 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
             vcc: vdd,
             vil: 0.6 * vdd / 5.0,
             vih: 2.2 * vdd / 5.0,
-            tpd: 0.0,
-            tr: 20e-9,
+            delay: 0.0,
+            transition: 20e-9,
             rout: 600.0,
             rin: 1e9,
             // DB0–DB7 MOS pull-ups: 50–250 µA at 5 V (datasheet), about 50 kΩ.
@@ -76,9 +76,9 @@ pub struct Lcd {
     rows: usize,
     ddram: [u8; 80],
     cgram: [u8; 64],
-    /// Address counter; `cg` = it points into CGRAM.
-    ac: u8,
-    cg: bool,
+    /// Address counter; `in_cgram` = it points into CGRAM.
+    address: u8,
+    in_cgram: bool,
     increment: bool,
     shift_on_write: bool,
     display: bool,
@@ -104,8 +104,8 @@ impl Lcd {
             rows,
             ddram: [b' '; 80],
             cgram: [0; 64],
-            ac: 0,
-            cg: false,
+            address: 0,
+            in_cgram: false,
             increment: true,
             shift_on_write: false,
             display: false,
@@ -136,16 +136,16 @@ impl Lcd {
     }
 
     fn step_ac(&mut self) {
-        if self.cg {
-            self.ac = if self.increment {
-                self.ac + 1
+        if self.in_cgram {
+            self.address = if self.increment {
+                self.address + 1
             } else {
-                self.ac.wrapping_sub(1)
+                self.address.wrapping_sub(1)
             } & 0x3F;
             return;
         }
-        let a = self.ac;
-        self.ac = if self.two_lines {
+        let a = self.address;
+        self.address = if self.two_lines {
             match (self.increment, a) {
                 (true, 0x27) => 0x40,
                 (true, 0x67) => 0x00,
@@ -175,11 +175,11 @@ impl Lcd {
     fn instruction(&mut self, v: u8, t: f64) {
         let mut busy = T_SHORT;
         if v & 0x80 != 0 {
-            self.ac = v & 0x7F;
-            self.cg = false;
+            self.address = v & 0x7F;
+            self.in_cgram = false;
         } else if v & 0x40 != 0 {
-            self.ac = v & 0x3F;
-            self.cg = true;
+            self.address = v & 0x3F;
+            self.in_cgram = true;
         } else if v & 0x20 != 0 {
             self.eight_bit = v & 0x10 != 0;
             self.two_lines = v & 0x08 != 0;
@@ -188,7 +188,7 @@ impl Lcd {
             if v & 0x08 != 0 {
                 self.shift_display(right);
             } else {
-                self.cg = false;
+                self.in_cgram = false;
                 let inc = self.increment;
                 self.increment = right;
                 self.step_ac();
@@ -202,14 +202,14 @@ impl Lcd {
             self.increment = v & 0x02 != 0;
             self.shift_on_write = v & 0x01 != 0;
         } else if v & 0x02 != 0 {
-            self.ac = 0;
-            self.cg = false;
+            self.address = 0;
+            self.in_cgram = false;
             self.shift = 0;
             busy = T_CLEAR;
         } else if v & 0x01 != 0 {
             self.ddram = [b' '; 80];
-            self.ac = 0;
-            self.cg = false;
+            self.address = 0;
+            self.in_cgram = false;
             self.shift = 0;
             self.increment = true;
             busy = T_CLEAR;
@@ -219,10 +219,10 @@ impl Lcd {
     }
 
     fn write_data(&mut self, v: u8, t: f64) {
-        if self.cg {
-            self.cgram[usize::from(self.ac)] = v & 0x1F;
+        if self.in_cgram {
+            self.cgram[usize::from(self.address)] = v & 0x1F;
         } else {
-            if let Some(i) = self.index(self.ac) {
+            if let Some(i) = self.index(self.address) {
                 self.ddram[i] = v;
             }
             if self.shift_on_write {
@@ -236,12 +236,12 @@ impl Lcd {
 
     /// Byte a read returns now.
     fn read_byte(&self, rs: bool, t: f64) -> u8 {
-        if rs && self.cg {
-            self.cgram[usize::from(self.ac)]
+        if rs && self.in_cgram {
+            self.cgram[usize::from(self.address)]
         } else if rs {
-            self.index(self.ac).map_or(b' ', |i| self.ddram[i])
+            self.index(self.address).map_or(b' ', |i| self.ddram[i])
         } else {
-            u8::from(t < self.busy_until) << 7 | self.ac & 0x7F
+            u8::from(t < self.busy_until) << 7 | self.address & 0x7F
         }
     }
 
@@ -262,17 +262,20 @@ impl Lcd {
 
 impl Logic for Lcd {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let now = io.time;
         if !std::mem::replace(&mut self.started, true) {
             // An idle bus reads high (firmware uses this to detect the module).
-            io.forecast = Some((t, (0..8).map(|k| (t, k, IoDrive::PullUp)).collect()));
+            io.forecast = Some((now, (0..8).map(|k| (now, k, IoDrive::PullUp)).collect()));
         }
         let rs = io.inputs[RS];
         let read = io.inputs[RW];
         if io.fell(E) {
             // A read cycle ends: release the bus; reading data moves the counter.
             if io.prev[RW] {
-                io.forecast = Some((t, (0..8).map(|k| (t + 10e-9, k, IoDrive::PullUp)).collect()));
+                io.forecast = Some((
+                    now,
+                    (0..8).map(|k| (now + 10e-9, k, IoDrive::PullUp)).collect(),
+                ));
                 if (self.eight_bit || self.read_low) && io.prev[RS] {
                     self.step_ac();
                 }
@@ -283,21 +286,21 @@ impl Logic for Lcd {
                 let bus = io.word(D0, 8) as u8;
                 if self.eight_bit {
                     if rs {
-                        self.write_data(bus, t);
+                        self.write_data(bus, now);
                     } else {
-                        self.instruction(bus, t);
+                        self.instruction(bus, now);
                     }
                 } else {
                     self.read_low = false;
-                    let hi = bus >> 4;
+                    let high_nibble = bus >> 4;
                     match self.nibble.take() {
-                        None => self.nibble = Some(hi),
+                        None => self.nibble = Some(high_nibble),
                         Some(h) => {
-                            let v = h << 4 | hi;
+                            let v = h << 4 | high_nibble;
                             if rs {
-                                self.write_data(v, t);
+                                self.write_data(v, now);
                             } else {
-                                self.instruction(v, t);
+                                self.instruction(v, now);
                             }
                         }
                     }
@@ -305,7 +308,7 @@ impl Logic for Lcd {
             }
         }
         if io.rose(E) && read {
-            let b = self.read_byte(rs, t);
+            let b = self.read_byte(rs, now);
             let v = if self.eight_bit {
                 b
             } else if self.read_low {
@@ -313,9 +316,9 @@ impl Logic for Lcd {
             } else {
                 b & 0xF0
             };
-            let at = t + T_DDR;
+            let at = now + T_DDR;
             io.forecast = Some((
-                t,
+                now,
                 (0..8)
                     .map(|k| {
                         (
@@ -356,10 +359,10 @@ impl Logic for Lcd {
                     .collect()
             })
             .collect();
-        let cursor = (!self.cg).then(|| {
+        let cursor = (!self.in_cgram).then(|| {
             (0..self.rows)
                 .flat_map(|r| (0..self.cols).map(move |c| (r, c)))
-                .find(|&(r, c)| self.addr_at(r, c) == self.ac)
+                .find(|&(r, c)| self.addr_at(r, c) == self.address)
                 .map(|(r, c)| (r as u8, c as u8))
         });
         Some(Screen::Text(TextScreen {
@@ -380,7 +383,7 @@ mod tests {
     fn eval(
         lcd: &mut Lcd,
         prev: &mut Vec<bool>,
-        t: f64,
+        now: f64,
         rs: bool,
         rw: bool,
         e: bool,
@@ -391,7 +394,7 @@ mod tests {
         let analog = vec![0.0; 11];
         let (mut outs, mut aouts, mut sw) = (vec![], vec![], vec![]);
         let mut io = Io {
-            t,
+            time: now,
             inputs: &inputs,
             prev,
             analog: &analog,
@@ -400,6 +403,7 @@ mod tests {
             switches: &mut sw,
             wake: None,
             forecast: None,
+            bursts: None,
         };
         lcd.eval(&mut io);
         let f = io.forecast.map(|f| f.1).unwrap_or_default();
@@ -489,9 +493,9 @@ mod tests {
         for k in 0..300 {
             write(&mut lcd, &mut prev, 2e-3 + f64::from(k) * 1e-4, true, b'x');
         }
-        assert!(lcd.ac <= 0x7F);
+        assert!(lcd.address <= 0x7F);
         write(&mut lcd, &mut prev, 0.1, false, 0x80 | 0x7F);
         write(&mut lcd, &mut prev, 0.2, true, b'x');
-        assert_eq!(lcd.ac, 0x00);
+        assert_eq!(lcd.address, 0x00);
     }
 }

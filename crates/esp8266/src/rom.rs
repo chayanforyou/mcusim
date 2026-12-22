@@ -208,7 +208,7 @@ const TABLE: &[(u32, F, &str)] = &[
 ];
 
 /// The PHY (RF) ROM functions the SDK calls through `phy_get_romfuncs`:
-/// entry `k` points to a native stub at `PHY_STUB + 4k` (see [`phy`]). The
+/// entry `k` points to a native stub at `PHY_STUB + 4k` (see [`phy_call`]). The
 /// table's place in the ROM's data area is assumed free.
 const PHY_TABLE: u32 = 0x3fff_d400;
 const PHY_ENTRIES: u32 = 128;
@@ -263,7 +263,7 @@ pub(crate) fn init_data(sys: &mut System) {
 /// I2C accessors, identified from the SDK's calls (assumed): reads come
 /// back as written, and the PLL-lock bit (block 0x62, register 7, bit 7)
 /// reads 1.
-fn phy(cpu: &mut Cpu, sys: &mut System, k: u32) -> Step {
+fn phy_call(cpu: &mut Cpu, sys: &mut System, k: u32) -> Step {
     if sys.trace {
         let r = |n| cpu.reg(n);
         eprintln!(
@@ -311,12 +311,12 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
         ));
     }
     if (PHY_STUB..PHY_STUB + 4 * PHY_ENTRIES).contains(&pc) {
-        return Ok(phy(cpu, sys, (pc - PHY_STUB) / 4));
+        return Ok(phy_call(cpu, sys, (pc - PHY_STUB) / 4));
     }
     // The RF (PHY) functions of the ROM (0x40006000–0x40008FFF, `rom_*`):
     // without a radio they do nothing and return 0.
     if (0x4000_6000..0x4000_9000).contains(&pc) && !TABLE.iter().any(|e| e.0 == pc) {
-        return Ok(phy(cpu, sys, u32::MAX));
+        return Ok(phy_call(cpu, sys, u32::MAX));
     }
     let Some(&(_, f, _)) = TABLE.iter().find(|e| e.0 == pc) else {
         return Err(format!(
@@ -336,12 +336,12 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             r(0)
         );
     }
-    let a = |n: usize| cpu.reg(2 + n);
+    let arg = |n: usize| cpu.reg(2 + n);
     let mut r32: Option<u32> = None;
     let mut cycles = 20;
     if f == F::Rt {
         let fname = name(pc).unwrap_or("");
-        let args: Vec<u32> = (0..6).map(a).collect();
+        let args: Vec<u32> = (0..6).map(arg).collect();
         let base = fname.strip_prefix("ets_").unwrap_or(fname);
         let (ret, n) = xtensa::rt::call(base, &|k| args[k], sys).ok_or("no such function")??;
         match ret {
@@ -374,41 +374,41 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
                 sys.uart_putc(0, b);
             }
         }
-        F::Putc => sys.uart_putc(0, a(0) as u8),
+        F::Putc => sys.uart_putc(0, arg(0) as u8),
         F::UartTx => {
-            sys.uart_putc(0, a(0) as u8);
+            sys.uart_putc(0, arg(0) as u8);
             r32 = Some(0);
         }
         F::UartRx => {
             r32 = Some(match sys.uart_getc(0) {
                 Some(b) => {
-                    sys.set_byte(a(0), b)?;
+                    sys.set_byte(arg(0), b)?;
                     0
                 }
                 None => 1,
             });
         }
-        F::InstallPutc1 => sys.putc1 = a(0),
+        F::InstallPutc1 => sys.putc1 = arg(0),
         F::DelayUs => {
-            let n = u64::from(a(0)) * u64::from(sys.ticks_per_us);
+            let n = u64::from(arg(0)) * u64::from(sys.ticks_per_us);
             return Ok(busy(cpu, sys, limit, n, |_| Ok(())));
         }
         F::GetCpuFrequency => r32 = Some(sys.ticks_per_us),
-        F::UpdateCpuFrequency => sys.ticks_per_us = a(0),
+        F::UpdateCpuFrequency => sys.ticks_per_us = arg(0),
         F::IntrLock => {
             sys.saved_ps = cpu.ps();
             cpu.set_ps(cpu.ps() & !0xf | 3);
         }
         F::IntrUnlock => cpu.set_ps(cpu.ps() & !0xf),
         F::IsrAttach => {
-            if let Some(e) = sys.isr.get_mut(a(0) as usize & 31) {
-                *e = (a(1), a(2));
+            if let Some(e) = sys.isr.get_mut(arg(0) as usize & 31) {
+                *e = (arg(1), arg(2));
             }
         }
-        F::IsrMask => cpu.set_intenable(cpu.intenable() & !a(0)),
-        F::IsrUnmask => cpu.set_intenable(cpu.intenable() | a(0)),
+        F::IsrMask => cpu.set_intenable(cpu.intenable() & !arg(0)),
+        F::IsrUnmask => cpu.set_intenable(cpu.intenable() | arg(0)),
         F::GpioInputGet => r32 = Some(sys.gpio_in()),
-        F::GpioOutputSet => sys.gpio_output_set(a(0), a(1), a(2), a(3)),
+        F::GpioOutputSet => sys.gpio_output_set(arg(0), arg(1), arg(2), arg(3)),
         F::Rand => {
             // A linear congruential generator (the ROM's sequence is not known).
             sys.rand_seed = sys
@@ -417,9 +417,9 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
                 .wrapping_add(12345);
             r32 = Some(sys.rand_seed >> 1 & 0x7fff_ffff);
         }
-        F::Srand => sys.rand_seed = a(0),
+        F::Srand => sys.rand_seed = arg(0),
         F::SpiRead => {
-            let (off, dst, n) = (a(0), a(1), a(2));
+            let (off, dst, n) = (arg(0), arg(1), arg(2));
             for k in 0..n {
                 let b = sys.flash_byte(off + k).ok_or("SPIRead outside the flash")?;
                 sys.set_byte(dst + k, b)?;
@@ -428,7 +428,7 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             cycles += u64::from(n) * 2;
         }
         F::SpiWrite => {
-            let (off, src, n) = (a(0), a(1), a(2));
+            let (off, src, n) = (arg(0), arg(1), arg(2));
             for k in 0..n {
                 let b = sys.byte(src + k)?;
                 sys.flash_program(off + k, b);
@@ -440,7 +440,7 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             // About 45 ms per 4 KB sector (typical of the W25Q32 class of
             // flash chips on ESP8266 modules; assumed).
             let n = 45_000 * u64::from(sys.cpu_mhz());
-            let sector = a(0);
+            let sector = arg(0);
             let step = busy(cpu, sys, limit, n, |sys| {
                 sys.flash_erase(sector << 12);
                 Ok(())
@@ -453,14 +453,14 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
         F::CacheReadEnable | F::CacheReadDisable | F::PNone => {}
         F::SetExceptionHandler => {
             use xtensa::Bus;
-            let n = a(0) & 63;
+            let n = arg(0) & 63;
             let old = sys.word(C_TABLE + 4 * n)?;
-            let f = if a(1) == 0 { 0x4000_dbf8 } else { a(1) };
+            let f = if arg(1) == 0 { 0x4000_dbf8 } else { arg(1) };
             sys.write(C_TABLE + 4 * n, 4, f);
             sys.write(
                 EXC_TABLE + 4 * n,
                 4,
-                if a(1) == 0 {
+                if arg(1) == 0 {
                     UNHANDLED_EXCEPTION
                 } else {
                     C_WRAPPER
@@ -469,14 +469,14 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             r32 = Some(old);
         }
         F::SetInterruptHandlerArg | F::SetInterruptHandler => {
-            if let Some(e) = sys.isr.get_mut(a(0) as usize & 31) {
+            if let Some(e) = sys.isr.get_mut(arg(0) as usize & 31) {
                 r32 = Some(e.0);
                 *e = (
-                    a(1),
+                    arg(1),
                     if f == F::SetInterruptHandlerArg {
-                        a(2)
+                        arg(2)
                     } else {
-                        a(0)
+                        arg(0)
                     },
                 );
             }
@@ -484,36 +484,36 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
         F::IntsOn | F::IntsOff => {
             let old = cpu.intenable();
             cpu.set_intenable(if f == F::IntsOn {
-                old | a(0)
+                old | arg(0)
             } else {
-                old & !a(0)
+                old & !arg(0)
             });
             r32 = Some(old);
         }
         F::SetIntlevel => {
             let old = cpu.ps();
-            cpu.set_ps(old & !0xf | a(0) & 0xf);
+            cpu.set_ps(old & !0xf | arg(0) & 0xf);
             r32 = Some(old);
         }
         F::SetMinIntlevel => {
             let old = cpu.ps();
-            cpu.set_ps(old & !0xf | (old & 0xf).max(a(0) & 0xf));
+            cpu.set_ps(old & !0xf | (old & 0xf).max(arg(0) & 0xf));
             r32 = Some(old);
         }
-        F::RestoreIntlevel => cpu.set_ps(cpu.ps() & !0xf | a(0) & 0xf),
+        F::RestoreIntlevel => cpu.set_ps(cpu.ps() & !0xf | arg(0) & 0xf),
         F::EtsTask => {
-            if let Some(t) = sys.tasks.get_mut(a(1) as usize) {
+            if let Some(t) = sys.tasks.get_mut(arg(1) as usize) {
                 *t = Some(Task {
-                    func: a(0),
-                    queue: a(2),
-                    qlen: a(3).max(1),
+                    func: arg(0),
+                    queue: arg(2),
+                    qlen: arg(3).max(1),
                     head: 0,
                     len: 0,
                 });
             }
         }
         F::EtsPost => {
-            let (prio, sig, par) = (a(0) as usize, a(1), a(2));
+            let (prio, sig, par) = (arg(0) as usize, arg(1), arg(2));
             r32 = Some(1);
             if let Some(Some(t)) = sys.tasks.get(prio).copied() {
                 if t.len < t.qlen {
@@ -528,18 +528,22 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
                 }
             }
         }
-        F::SetIdleCb => sys.idle = (a(0) != 0).then_some((a(0), a(1))),
-        F::WriteChar => sys.uart_putc(0, a(0) as u8),
+        F::SetIdleCb => sys.idle = (arg(0) != 0).then_some((arg(0), arg(1))),
+        F::WriteChar => sys.uart_putc(0, arg(0) as u8),
         // Power-on reset.
         F::ResetReason => r32 = Some(1),
         F::UartDivModify => {
             use xtensa::Bus;
-            let base = if a(0) == 1 { 0x6000_0f00 } else { 0x6000_0000 };
-            sys.write(base + 0x14, 4, a(1) & 0xf_ffff);
+            let base = if arg(0) == 1 {
+                0x6000_0f00
+            } else {
+                0x6000_0000
+            };
+            sys.write(base + 0x14, 4, arg(1) & 0xf_ffff);
         }
         F::Zero => r32 = Some(0),
         F::ReadStatus => {
-            sys.set_byte(a(1), 0)?;
+            sys.set_byte(arg(1), 0)?;
             r32 = Some(0);
         }
         F::Nothing => {}
@@ -550,7 +554,8 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             // flags | owner; buffer; next} (layout of the SDK headers;
             // behaviour assumed).
             use xtensa::Bus;
-            let (descs, room, buf, len, blk, owner) = (a(0), a(1), a(2), a(3), a(4).max(1), a(5));
+            let (descs, room, buf, len, blk, owner) =
+                (arg(0), arg(1), arg(2), arg(3), arg(4).max(1), arg(5));
             let n = (len / blk).min(room / 12).max(1);
             for k in 0..n {
                 let d = descs + 12 * k;
@@ -563,26 +568,28 @@ pub(crate) fn call(cpu: &mut Cpu, sys: &mut System, limit: u64) -> Result<Step, 
             sys.write(head, 4, descs);
             sys.write(tail, 4, descs + 12 * (n - 1));
         }
-        F::Roundup2 => r32 = Some(a(0).wrapping_add(a(1).wrapping_sub(1)) & !a(1).wrapping_sub(1)),
+        F::Roundup2 => {
+            r32 = Some(arg(0).wrapping_add(arg(1).wrapping_sub(1)) & !arg(1).wrapping_sub(1))
+        }
         // The analog (RF / PLL) registers behind the internal I2C bus read
         // back what was written (their real behaviour is not modelled).
         F::I2cRead | F::I2cReadMask => {
-            let v = *sys.rf_regs.get(&(a(0), a(1), a(2))).unwrap_or(&0);
+            let v = *sys.rf_regs.get(&(arg(0), arg(1), arg(2))).unwrap_or(&0);
             r32 = Some(if f == F::I2cRead {
                 u32::from(v)
             } else {
-                let (msb, lsb) = (a(3) & 7, a(4) & 7);
+                let (msb, lsb) = (arg(3) & 7, arg(4) & 7);
                 u32::from(v) >> lsb & ((1 << (msb.max(lsb) - lsb + 1)) - 1)
             });
         }
         F::I2cWrite => {
-            sys.rf_regs.insert((a(0), a(1), a(2)), a(3) as u8);
+            sys.rf_regs.insert((arg(0), arg(1), arg(2)), arg(3) as u8);
         }
         F::I2cWriteMask => {
-            let (msb, lsb) = (a(3) & 7, a(4) & 7);
+            let (msb, lsb) = (arg(3) & 7, arg(4) & 7);
             let m = (((1u32 << (msb.max(lsb) - lsb + 1)) - 1) << lsb) as u8;
-            let e = sys.rf_regs.entry((a(0), a(1), a(2))).or_insert(0);
-            *e = *e & !m | ((a(5) << lsb) as u8 & m);
+            let e = sys.rf_regs.entry((arg(0), arg(1), arg(2))).or_insert(0);
+            *e = *e & !m | ((arg(5) << lsb) as u8 & m);
         }
     }
     if let Some(v) = r32 {
@@ -635,7 +642,7 @@ fn busy(
 /// Format `ets_printf`'s arguments (`xtensa::rt::format`): they come from
 /// a3–a7, then the caller's stack.
 fn printf(cpu: &Cpu, sys: &mut System) -> Result<Vec<u8>, String> {
-    let fmt = sys.cstr(cpu.reg(2))?;
+    let fmt = sys.c_string(cpu.reg(2))?;
     let mut k = 0u32;
     xtensa::rt::format(sys, &fmt, &mut |bus| {
         let v = if k < 5 {
@@ -652,7 +659,7 @@ fn printf(cpu: &Cpu, sys: &mut System) -> Result<Vec<u8>, String> {
 /// as GCC's Xtensa {stack args − 32, register save area, byte index}. The
 /// text goes to UART0 rather than through `putc` (assumed equivalent).
 fn vprintf(cpu: &Cpu, sys: &mut System) -> Result<Vec<u8>, String> {
-    let fmt = sys.cstr(cpu.reg(3))?;
+    let fmt = sys.c_string(cpu.reg(3))?;
     let (stk, reg, mut ndx) = (cpu.reg(4), cpu.reg(5), cpu.reg(6));
     xtensa::rt::format(sys, &fmt, &mut |bus| {
         let orig = ndx;

@@ -18,7 +18,7 @@ pub struct Param {
 }
 
 /// Shorthand for a parameter table entry.
-pub const fn p(names: &'static [&'static str], default: f64) -> Param {
+pub const fn param(names: &'static [&'static str], default: f64) -> Param {
     Param { names, default }
 }
 
@@ -55,7 +55,7 @@ pub fn read<const N: usize>(
 mod tests {
     use super::*;
 
-    const T: [Param; 2] = [p(&["IS"], 1e-14), p(&["CJO", "CJ0", "CJ"], 0.0)];
+    const T: [Param; 2] = [param(&["IS"], 1e-14), param(&["CJO", "CJ0", "CJ"], 0.0)];
 
     #[test]
     fn reads_with_aliases_and_defaults() {

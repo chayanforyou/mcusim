@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Sketch } from "@/examples/build";
-import { distToSegment, key } from "@/editor/geometry";
+import { distToSegment, pointKey } from "@/editor/geometry";
 import { connectivity } from "@/editor/netlist";
 import { markerBox, probeMarkers, textBoxes } from "@/editor/probes";
 import { ProbeMarkers } from "./ProbeMarkers";
@@ -41,7 +41,7 @@ describe("probe markers", () => {
     const b = markers.find((m) => m.label === "B")!;
     // On a wire of net "out".
     const on = s.wires.filter((w) => distToSegment(b.at, w.a, w.b) < 1e-9);
-    expect(on.map((w) => conn.netAt.get(key(w.a)))).toContain("out");
+    expect(on.map((w) => conn.netAt.get(pointKey(w.a)))).toContain("out");
     const texts = textBoxes(s);
     const hit = (a: number[], c: number[]) => a[0] < c[2] && c[0] < a[2] && a[1] < c[3] && c[1] < a[3];
     for (const m of markers)
@@ -58,9 +58,5 @@ describe("probe markers", () => {
     expect(svg).toMatch(/data-probe-marker="scope" data-channel="A"><circle[^>]*fill="var\(--trace-0\)"/);
     expect(svg).toMatch(/data-probe-marker="logic" data-channel="0"><rect[^>]*fill="var\(--probe-logic\)"/);
     expect(svg).not.toContain("--selected");
-    const serial = probeMarkers(s, conn, [], [], CHANNELS, { rx: "out", tx: conn.nets.V1[0] });
-    const pins = renderToStaticMarkup(createElement(ProbeMarkers, { markers: serial }));
-    expect(pins).toMatch(/data-channel="RX"><path[^>]*fill="var\(--probe-rx\)"/);
-    expect(pins).toMatch(/data-channel="TX"><path[^>]*fill="var\(--probe-tx\)"/);
   });
 });

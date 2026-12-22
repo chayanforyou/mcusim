@@ -17,16 +17,27 @@ import {
   AVR_MEMORY_HEX,
   AVR_RANGE_HEX,
   AVR_TFT_HEX,
+  AVR_TFTTEST_HEX,
   AVR_THERMO_HEX,
   DSPIC_MCPWM_HEX,
   DSPIC_SOFTPWM_HEX,
+  ESP32_TFT_ELF,
   ESP8266_ECHO_ELF,
   PIC_BLINK_HEX,
+  STC8_DIMMER_HEX,
+  STC8_ECHO_HEX,
+  CH32_SERVO_HEX,
+  STC8_FACE_HEX,
   PIC_DIMMER_HEX,
   PIC_LCD_HEX,
   PIC_PWM_HEX,
+  PY32_DIMMER_HEX,
+  PY32_CHASER_HEX,
+  PY32_ECHO_HEX,
   STM32_BLINK_HEX,
   STM32_DIMMER_HEX,
+  STM8_DIMMER_HEX,
+  NUCLEO_TOGGLE_HEX,
 } from "./firmware";
 import { ipsExample } from "./ips";
 
@@ -35,7 +46,7 @@ const BOARD_SUPPLY = "the board powers itself; its supply header pins are named,
 /** Why bare chips take theirs by label: one supply feeds the chip, the pots and the module pins around it. */
 const CHIP_SUPPLY = "a rail around the chip would cross its pin labels; the supply is named instead";
 
-const DIR: Record<Rot, Pt> = { 0: [1, 0], 1: [0, 1], 2: [-1, 0], 3: [0, -1] };
+const DIRECTION: Record<Rot, Pt> = { 0: [1, 0], 1: [0, 1], 2: [-1, 0], 3: [0, -1] };
 
 /**
  * A net label on each pin of `pins`, flags pointing `rot`, on a lead `lead`
@@ -43,56 +54,56 @@ const DIR: Record<Rot, Pt> = { 0: [1, 0], 1: [0, 1], 2: [-1, 0], 3: [0, -1] };
  * pointing down, else a "GND" label. A pin next to the previous one gets a
  * lead 40 longer, so neighbouring flags do not touch.
  */
-function flags(s: Sketch, pins: string[], nets: string[], rot: Rot, lead = 0): Sketch {
+function flags(sketch: Sketch, pins: string[], nets: string[], rot: Rot, lead = 0): Sketch {
   let prev: Pt | undefined;
   let staggered = false;
   pins.forEach((ref, k) => {
-    const at = s.pin(ref);
+    const at = sketch.pin(ref);
     const near = prev !== undefined && Math.abs(at[0] - prev[0]) + Math.abs(at[1] - prev[1]) <= 20;
     staggered = near && !staggered;
     prev = at;
     const d = lead + (staggered ? 40 : 0);
-    const end: Pt = [at[0] + DIR[rot][0] * d, at[1] + DIR[rot][1] * d];
-    if (d) s.wire(at, end);
-    if (nets[k] === "0" && rot === 1) s.ground(end);
-    else s.label(end, nets[k] === "0" ? "GND" : nets[k], rot);
+    const end: Pt = [at[0] + DIRECTION[rot][0] * d, at[1] + DIRECTION[rot][1] * d];
+    if (d) sketch.wire(at, end);
+    if (nets[k] === "0" && rot === 1) sketch.ground(end);
+    else sketch.label(end, nets[k] === "0" ? "GND" : nets[k], rot);
   });
-  return s;
+  return sketch;
 }
 
 /**
  * An Arduino Uno `U1` at `at` running `hex`, with net labels on the header pins in `pins` (pin → net)
  * on leads `lead` long (40 for a net with two probes).
  */
-function uno(name: string, at: Pt, hex: string, pins: Record<string, string>, lead = 20): Sketch {
-  const s = new Sketch(name).add("U1", "arduinoUno", at, { text: hex });
+function unoSketch(name: string, at: Pt, hex: string, pins: Record<string, string>, lead = 20): Sketch {
+  const sketch = new Sketch(name).add("U1", "arduinoUno", at, { text: hex });
   const side = (top: boolean) =>
     Object.keys(pins)
-      .filter((p) => s.pin(`U1.${p}`)[1] < at[1] === top)
-      .sort((a, b) => s.pin(`U1.${a}`)[0] - s.pin(`U1.${b}`)[0]);
+      .filter((p) => sketch.pin(`U1.${p}`)[1] < at[1] === top)
+      .sort((a, b) => sketch.pin(`U1.${a}`)[0] - sketch.pin(`U1.${b}`)[0]);
   for (const [row, rot] of [
     [side(true), 3],
     [side(false), 1],
   ] as const) {
     const refs = row.map((p) => `U1.${p}`);
     flags(
-      s,
+      sketch,
       refs,
       row.map((p) => pins[p]),
       rot,
       lead,
     );
   }
-  return s;
+  return sketch;
 }
 
 /**
  * An LED `D<n>` with its resistor `R<n>` lying at `at` and the LED hanging to its right (or left);
  * the caller wires `R<n>.1`.
  */
-function sideLed(s: Sketch, n: number, [x, y]: Pt, model: string, ohms: number, left = false): Sketch {
+function sideLed(sketch: Sketch, n: number, [x, y]: Pt, model: string, ohms: number, left = false): Sketch {
   const end = left ? x - 80 : x + 80;
-  return s
+  return sketch
     .add(`R${n}`, "resistor", [x, y], { rot: left ? 2 : 0, params: { ohms } })
     .add(`D${n}`, "led", [end, y + 60], { rot: 1, model })
     .wire(`R${n}.2`, [end, y], `D${n}.anode`)
@@ -103,9 +114,9 @@ function sideLed(s: Sketch, n: number, [x, y]: Pt, model: string, ohms: number, 
  * Potentiometer `RV1` (10 kΩ) with 5 V supply `V1` straight under its top end, its wiper wired up
  * and across to `pin`; the wire is net "pot".
  */
-function potInto(s: Sketch, pin: string, x: number, position: number): Sketch {
-  const y = s.pin(pin)[1];
-  return s
+function potInto(sketch: Sketch, pin: string, x: number, position: number): Sketch {
+  const y = sketch.pin(pin)[1];
+  return sketch
     .add("RV1", "potentiometer", [x, y + 60], { params: { ohms: 10e3, position } })
     .add("V1", "dcVoltage", [x + 40, y + 140])
     .wire("RV1.wiper", [x, y], pin)
@@ -116,8 +127,8 @@ function potInto(s: Sketch, pin: string, x: number, position: number): Sketch {
 }
 
 /** LED `D<n>` with its resistor `R<n>` to ground; the resistor's middle at `at`. The caller wires `R<n>.1`. */
-function led(s: Sketch, n: number, at: Pt, model = "Red", ohms = 330): Sketch {
-  return s
+function addLed(sketch: Sketch, n: number, at: Pt, model = "Red", ohms = 330): Sketch {
+  return sketch
     .add(`R${n}`, "resistor", at, { rot: 1, params: { ohms } })
     .add(`D${n}`, "led", [at[0], at[1] + 120], { rot: 1, model })
     .wire(`R${n}.2`, `D${n}.anode`)
@@ -128,39 +139,49 @@ function led(s: Sketch, n: number, at: Pt, model = "Red", ohms = 330): Sketch {
  * An I2C module `RTC1` below and right of the Uno: SCL, SDA and 5 V run straight across from the
  * bottom header (A5, A4, 5V), nested so that none cross.
  */
-function i2cModule(s: Sketch, x: number, model: "ds1307" | "ds3231", o: PartOptions = {}): Sketch {
-  const y = s.pin("U1.A5")[1];
-  s.add("RTC1", "rtc", [x, y], { model, ...o });
-  const at = (pin: string) => s.pin(`RTC1.${pin}`);
-  return s
-    .wire("U1.A5", [s.pin("U1.A5")[0], at("SCL")[1]], at("SCL"))
-    .wire("U1.A4", [s.pin("U1.A4")[0], at("SDA")[1]], at("SDA"))
-    .wire("U1.5V", [s.pin("U1.5V")[0], at("VCC")[1]], at("VCC"))
+function i2cModule(sketch: Sketch, x: number, model: "ds1307" | "ds3231", o: PartOptions = {}): Sketch {
+  const y = sketch.pin("U1.A5")[1];
+  sketch.add("RTC1", "rtc", [x, y], { model, ...o });
+  const at = (pin: string) => sketch.pin(`RTC1.${pin}`);
+  return sketch
+    .wire("U1.A5", [sketch.pin("U1.A5")[0], at("SCL")[1]], at("SCL"))
+    .wire("U1.A4", [sketch.pin("U1.A4")[0], at("SDA")[1]], at("SDA"))
+    .wire("U1.5V", [sketch.pin("U1.5V")[0], at("VCC")[1]], at("VCC"))
     .wire(at("GND"), [x - 40, at("GND")[1]])
     .ground([x - 40, at("GND")[1]])
     .label([x - 100, at("SCL")[1]], "scl", 3)
-    .label([s.pin("U1.A4")[0], y + 20], "sda", 2);
+    .label([sketch.pin("U1.A4")[0], y + 20], "sda", 2);
 }
 
 /** A Blue Pill `U1` at `at` running `hex`, with net labels on the header pins in `pins` (pin → net). */
 function bluePill(name: string, at: Pt, hex: string, pins: Record<string, string>): Sketch {
-  const s = new Sketch(name).add("U1", "bluePill", at, { text: hex });
+  const sketch = new Sketch(name).add("U1", "bluePill", at, { text: hex });
   for (const [p, net] of Object.entries(pins)) {
-    const top = s.pin(`U1.${p}`)[1] < at[1];
-    flags(s, [`U1.${p}`], [net], top ? 3 : 1, 20);
+    const top = sketch.pin(`U1.${p}`)[1] < at[1];
+    flags(sketch, [`U1.${p}`], [net], top ? 3 : 1, 20);
   }
-  return s;
+  return sketch;
 }
 
 /** The Uno's USART pins. */
 const SERIAL_PINS = { D1: "tx", D0: "rx" };
 
+/** A virtual terminal `VT1` at `at`, joined by name to the chip's pins on nets "tx" and "rx". */
+const terminal = (sketch: Sketch, at: Pt, baud = 9600): Sketch =>
+  flags(
+    sketch.add("VT1", "virtualTerminal", at, { params: { baud } }),
+    ["VT1.TX", "VT1.RX"],
+    ["tx", "rx"],
+    2,
+    20,
+  );
+
 /** The Uno pins of the LCD bus (lib.h): RS D8, E D9, D4-D7 on D4-D7. */
 const LCD_BUS = { D8: "rs", D9: "e", D4: "d4", D5: "d5", D6: "d6", D7: "d7" };
 
 /** A 16x2 LCD `id` at `at` on the LCD bus nets, powered from net `vcc`, contrast pin to ground. */
-function lcd16x2(s: Sketch, id: string, at: Pt, vcc = "5v"): Sketch {
-  s.add(id, "lcd", at, { model: "1602" });
+function lcd16x2(sketch: Sketch, id: string, at: Pt, vcc = "5v"): Sketch {
+  sketch.add(id, "lcd", at, { model: "1602" });
   const nets: Record<string, string> = {
     VSS: "0",
     VDD: vcc,
@@ -176,7 +197,7 @@ function lcd16x2(s: Sketch, id: string, at: Pt, vcc = "5v"): Sketch {
     K: "0",
   };
   return flags(
-    s,
+    sketch,
     Object.keys(nets).map((p) => `${id}.${p}`),
     Object.values(nets),
     1,
@@ -199,13 +220,17 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-blink.mcusim", [300, 300], AVR_BLINK_HEX, {}).wire(
+      const sketch = unoSketch("avr-blink.mcusim", [300, 300], AVR_BLINK_HEX, {}).wire(
         "U1.D13",
         [260, 20],
         [640, 20],
         [640, 60],
       );
-      return led(s, 1, [640, 100]).label([460, 20], "led", 3).probes("led").settings({ window: 3 }).done();
+      return addLed(sketch, 1, [640, 100])
+        .label([460, 20], "led", 3)
+        .probes("led")
+        .settings({ window: 3 })
+        .done();
     },
   },
   {
@@ -220,9 +245,8 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["Type in the Serial tab: the Uno's USART sends each character back at 9600 baud."],
     supplyLabels: BOARD_SUPPLY,
     build: () =>
-      uno("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS, 40)
+      terminal(unoSketch("avr-serial-echo.mcusim", [300, 300], AVR_ECHO_HEX, SERIAL_PINS, 40), [660, 200])
         .logic("rx", "tx")
-        .serial(9600, "tx", "rx")
         .done(),
   },
   {
@@ -241,7 +265,7 @@ export const MICROCONTROLLERS: Example[] = [
     supplyLabels: BOARD_SUPPLY,
     hint: "Drag RV1 and watch the LED and the scope",
     build: () => {
-      const s = uno("avr-pot-dimmer.mcusim", [300, 300], AVR_DIMMER_HEX, {})
+      const sketch = unoSketch("avr-pot-dimmer.mcusim", [300, 300], AVR_DIMMER_HEX, {})
         .wire("U1.D9", [340, 20], [640, 20], [640, 60])
         .label([480, 20], "pwm", 3)
         // RV1 hangs under A0, its top end fed from the 5V pin.
@@ -250,7 +274,10 @@ export const MICROCONTROLLERS: Example[] = [
         .label([400, 560], "pot", 0)
         .ground("RV1.end 1")
         .wire("U1.5V", [300, 680], [440, 680], "RV1.end 2");
-      return led(s, 1, [640, 100], "Yellow", 220).probes("pwm", "pot").settings({ window: 5e-3 }).done();
+      return addLed(sketch, 1, [640, 100], "Yellow", 220)
+        .probes("pwm", "pot")
+        .settings({ window: 5e-3 })
+        .done();
     },
   },
   {
@@ -269,7 +296,7 @@ export const MICROCONTROLLERS: Example[] = [
     supplyLabels: BOARD_SUPPLY,
     build: () =>
       lcd16x2(
-        uno("avr-lcd-hello.mcusim", [300, 400], AVR_HELLO_HEX, { ...LCD_BUS, "5V": "5v" }),
+        unoSketch("avr-lcd-hello.mcusim", [300, 400], AVR_HELLO_HEX, { ...LCD_BUS, "5V": "5v" }),
         "LCD1",
         [620, 240],
       )
@@ -291,9 +318,9 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-i2c-thermometer.mcusim", [300, 400], AVR_THERMO_HEX, LCD_BUS);
-      i2cModule(s, 680, "ds3231", { params: { temp: 23.75 } }).label([300, 640], "5v", 2);
-      return lcd16x2(s, "LCD1", [620, 240]).logic("scl", "sda").done();
+      const sketch = unoSketch("avr-i2c-thermometer.mcusim", [300, 400], AVR_THERMO_HEX, LCD_BUS);
+      i2cModule(sketch, 680, "ds3231", { params: { temp: 23.75 } }).label([300, 640], "5v", 2);
+      return lcd16x2(sketch, "LCD1", [620, 240]).logic("scl", "sda").done();
     },
   },
   {
@@ -312,14 +339,14 @@ export const MICROCONTROLLERS: Example[] = [
     supplyLabels: BOARD_SUPPLY,
     hint: "Drag US1's distance slider while running",
     build: () => {
-      const s = uno("avr-ultrasonic-range.mcusim", [300, 400], AVR_RANGE_HEX, {
+      const sketch = unoSketch("avr-ultrasonic-range.mcusim", [300, 400], AVR_RANGE_HEX, {
         ...LCD_BUS,
         D2: "trig",
         D3: "echo",
         "5V": "5v",
       }).add("US1", "hcsr04", [760, 600], { params: { cm: 100 } });
-      flags(s, ["US1.VCC", "US1.Trig", "US1.Echo", "US1.Gnd"], ["5v", "trig", "echo", "0"], 1);
-      return lcd16x2(s, "LCD1", [620, 240]).logic("trig", "echo").done();
+      flags(sketch, ["US1.VCC", "US1.Trig", "US1.Echo", "US1.Gnd"], ["5v", "trig", "echo", "0"], 1);
+      return lcd16x2(sketch, "LCD1", [620, 240]).logic("trig", "echo").done();
     },
   },
   {
@@ -337,7 +364,7 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-shift-register.mcusim", [300, 400], AVR_CHASER_HEX, {
+      const sketch = unoSketch("avr-shift-register.mcusim", [300, 400], AVR_CHASER_HEX, {
         "5V": "5v",
       })
         .add("U2", "chip", [800, 300], { model: "74HC595" })
@@ -352,13 +379,14 @@ export const MICROCONTROLLERS: Example[] = [
         .ground([720, 340]);
       ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH"].forEach((q, k) => {
         const x = 940 + 80 * (7 - k);
-        s.add(`R${k + 1}`, "resistor", [x, 480], { rot: 1, params: { ohms: 330 } })
+        sketch
+          .add(`R${k + 1}`, "resistor", [x, 480], { rot: 1, params: { ohms: 330 } })
           .add(`D${k + 1}`, "led", [x, 600], { rot: 1, model: "Red" })
-          .wire(`U2.${q}`, [x, s.pin(`U2.${q}`)[1]], `R${k + 1}.1`)
+          .wire(`U2.${q}`, [x, sketch.pin(`U2.${q}`)[1]], `R${k + 1}.1`)
           .wire(`R${k + 1}.2`, `D${k + 1}.anode`)
           .ground(`D${k + 1}.cathode`);
       });
-      return s.logic("data", "clock", "latch").done();
+      return sketch.logic("data", "clock", "latch").done();
     },
   },
   {
@@ -376,8 +404,9 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, SERIAL_PINS, 40);
-      return i2cModule(s, 680, "ds1307").logic("scl", "sda", "tx", "rx").serial(9600, "tx", "rx").done();
+      const sketch = unoSketch("avr-i2c-memory.mcusim", [300, 400], AVR_MEMORY_HEX, SERIAL_PINS, 40);
+      terminal(sketch, [680, 280]);
+      return i2cModule(sketch, 680, "ds1307").logic("scl", "sda", "tx", "rx").done();
     },
   },
   {
@@ -395,9 +424,9 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-rtc-clock.mcusim", [300, 400], AVR_CLOCK_HEX, LCD_BUS);
-      i2cModule(s, 680, "ds1307", { text: "2026-12-18 09:30:58" }).label([300, 640], "5v", 2);
-      return lcd16x2(s, "LCD1", [620, 240]).logic("scl", "sda").done();
+      const sketch = unoSketch("avr-rtc-clock.mcusim", [300, 400], AVR_CLOCK_HEX, LCD_BUS);
+      i2cModule(sketch, 680, "ds1307", { text: "2026-12-18 09:30:58" }).label([300, 640], "5v", 2);
+      return lcd16x2(sketch, "LCD1", [620, 240]).logic("scl", "sda").done();
     },
   },
   {
@@ -415,7 +444,7 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-matrix-clock.mcusim", [300, 600], AVR_MATRIX_HEX, {})
+      const sketch = unoSketch("avr-matrix-clock.mcusim", [300, 600], AVR_MATRIX_HEX, {})
         .add("DS1", "max7219", [140, 120], { params: { wiring: 0 } })
         // The three SPI wires run under the display to its input header on the left.
         .wire("U1.D13", [260, 300], [120, 300], [120, 160], "DS1.CLK")
@@ -427,7 +456,7 @@ export const MICROCONTROLLERS: Example[] = [
         .wire("DS1.GND", [60, 100])
         .label([60, 100], "GND", 2)
         .label("DS1.VCC", "5v");
-      return i2cModule(s, 680, "ds3231", { text: "2026-12-18 07:45:58" })
+      return i2cModule(sketch, 680, "ds3231", { text: "2026-12-18 07:45:58" })
         .label([300, 840], "5v", 2)
         .logic("din", "clk", "load", "scl", "sda")
         .done();
@@ -445,7 +474,7 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["Hardware SPI (D11 data, D13 clock) sets up the ST7735 and draws eight colour bars."],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-tft-colours.mcusim", [300, 400], AVR_TFT_HEX, {
+      const sketch = unoSketch("avr-tft-colours.mcusim", [300, 400], AVR_TFT_HEX, {
         D8: "rst",
         D9: "dc",
         D10: "cs",
@@ -458,13 +487,44 @@ export const MICROCONTROLLERS: Example[] = [
         .add("TFT1", "tft", [680, 300], { model: "st7735-18", params: { vcc: 5 } });
       const pins = ["VCC", "GND", "CS", "RESET", "A0 (DC)", "SDA", "SCK", "LED"];
       return flags(
-        s,
+        sketch,
         pins.map((p) => `TFT1.${p}`),
         ["5v", "0", "cs", "rst", "dc", "sda", "sck", "5v"],
         1,
       )
         .logic("cs", "dc", "sda", "sck")
         .done();
+    },
+  },
+  {
+    id: "avr-tft-test",
+    title: "Arduino Uno tests a TFT display",
+    description:
+      "A display test on the 14-pin 240x320 ILI9341 module: over the Uno's hardware SPI (D11 data, D13 clock at 8 MHz) the screen turns red, green, blue, white and black, then shows eight colour columns, a grid of 48 colours, lines and squares, and starts again.",
+    category: "Microcontrollers",
+    keywords: "arduino uno avr tft ili9341 14 pin spi colour color display test grid columns lines squares",
+    level: "advanced",
+    tags: ["arduino", "tft", "spi"],
+    caption: ["Whole-screen colours, columns, a colour grid, lines and squares, over and over."],
+    supplyLabels: BOARD_SUPPLY,
+    build: () => {
+      const sketch = unoSketch("avr-tft-test.mcusim", [300, 400], AVR_TFTTEST_HEX, {
+        D8: "rst",
+        D9: "dc",
+        D10: "cs",
+        D11: "sdi",
+        D13: "sck",
+        "5V": "5v",
+      })
+        // As above: a module for 5 V logic.
+        .add("TFT1", "tft", [680, 500], { model: "ili9341-28", params: { vcc: 5 } });
+      const pins = ["VCC", "GND", "CS", "RESET", "DC", "SDI (MOSI)", "SCK", "LED"];
+      return flags(
+        sketch,
+        pins.map((p) => `TFT1.${p}`),
+        ["5v", "0", "cs", "rst", "dc", "sdi", "sck", "5v"],
+        1,
+      ).done();
     },
   },
   {
@@ -479,7 +539,7 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["The Uno draws into a 1 KB frame buffer and sends it to the ST7920 over SPI."],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = uno("avr-graphic-lcd.mcusim", [300, 400], AVR_GLCD_HEX, {
+      const sketch = unoSketch("avr-graphic-lcd.mcusim", [300, 400], AVR_GLCD_HEX, {
         D10: "cs",
         D11: "sid",
         D13: "sclk",
@@ -496,7 +556,7 @@ export const MICROCONTROLLERS: Example[] = [
         BLK: "0",
       };
       return flags(
-        s,
+        sketch,
         Object.keys(nets).map((p) => `GLCD1.${p}`),
         Object.values(nets),
         1,
@@ -521,7 +581,7 @@ export const MICROCONTROLLERS: Example[] = [
     supplyLabels: CHIP_SUPPLY,
     hint: "Drag RV1 to light the green LEDs",
     build: () => {
-      const s = new Sketch("pic12-blink-level.mcusim")
+      const sketch = new Sketch("pic12-blink-level.mcusim")
         .add("U1", "picmid", [300, 300], { model: "PIC12F675", text: PIC_BLINK_HEX })
         .add("RV1", "potentiometer", [400, 460], { params: { ohms: 10e3, position: 0.6 } })
         .add("V1", "dcVoltage", [440, 540])
@@ -531,9 +591,9 @@ export const MICROCONTROLLERS: Example[] = [
         .ground("V1.2");
       // One column per LED: the right-hand pins reach the near ones, the left-hand pins go over the chip.
       ["Red", "Green", "Green", "Green"].forEach((model, k) =>
-        led(s, k + 1, [[640, 540, 840, 740][k], 420], model),
+        addLed(sketch, k + 1, [[640, 540, 840, 740][k], 420], model),
       );
-      return s
+      return sketch
         .wire("U1.GP2/AN2", [540, 340], "R2.1")
         .wire("U1.GP0/AN0", [640, 300], "R1.1")
         .wire("U1.GP5/T1CKI", [200, 300], [200, 200], [740, 200], "R4.1")
@@ -562,12 +622,12 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: CHIP_SUPPLY,
     build: () => {
-      const s = new Sketch("pic16-pot-dimmer.mcusim")
+      const sketch = new Sketch("pic16-pot-dimmer.mcusim")
         .add("U1", "picmid", [300, 400], { model: "PIC16F877A", text: PIC_DIMMER_HEX })
         .wire("U1.RC2/CCP1", [160, 540])
         .label([200, 540], "pwm", 3);
-      sideLed(potInto(s, "U1.RA0/AN0", 80, 0.3), 1, [120, 540], "Yellow", 220, true);
-      return s.probes("pwm", "pot").settings({ window: 1e-3 }).done();
+      sideLed(potInto(sketch, "U1.RA0/AN0", 80, 0.3), 1, [120, 540], "Yellow", 220, true);
+      return sketch.probes("pwm", "pot").settings({ window: 1e-3 }).done();
     },
   },
   {
@@ -582,12 +642,12 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["Timer1 makes a 1 kHz software PWM on RD0; its duty follows RV1 on RB0."],
     supplyLabels: CHIP_SUPPLY,
     build: () => {
-      const s = new Sketch("dspic4013-pot-dimmer.mcusim")
+      const sketch = new Sketch("dspic4013-pot-dimmer.mcusim")
         .add("U1", "dspic30f4013", [300, 400], { text: DSPIC_SOFTPWM_HEX })
         .wire("U1.RD0", [480, 340])
         .label([440, 340], "pwm", 3);
-      sideLed(potInto(s, "U1.RB0", 60, 0.3), 1, [520, 340], "Green", 220);
-      return s.probes("pwm", "pot").settings({ window: 3e-3 }).done();
+      sideLed(potInto(sketch, "U1.RB0", 60, 0.3), 1, [520, 340], "Green", 220);
+      return sketch.probes("pwm", "pot").settings({ window: 3e-3 }).done();
     },
   },
   {
@@ -603,13 +663,228 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["The motor-control PWM runs at 48 kHz on PWM1H (RE1); RV1 sets its duty."],
     supplyLabels: CHIP_SUPPLY,
     build: () => {
-      const s = new Sketch("dspic2010-pot-dimmer.mcusim")
+      const sketch = new Sketch("dspic2010-pot-dimmer.mcusim")
         .add("U1", "dspic30f2010", [300, 400], { text: DSPIC_MCPWM_HEX })
         .wire("U1.RE1", [480, 340])
         .label([440, 340], "pwm", 3);
-      sideLed(potInto(s, "U1.RB0", 60, 0.3), 1, [520, 340], "Green", 220);
-      return s.probes("pwm", "pot").settings({ window: 100e-6 }).done();
+      sideLed(potInto(sketch, "U1.RB0", 60, 0.3), 1, [520, 340], "Green", 220);
+      return sketch.probes("pwm", "pot").settings({ window: 100e-6 }).done();
     },
+  },
+  {
+    id: "stc8-pot-dimmer",
+    title: "STC8G1K08A potentiometer dimmer",
+    description:
+      "The 8-pin STC8G1K08A, an 8051 with one clock per cycle, copies its ADC reading of the potentiometer on P5.4 into the duty of the 3.6 kHz PWM on P3.3: the LED's brightness follows the wiper.",
+    category: "Microcontrollers",
+    keywords: "stc stc8 stc8g 8051 mcs51 8-pin adc pca ccp pwm duty potentiometer dimmer led sdcc c",
+    level: "basic",
+    tags: ["stc8", "adc", "pwm"],
+    caption: [
+      "The ADC reading of RV1 on P5.4 sets the PWM duty on P3.3.",
+      "The LED's brightness follows the wiper.",
+    ],
+    hint: "Drag RV1 to dim the LED",
+    build: () => {
+      const sketch = new Sketch("stc8-pot-dimmer.mcusim").add("U1", "stc8g1k08a", [460, 320], {
+        text: STC8_DIMMER_HEX,
+      });
+      potInto(sketch, "U1.P5.4", 220, 0.3)
+        .wire("RV1.end 2", [300, 360], [300, 320], "U1.VCC")
+        .ground("U1.GND")
+        .wire("U1.P3.3", [640, 300])
+        .label([600, 300], "pwm", 3);
+      return sideLed(sketch, 1, [680, 300], "Green", 330)
+        .probes("pwm", "pot")
+        .settings({ window: 1e-3 })
+        .done();
+    },
+  },
+  {
+    id: "stc8-serial-button",
+    title: "STC8G1K08A blink, button and serial",
+    description:
+      "The 8-pin STC8G1K08A does three jobs in one loop: Timer 0 blinks the LED on P3.3 at 1 Hz, the UART sends back what you type in the Serial tab at 9600 baud, and a press on SW1 (INT0, P3.2) sends a line.",
+    category: "Microcontrollers",
+    keywords: "stc stc8 stc8g 8051 mcs51 8-pin uart serial echo 9600 button int0 blink led timer sdcc c",
+    level: "basic",
+    tags: ["stc8", "button", "serial"],
+    caption: [
+      "Timer 0 blinks the LED on P3.3 at 1 Hz.",
+      "The UART at 9600 baud echoes what you type and reports SW1.",
+    ],
+    hint: "Press SW1, or type in the Serial tab",
+    build: () => {
+      const sketch = new Sketch("stc8-serial-button.mcusim")
+        .add("U1", "stc8g1k08a", [460, 320], { text: STC8_ECHO_HEX })
+        .add("V1", "dcVoltage", [260, 400])
+        .wire("V1.1", [260, 320], "U1.VCC")
+        .ground("V1.2")
+        .ground("U1.GND")
+        .add("SW1", "pushButton", [720, 380], { rot: 1 })
+        .wire("U1.P3.2", [720, 320], "SW1.1")
+        .ground("SW1.2")
+        .wire("U1.P3.3", [780, 300])
+        .label([620, 300], "led", 3);
+      sideLed(sketch, 1, [820, 300], "Green", 330);
+      return terminal(flags(sketch, ["U1.P3.1", "U1.P3.0"], ["tx", "rx"], 0, 40), [580, 520])
+        .probes("led")
+        .settings({ window: 3 })
+        .done();
+    },
+  },
+  {
+    id: "stc8-oled-face",
+    title: "STC8G1K08A robot face on an OLED",
+    description:
+      "The 8-pin STC8G1K08A drives a 128x64 SSD1306 OLED over I2C, bit-banged on P3.2 (SCL) and P3.3 (SDA): big eyes that look around and blink, and a mouth. Each press of SW1 on P5.5 steps through the moods, each melting into the next: looking around, happy, angry, sad, talking, surprised and sleepy.",
+    category: "Microcontrollers",
+    keywords:
+      "stc stc8 stc8g 8051 mcs51 8-pin oled ssd1306 i2c bit-bang display face emo robot eyes mood happy angry sad talking button sdcc c",
+    level: "intermediate",
+    tags: ["stc8", "oled", "i2c"],
+    caption: [
+      "The STC8 draws a face that looks around and blinks on the SSD1306 OLED.",
+      "SW1 changes its mood: happy, angry, sad, talking, surprised, sleepy.",
+    ],
+    hint: "Press SW1 to change the mood",
+    build: () => {
+      const sketch = new Sketch("stc8-oled-face.mcusim")
+        .add("U1", "stc8g1k08a", [460, 320], { text: STC8_FACE_HEX })
+        .add("V1", "dcVoltage", [260, 400])
+        .wire("V1.1", [260, 320], "U1.VCC")
+        .label([320, 320], "5v", 3)
+        .ground("V1.2")
+        .ground("U1.GND")
+        // The OLED, flipped: its header SDA SCL VCC GND faces down, SDA and SCL straight up from P3.3 and P3.2.
+        .add("OLED1", "oled", [720, 200], { rot: 2, flip: true })
+        .wire("U1.P3.3", [660, 300], "OLED1.SDA")
+        .wire("U1.P3.2", [680, 320], "OLED1.SCL")
+        .label("OLED1.VCC", "5v", 1)
+        .ground("OLED1.GND")
+        // SW1 from P5.5 to ground; the port pull-up holds it high.
+        .add("SW1", "pushButton", [320, 400], { rot: 1 })
+        .wire("U1.P5.5", [320, 340], "SW1.1")
+        .ground("SW1.2");
+      return sketch.settings({ window: 0.5 }).done();
+    },
+  },
+  {
+    id: "ch32-knob-servo",
+    title: "CH32V003J4M6 turns a servo with a knob",
+    description:
+      "The 8-pin CH32V003J4M6, a 48 MHz RISC-V chip, reads the potentiometer on PA2 with its 10-bit ADC and sends the servo a pulse every 20 ms from TIM1 on PC4: 0.54 ms turns it to 0°, 2.4 ms to 180°.",
+    category: "Microcontrollers",
+    keywords:
+      "ch32 ch32v003 ch32v003j4m6 wch risc-v riscv 8-pin sop8 servo sg90 adc pwm tim1 potentiometer knob c",
+    level: "basic",
+    tags: ["ch32", "servo", "adc"],
+    caption: [
+      "The ADC reads RV1 on PA2; TIM1 sends the servo a 0.54 to 2.4 ms pulse from PC4.",
+      "The servo follows the knob.",
+    ],
+    hint: "Drag RV1 to turn the servo",
+    build: () =>
+      new Sketch("ch32-knob-servo.mcusim")
+        // Flipped, so that VDD stands above the inputs, under the 5 V rail.
+        .add("U1", "ch32v003j4m6", [500, 320], { flip: true, params: { vcc: 5 }, text: CH32_SERVO_HEX })
+        .add("V1", "dcVoltage", [140, 300])
+        .add("RV1", "potentiometer", [240, 300], {
+          rot: 3,
+          flip: true,
+          params: { ohms: 10e3, position: 0.25 },
+        })
+        .add("SV1", "servo", [760, 380], { rot: 1, model: "sg90" })
+        // The 5 V rail and what drops from it.
+        .wire("V1.1", [140, 200], [740, 200], "SV1.VCC")
+        .wire([240, 200], "RV1.end 2")
+        .wire([360, 200], [360, 280], "U1.VDD")
+        // The knob to the ADC, the pulses to the servo.
+        .wire("RV1.wiper", "U1.PA2")
+        .wire("U1.PC4", [720, 320], "SV1.SIG")
+        .label([640, 320], "sig", 3)
+        .wire("SV1.GND", [760, 320], [900, 320])
+        .ground([900, 320])
+        .wire("U1.VSS", [360, 320])
+        .ground([360, 320])
+        .ground("V1.2")
+        .ground("RV1.end 1")
+        .probes("sig")
+        .settings({ window: 50e-3 })
+        .done(),
+  },
+  {
+    id: "stm8-pot-dimmer",
+    title: "STM8S003F3P6 potentiometer dimmer",
+    description:
+      "The STM8S003F3P6, a small 8-bit microcontroller, reads the potentiometer on PD6 with its 10-bit ADC, and TIM2 dims the LED on PD3 with 977 Hz PWM of the same duty. VCAP is the output of the chip's own 1.8 V regulator, which needs C1.",
+    category: "Microcontrollers",
+    keywords:
+      "stm8 stm8s stm8s003 stm8s003f3p6 st 8-bit adc pwm tim2 timer potentiometer dimmer led duty c sdcc",
+    level: "basic",
+    tags: ["stm8", "adc", "pwm"],
+    caption: ["The ADC reads RV1 on PD6; TIM2 makes 977 Hz PWM on PD3 with a matching duty."],
+    hint: "Drag RV1 to dim the LED",
+    build: () =>
+      new Sketch("stm8-pot-dimmer.mcusim")
+        // Flipped, so that VDD stands at the top, under the 5 V rail.
+        .add("U1", "stm8s003f3p6", [500, 320], { flip: true, text: STM8_DIMMER_HEX })
+        .add("V1", "dcVoltage", [120, 320])
+        .add("RV1", "potentiometer", [220, 360], {
+          rot: 3,
+          flip: true,
+          params: { ohms: 10e3, position: 0.3 },
+        })
+        .add("C1", "capacitor", [320, 260], { params: { farads: 1e-6 } })
+        // The 5 V rail and what drops from it.
+        .wire("V1.1", [120, 180], [360, 180], [360, 240], "U1.VDD")
+        .wire([220, 180], "RV1.end 2")
+        .wire("C1.2", "U1.VCAP")
+        .wire("C1.1", [260, 260])
+        .ground([260, 260])
+        .wire("U1.VSS", [360, 280])
+        .ground([360, 280])
+        .ground("V1.2")
+        .ground("RV1.end 1")
+        // The knob to the ADC, the PWM to the LED.
+        .wire("RV1.wiper", "U1.PD6")
+        .add("R1", "resistor", [720, 400], { params: { ohms: 470 } })
+        .add("LED1", "led", [800, 440], { rot: 1 })
+        .wire("U1.PD3", "R1.1")
+        .label([660, 400], "pwm", 3)
+        .wire("R1.2", "LED1.anode")
+        .ground("LED1.cathode")
+        .probes("pwm")
+        .settings({ window: 5e-3 })
+        .done(),
+  },
+  {
+    id: "nucleo-toggle-button",
+    title: "Nucleo-F446RE button toggles an LED",
+    description:
+      "Each press of the button on D2 turns the board's green LD2 (on D13) and the LED on D3 over. The program reads the button every 5 ms and waits for four equal readings, so its bounces do not count.",
+    category: "Microcontrollers",
+    keywords:
+      "stm32 stm32f446 stm32f446re nucleo nucleo-64 arm cortex-m4 button toggle debounce led ld2 gpio pull-up systick c",
+    level: "basic",
+    tags: ["stm32", "nucleo", "button"],
+    caption: ["Each press of SW1 on D2 toggles LED1 on D3 and the board's LD2."],
+    hint: "Press SW1 to toggle the LEDs",
+    build: () =>
+      new Sketch("nucleo-toggle-button.mcusim")
+        .add("U1", "nucleoF446", [300, 300], { text: NUCLEO_TOGGLE_HEX })
+        .add("R1", "resistor", [680, 440], { params: { ohms: 330 } })
+        .add("LED1", "led", [760, 480], { rot: 1 })
+        .wire("U1.D3", "R1.1")
+        .label([600, 440], "led", 3)
+        .wire("R1.2", "LED1.anode")
+        .ground("LED1.cathode")
+        .add("SW1", "pushButton", [580, 520], { rot: 1 })
+        .wire("U1.D2", [580, 460], "SW1.1")
+        .ground("SW1.2")
+        .probes("led")
+        .settings({ window: 1 })
+        .done(),
   },
   {
     id: "stm32-blink-button",
@@ -645,7 +920,7 @@ export const MICROCONTROLLERS: Example[] = [
     caption: ["ADC1 reads RV1 on PA1 and TIM3 makes 1953 Hz PWM on PA6 with a matching duty."],
     supplyLabels: BOARD_SUPPLY,
     build: () => {
-      const s = bluePill("stm32-pot-dimmer.mcusim", [400, 300], STM32_DIMMER_HEX, { "3.3": "3v3" })
+      const sketch = bluePill("stm32-pot-dimmer.mcusim", [400, 300], STM32_DIMMER_HEX, { "3.3": "3v3" })
         // RV1 hangs under A1, the LED under A6.
         .add("RV1", "potentiometer", [320, 520], { params: { ohms: 10e3, position: 0.3 } })
         .wire("U1.A1", "RV1.wiper")
@@ -654,7 +929,121 @@ export const MICROCONTROLLERS: Example[] = [
         .label("RV1.end 2", "3v3")
         .wire("U1.A6", [420, 460], [500, 460])
         .label([460, 460], "pwm", 1);
-      return sideLed(s, 1, [540, 460], "Red", 150).probes("pwm", "pot").settings({ window: 3e-3 }).done();
+      return sideLed(sketch, 1, [540, 460], "Red", 150)
+        .probes("pwm", "pot")
+        .settings({ window: 3e-3 })
+        .done();
+    },
+  },
+  {
+    id: "py32-pot-dimmer",
+    title: "PY32F002A potentiometer dimmer",
+    description:
+      "The 20-pin PY32F002A, an Arm Cortex-M0+, converts the potentiometer on PA6 to 12 bits and TIM1 channel 1 turns the reading into 1953 Hz PWM on PA3: the LED's brightness follows the wiper.",
+    category: "Microcontrollers",
+    keywords: "py32 py32f002a puya arm cortex-m0+ adc pwm tim1 timer potentiometer dimmer led duty clang c",
+    level: "basic",
+    tags: ["py32", "adc", "pwm"],
+    caption: ["The ADC reads RV1 on PA6 and TIM1 makes 1953 Hz PWM on PA3 with a matching duty."],
+    hint: "Drag RV1 to dim the LED",
+    build: () => {
+      // Its supply pins are left open: the chip runs from its 5 V setting, like the pot.
+      const sketch = new Sketch("py32-pot-dimmer.mcusim").add("U1", "py32f002a", [460, 320], {
+        text: PY32_DIMMER_HEX,
+        params: { vcc: 5 },
+      });
+      potInto(sketch, "U1.PA6", 220, 0.3)
+        .wire("U1.PA3", [680, sketch.pin("U1.PA3")[1]])
+        .label([640, sketch.pin("U1.PA3")[1]], "pwm", 3);
+      return sideLed(sketch, 1, [720, sketch.pin("U1.PA3")[1]], "Green", 330)
+        .probes("pwm", "pot")
+        .settings({ window: 3e-3 })
+        .done();
+    },
+  },
+  {
+    id: "py32-serial-button",
+    title: "PY32F002A blink, button and serial",
+    description:
+      "The PY32F002A does three jobs in one loop: SysTick blinks the LED on PB1 at 1 Hz, USART1 sends back what you type in the Serial tab at 9600 baud, and a press on SW1 (EXTI0, PA0) sends a line.",
+    category: "Microcontrollers",
+    keywords:
+      "py32 py32f002a puya arm cortex-m0+ usart serial echo 9600 button exti blink led systick clang c",
+    level: "basic",
+    tags: ["py32", "button", "serial"],
+    caption: [
+      "SysTick blinks the LED on PB1 at 1 Hz.",
+      "USART1 at 9600 baud echoes what you type and reports SW1.",
+    ],
+    hint: "Press SW1, or type in the Serial tab",
+    build: () => {
+      const sketch = new Sketch("py32-serial-button.mcusim").add("U1", "py32f002a", [460, 320], {
+        text: PY32_ECHO_HEX,
+      });
+      const [x0, y0] = sketch.pin("U1.PA0");
+      const yLed = sketch.pin("U1.PB1")[1];
+      sketch
+        .add("SW1", "pushButton", [x0 + 260, y0 + 60], { rot: 1 })
+        .wire("U1.PA0", [x0 + 260, y0], "SW1.1")
+        .ground("SW1.2")
+        .wire("U1.PB1", [x0 + 220, yLed])
+        .label([x0 + 80, yLed], "led", 3);
+      sideLed(sketch, 1, [x0 + 260, yLed], "Green", 330);
+      return terminal(flags(sketch, ["U1.PA3", "U1.PA2"], ["rx", "tx"], 0, 40), [600, 560])
+        .probes("led")
+        .settings({ window: 3 })
+        .done();
+    },
+  },
+  {
+    id: "py32-sop8-chaser",
+    title: "PY32F002AL15S LED chaser",
+    description:
+      "The 8-pin PY32F002AL15S lights four LEDs one at a time, back and forth (PA1, PA2, PA3, PA4, PA3, PA2, …), 100 ms each, counted by SysTick.",
+    category: "Microcontrollers",
+    keywords:
+      "py32 py32f002al15s sop8 8-pin puya arm cortex-m0+ led chaser knight rider gpio systick clang c",
+    level: "basic",
+    tags: ["py32", "led"],
+    caption: ["PA1 to PA4 light in turn, 100 ms each, back and forth."],
+    hint: "Watch the LEDs, or the Logic tab",
+    build: () => {
+      const sketch = new Sketch("py32-sop8-chaser.mcusim").add("U1", "py32f002al15s", [460, 300], {
+        text: PY32_CHASER_HEX,
+      });
+      const [xl, y4] = sketch.pin("U1.PA4");
+      const y3 = sketch.pin("U1.PA3")[1];
+      const [xr, y1] = sketch.pin("U1.PA1");
+      const y2 = sketch.pin("U1.PA2")[1];
+      // The lower pin of each side takes the inner LED, so no wires cross.
+      sideLed(sketch, 1, [xl - 120, y3], "Red", 330, true);
+      sideLed(sketch, 2, [xl - 260, y4], "Red", 330, true);
+      sideLed(sketch, 3, [xr + 120, y2], "Red", 330);
+      sideLed(sketch, 4, [xr + 260, y1], "Red", 330);
+      return sketch
+        .wire("U1.PA3", "R1.1")
+        .wire("U1.PA4", "R2.1")
+        .wire("U1.PA2", "R3.1")
+        .wire("U1.PA1", "R4.1")
+        .bus(
+          [
+            [xl - 40, y4],
+            [xr + 40, y1],
+          ],
+          ["pa4", "pa1"],
+          3,
+        )
+        .bus(
+          [
+            [xl - 40, y3],
+            [xr + 40, y2],
+          ],
+          ["pa3", "pa2"],
+          1,
+        )
+        .logic("pa1", "pa2", "pa3", "pa4")
+        .settings({ window: 1 })
+        .done();
     },
   },
   {
@@ -672,17 +1061,64 @@ export const MICROCONTROLLERS: Example[] = [
     ],
     supplyLabels: BOARD_SUPPLY,
     build: () =>
-      flags(
-        new Sketch("esp8266-blink-echo.mcusim").add("U1", "nodemcu", [400, 300], { text: ESP8266_ECHO_ELF }),
-        ["U1.TX", "U1.RX", "U1.D4"],
-        ["tx", "rx", "led"],
-        1,
-        20,
+      terminal(
+        flags(
+          new Sketch("esp8266-blink-echo.mcusim").add("U1", "nodemcu", [400, 300], {
+            text: ESP8266_ECHO_ELF,
+          }),
+          ["U1.TX", "U1.RX", "U1.D4"],
+          ["tx", "rx", "led"],
+          1,
+          20,
+        ),
+        [720, 280],
+        115200,
       )
         .probes("led")
-        .serial(115200, "tx", "rx")
         .settings({ window: 3 })
         .done(),
+  },
+  {
+    id: "esp32-tft-panel",
+    title: "ESP32 tests a feature phone's TFT panel",
+    description:
+      "A display test on the bare 14-pin 240x320 ST7789 panel of a feature phone, on 3-wire SPI: no DC line, each byte is sent as 9 bits (SDA D23, SCK D18 at 40 MHz, CS D19, RESET D21). The screen turns red, green, blue, white and black, then shows eight colour columns, a grid of 48 colours, lines and squares, and starts again.",
+    category: "Microcontrollers",
+    keywords:
+      "esp32 devkit tft st7789 14 pin fpc 3-wire sdi 9-bit spi mtk feature phone colour color display test",
+    level: "advanced",
+    tags: ["esp32", "tft", "spi"],
+    caption: [
+      "3-wire SPI at 40 MHz: every byte goes out as 9 bits, data or command first.",
+      "Whole-screen colours, columns, a colour grid, lines and squares, over and over.",
+    ],
+    supplyLabels: BOARD_SUPPLY,
+    build: () => {
+      const sketch = flags(
+        new Sketch("esp32-tft-panel.mcusim").add("U1", "esp32devkit", [300, 400], { text: ESP32_TFT_ELF }),
+        ["U1.3V3", "U1.D18", "U1.D19", "U1.D21", "U1.D23"],
+        ["3v3", "sck", "cs", "rst", "sda"],
+        1,
+        20,
+      ).add("TFT1", "tft", [600, 440], { model: "st7789-fpc" });
+      flags(
+        sketch,
+        ["GND", "CS", "SCK", "SDA", "RESET", "IOVCC", "VCI"].map((p) => `TFT1.${p}`),
+        ["0", "cs", "sck", "sda", "rst", "3v3", "3v3"],
+        1,
+      );
+      // The backlight: its three cathodes to ground, its anode through R1.
+      const [x, y] = sketch.pin("TFT1.LED+");
+      for (const k of [1, 2, 3]) sketch.wire([x + 20 * k, y], [x + 20 * k, y + 20]);
+      return sketch
+        .wire([x + 20, y + 20], [x + 40, y + 20])
+        .wire([x + 40, y + 20], [x + 60, y + 20])
+        .ground([x + 60, y + 20])
+        .add("R1", "resistor", [x, y + 120], { rot: 1, params: { ohms: 10 } })
+        .wire("TFT1.LED+", "R1.1")
+        .label("R1.2", "3v3", 1)
+        .done();
+    },
   },
   {
     id: "pic-pwm-filter",
@@ -740,14 +1176,14 @@ export const MICROCONTROLLERS: Example[] = [
         ["RB6/T1CKI", "d6"],
         ["RB7", "d7"],
       ];
-      const s = new Sketch("pic-lcd.mcusim")
+      const sketch = new Sketch("pic-lcd.mcusim")
         .add("V1", "dcVoltage", [20, 260], { params: { volts: 5 } })
         .add("U1", "picmid", [200, 260], { model: "PIC16F628A", text: PIC_LCD_HEX })
         .label("V1.1", "vcc")
         .ground("V1.2");
-      for (const [pin, net] of bus) s.label(`U1.${pin}`, net);
-      lcd16x2(s, "LCD1", [400, 140], "vcc");
-      return s.logic("rs", "e", "d4", "d5", "d6", "d7").done();
+      for (const [pin, net] of bus) sketch.label(`U1.${pin}`, net);
+      lcd16x2(sketch, "LCD1", [400, 140], "vcc");
+      return sketch.logic("rs", "e", "d4", "d5", "d6", "d7").done();
     },
   },
   {

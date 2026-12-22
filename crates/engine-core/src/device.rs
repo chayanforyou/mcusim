@@ -105,6 +105,33 @@ pub trait Device: std::fmt::Debug + Send {
         false
     }
 
+    /// What the device's currents depend on besides the present solution.
+    fn memory(&self) -> Memory {
+        Memory::Lasting
+    }
+
+    /// The nodes whose voltages the device senses or acts on.
+    fn coupled_nodes(&self) -> Vec<Node> {
+        self.terminals()
+    }
+
+    /// True if the device hardly loads what drives its nodes: a logic level
+    /// stays one. (A pin driver counts: whose it is, is checked apart.)
+    fn is_light_load(&self) -> bool {
+        false
+    }
+
+    /// True for an ideal source that holds its two terminals a constant
+    /// voltage apart.
+    fn is_constant_voltage(&self) -> bool {
+        false
+    }
+
+    /// True for a semiconductor, whose junctions conduct exponentially.
+    fn has_junctions(&self) -> bool {
+        false
+    }
+
     /// Set input `k` (of this device's `inputs`) to `value` at time `t`.
     /// Devices whose inputs depend on each other (a function generator
     /// keeping its phase) override this.
@@ -130,28 +157,41 @@ pub trait Device: std::fmt::Debug + Send {
     fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots);
 }
 
+/// How a device's past affects it (see [`Device::memory`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// Not at all: linear or piecewise linear, without charge or flux, with
+    /// inputs that change from outside only and a constant stimulus, if any.
+    None,
+    /// By charge or flux, but it is passive: between constant sources it
+    /// comes to rest, always at the same point.
+    Settles,
+    /// In any other way, or its stimulus changes with time.
+    Lasting,
+}
+
 /// An accepted solution, as [`Device::after_step`] sees it.
 pub struct Solution<'a> {
     /// Unknown vector.
-    pub x: &'a [f64],
+    pub unknowns: &'a [f64],
     /// Number of non-ground nodes (where the extra unknowns start).
     pub nodes: usize,
 }
 
 impl Solution<'_> {
     /// Voltage of `n`.
-    pub fn v(&self, n: Node) -> f64 {
-        n.0.map_or(0.0, |i| self.x[i])
+    pub fn voltage_at(&self, n: Node) -> f64 {
+        n.0.map_or(0.0, |i| self.unknowns[i])
     }
 
     /// Current of the device's `k`-th branch.
     pub fn branch(&self, at: Slots, k: usize) -> f64 {
-        self.x[self.nodes + at.branch + k]
+        self.unknowns[self.nodes + at.branch + k]
     }
 
     /// Voltage of the device's `k`-th internal node.
     pub fn internal(&self, at: Slots, k: usize) -> f64 {
-        self.x[self.nodes + at.internal + k]
+        self.unknowns[self.nodes + at.internal + k]
     }
 }
 
@@ -186,17 +226,21 @@ impl Resolver<'_> {
     }
 }
 
-/// Write access to the MNA matrix `A` and right-hand side `z` of `A x = z`.
+/// Write access to the MNA matrix and right-hand side of `matrix · x = rhs`.
 pub struct Stamper<'a> {
-    a: &'a mut Triplets,
-    z: &'a mut [f64],
+    matrix: &'a mut Triplets,
+    rhs: &'a mut [f64],
     node_count: usize,
 }
 
 impl<'a> Stamper<'a> {
     /// Wrap a system with `node_count` non-ground node unknowns.
-    pub fn new(a: &'a mut Triplets, z: &'a mut [f64], node_count: usize) -> Self {
-        Self { a, z, node_count }
+    pub fn new(matrix: &'a mut Triplets, rhs: &'a mut [f64], node_count: usize) -> Self {
+        Self {
+            matrix,
+            rhs,
+            node_count,
+        }
     }
 
     /// Row/column index of branch `b`.
@@ -212,19 +256,24 @@ impl<'a> Stamper<'a> {
     /// Add `v` to `A[r][c]` (ground rows/columns are dropped).
     pub fn add(&mut self, r: Option<usize>, c: Option<usize>, v: f64) {
         if let (Some(r), Some(c)) = (r, c) {
-            self.a.add(r, c, v);
+            self.matrix.add(r, c, v);
         }
     }
 
     /// Add `v` to `z[r]` (ground is dropped).
     pub fn add_rhs(&mut self, r: Option<usize>, v: f64) {
         if let Some(r) = r {
-            self.z[r] += v;
+            self.rhs[r] += v;
         }
     }
 
     /// Conductance `g` (siemens) between `a` and `b`.
     pub fn conductance(&mut self, a: Node, b: Node, g: f64) {
+        // Both ends on one node: the four entries cancel, but a huge one (a
+        // capacitor's C/h) would round the node's other conductances away.
+        if a == b {
+            return;
+        }
         self.add(a.0, a.0, g);
         self.add(b.0, b.0, g);
         self.add(a.0, b.0, -g);
@@ -233,6 +282,9 @@ impl<'a> Stamper<'a> {
 
     /// Constant current `i` flowing from `from` through the device into `to`.
     pub fn current(&mut self, from: Node, to: Node, i: f64) {
+        if from == to {
+            return;
+        }
         self.add_rhs(from.0, -i);
         self.add_rhs(to.0, i);
     }
@@ -252,10 +304,10 @@ impl<'a> Stamper<'a> {
     /// the control voltage `i0` was evaluated at).
     pub fn linear_current(&mut self, node: Node, i0: f64, terms: &[(Node, Node, f64, f64)]) {
         let mut rhs = -i0;
-        for &(p, n, g, v0) in terms {
-            self.add(node.0, p.0, g);
-            self.add(node.0, n.0, -g);
-            rhs += g * v0;
+        for &(p, n, conductance, v0) in terms {
+            self.add(node.0, p.0, conductance);
+            self.add(node.0, n.0, -conductance);
+            rhs += conductance * v0;
         }
         self.add_rhs(node.0, rhs);
     }
@@ -264,13 +316,16 @@ impl<'a> Stamper<'a> {
     /// linearised as `i ≈ i0 + Σ g·(V(node) − v0)` for each `(node, g, v0)`
     /// in `partials` (node voltages relative to ground).
     pub fn flow(&mut self, from: Node, to: Node, i0: f64, partials: &[(Node, f64, f64)]) {
-        let terms: Vec<_> = partials
-            .iter()
-            .map(|&(n, g, v0)| (n, Node::GROUND, g, v0))
-            .collect();
-        self.linear_current(from, i0, &terms);
-        let neg: Vec<_> = terms.iter().map(|&(p, n, g, v0)| (p, n, -g, v0)).collect();
-        self.linear_current(to, -i0, &neg);
+        // Runs for every nonlinear device in every iteration: no allocation.
+        for (end, sign) in [(from, 1.0), (to, -1.0)] {
+            let mut rhs = -sign * i0;
+            for &(n, g, v0) in partials {
+                let conductance = sign * g;
+                self.add(end.0, n.0, conductance);
+                rhs += conductance * v0;
+            }
+            self.add_rhs(end.0, rhs);
+        }
     }
 
     /// Ideal voltage `V(pos) - V(neg) = v` using branch `branch` as its current.
@@ -297,19 +352,19 @@ pub enum Integration {
     /// Backward Euler (first step and after breakpoints).
     BackwardEuler {
         /// Step size.
-        h: f64,
+        step_size: f64,
     },
     /// Trapezoidal rule.
     Trapezoidal {
         /// Step size.
-        h: f64,
+        step_size: f64,
     },
     /// Variable-step second-order Gear (BDF2).
     Gear2 {
         /// Step size.
-        h: f64,
+        step_size: f64,
         /// Previous step size.
-        h1: f64,
+        prev_step: f64,
     },
 }
 
@@ -319,11 +374,11 @@ pub struct States {
     /// Time point being solved (written by devices during stamping).
     pub now: Vec<f64>,
     /// `hist[0]` = last accepted point, `hist[1]` = the one before.
-    pub hist: [Vec<f64>; 2],
+    pub history: [Vec<f64>; 2],
     /// For each slot holding an integrated charge or flux (marked by
-    /// [`Ctx::ddt`]), the slot whose total it is part of in the transient's
+    /// [`Ctx::derivative`]), the slot whose total it is part of in the transient's
     /// truncation-error check: itself, or for a mutual flux the coupled
-    /// inductor's own flux (see [`Ctx::ddt_into`]).
+    /// inductor's own flux (see [`Ctx::derivative_into`]).
     pub integrated: Vec<Option<usize>>,
     /// Device inputs (see [`Device::input_count`]); kept across steps.
     pub inputs: Vec<f64>,
@@ -331,31 +386,31 @@ pub struct States {
 
 impl States {
     /// `n` zeroed slots.
-    pub fn new(n: usize) -> Self {
+    pub fn new(slots: usize) -> Self {
         Self {
-            now: vec![0.0; n],
-            hist: [vec![0.0; n], vec![0.0; n]],
-            integrated: vec![None; n],
+            now: vec![0.0; slots],
+            history: [vec![0.0; slots], vec![0.0; slots]],
+            integrated: vec![None; slots],
             inputs: Vec::new(),
         }
     }
 
     /// Promote `now` to accepted history.
     pub fn accept(&mut self) {
-        self.hist.swap(0, 1);
-        self.hist[0].clone_from(&self.now);
+        self.history.swap(0, 1);
+        self.history[0].clone_from(&self.now);
     }
 
     /// Restart `now` from the last accepted point (before a new step).
     pub fn restore(&mut self) {
-        self.now.clone_from(&self.hist[0]);
+        self.now.clone_from(&self.history[0]);
     }
 }
 
 /// Everything a device may read (and the state it may write) while stamping.
 pub struct Ctx<'a> {
     /// Current Newton iterate (unknown vector).
-    pub x: &'a [f64],
+    pub iterate: &'a [f64],
     /// Device state.
     pub states: &'a mut States,
     /// Analysis mode.
@@ -381,15 +436,15 @@ impl Ctx<'_> {
     /// Size of the time step being solved (`None` in DC).
     pub fn step(&self) -> Option<f64> {
         self.integration.map(|i| match i {
-            Integration::BackwardEuler { h }
-            | Integration::Trapezoidal { h }
-            | Integration::Gear2 { h, .. } => h,
+            Integration::BackwardEuler { step_size }
+            | Integration::Trapezoidal { step_size }
+            | Integration::Gear2 { step_size, .. } => step_size,
         })
     }
 
     /// Voltage of `n` in the current iterate.
-    pub fn v(&self, n: Node) -> f64 {
-        n.0.map_or(0.0, |i| self.x[i])
+    pub fn voltage_at(&self, n: Node) -> f64 {
+        n.0.map_or(0.0, |i| self.iterate[i])
     }
 
     /// Input `k` of the device whose blocks start at `at`.
@@ -400,33 +455,42 @@ impl Ctx<'_> {
     /// Record charge-like quantity `q` in `slot` (its time derivative goes in
     /// `slot + 1`) and return `(a0, dq/dt)`, where `dq/dt = a0 * q + hist`
     /// under the current integration formula. In DC both are zero.
-    pub fn ddt(&mut self, slot: usize, q: f64) -> (f64, f64) {
-        self.ddt_into(slot, q, slot)
+    pub fn derivative(&mut self, slot: usize, q: f64) -> (f64, f64) {
+        self.derivative_into(slot, q, slot)
     }
 
-    /// Like [`Self::ddt`] for a share `q` of the charge or flux in slot
+    /// Like [`Self::derivative`] for a share `q` of the charge or flux in slot
     /// `total`: the truncation-error check then sums the two, as SPICE does
     /// with an inductor's flux and the mutual fluxes coupled into it.
-    pub fn ddt_into(&mut self, slot: usize, q: f64, total: usize) -> (f64, f64) {
-        let (q1, dq1, q2) = {
-            let [h1, h2] = &self.states.hist;
+    pub fn derivative_into(&mut self, slot: usize, charge: f64, total: usize) -> (f64, f64) {
+        let (charge_before, rate_before, charge_earlier) = {
+            let [h1, h2] = &self.states.history;
             (h1[slot], h1[slot + 1], h2[slot])
         };
-        let (a0, hist) = match self.integration {
+        let (per_charge, hist) = match self.integration {
             None => (0.0, 0.0),
-            Some(Integration::BackwardEuler { h }) => (1.0 / h, -q1 / h),
-            Some(Integration::Trapezoidal { h }) => (2.0 / h, -2.0 / h * q1 - dq1),
-            Some(Integration::Gear2 { h, h1 }) => {
-                let a0 = (2.0 * h + h1) / (h * (h + h1));
-                let a1 = -(h + h1) / (h * h1);
-                let a2 = h / (h1 * (h + h1));
-                (a0, a1 * q1 + a2 * q2)
+            Some(Integration::BackwardEuler { step_size }) => {
+                (1.0 / step_size, -charge_before / step_size)
+            }
+            Some(Integration::Trapezoidal { step_size }) => (
+                2.0 / step_size,
+                -2.0 / step_size * charge_before - rate_before,
+            ),
+            Some(Integration::Gear2 {
+                step_size,
+                prev_step,
+            }) => {
+                let per_charge =
+                    (2.0 * step_size + prev_step) / (step_size * (step_size + prev_step));
+                let a1 = -(step_size + prev_step) / (step_size * prev_step);
+                let a2 = step_size / (prev_step * (step_size + prev_step));
+                (per_charge, a1 * charge_before + a2 * charge_earlier)
             }
         };
-        let dq = a0 * q + hist;
-        self.states.now[slot] = q;
-        self.states.now[slot + 1] = dq;
+        let rate = per_charge * charge + hist;
+        self.states.now[slot] = charge;
+        self.states.now[slot + 1] = rate;
         self.states.integrated[slot] = Some(total);
-        (a0, dq)
+        (per_charge, rate)
     }
 }

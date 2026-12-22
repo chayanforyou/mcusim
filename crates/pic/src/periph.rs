@@ -3,7 +3,7 @@
 
 use crate::core::{Pic, INTCON, OPTION, TMR0};
 use crate::device::{Device, Field};
-use crate::io::{pcfg, AnalogSel, Drive};
+use crate::io::{analog_config, AnalogSel, Drive};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -12,13 +12,13 @@ use std::sync::Arc;
 pub(crate) struct Regs {
     pub analog: AnalogSel,
     pub pcfg: Option<Field>,
-    pub ans: Option<Field>,
+    pub analog_select: Option<Field>,
     pub ansel: Option<u16>,
     pub anselh: Option<u16>,
     /// Pin index of AN0..AN13.
     pub an_pins: Vec<Option<usize>>,
     /// Comparator mode field and its input pins (CIN+/CIN-, or RA0–RA3).
-    pub cm: Option<Field>,
+    pub comparator_mode: Option<Field>,
     pub comp_pins: Vec<usize>,
     pub wpu: Option<u16>,
     pub wpu_port: Option<usize>,
@@ -41,9 +41,9 @@ pub(crate) struct Regs {
     pub tmr2if: Option<Field>,
     pub ccp: Vec<Ccp>,
     pub adcon0: Option<u16>,
-    pub go: Option<Field>,
+    pub adc_go: Option<Field>,
     pub adon: Option<Field>,
-    pub chs: Option<Field>,
+    pub adc_channel: Option<Field>,
     pub adfm: Option<Field>,
     pub adcs: Option<Field>,
     pub adcs2: Option<Field>,
@@ -77,9 +77,9 @@ pub(crate) struct Regs {
 /// A CCP module.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ccp {
-    pub con: u16,
-    pub rl: u16,
-    pub rh: u16,
+    pub control: u16,
+    pub reg_low: u16,
+    pub reg_high: u16,
     pub flag: Option<Field>,
     pub pin: Option<usize>,
     /// The compare special event also starts an A/D conversion.
@@ -122,7 +122,7 @@ struct Rx {
 #[derive(Clone, Debug)]
 pub(crate) struct Periph {
     /// Shared and immutable, so handlers can hold it while mutating the device.
-    pub r: Arc<Regs>,
+    pub regs: Arc<Regs>,
     hooked: Vec<bool>,
     /// Port pins in pin order: (port index, bit).
     pub pins: Vec<(usize, u8)>,
@@ -132,7 +132,7 @@ pub(crate) struct Periph {
     /// Pins a peripheral drives (USART TX, CCP outputs).
     pub overrides: Vec<Option<Drive>>,
     /// Level an outside circuit holds each pin at; `None` = not connected.
-    pub ext: Vec<Option<bool>>,
+    pub outside_levels: Vec<Option<bool>>,
     /// Pin voltages for the ADC.
     pub analog: Vec<f64>,
     /// Supply voltage.
@@ -226,9 +226,9 @@ impl Periph {
         let ccps: Vec<Ccp> = (1..=2)
             .filter_map(|k| {
                 Some(Ccp {
-                    con: reg(&format!("CCP{k}CON"))?,
-                    rl: reg(&format!("CCPR{k}L"))?,
-                    rh: reg(&format!("CCPR{k}H"))?,
+                    control: reg(&format!("CCP{k}CON"))?,
+                    reg_low: reg(&format!("CCPR{k}L"))?,
+                    reg_high: reg(&format!("CCPR{k}H"))?,
                     flag: f(&[&format!("CCP{k}IF")]),
                     pin: index(&format!("CCP{k}")).or_else(|| {
                         if k == 1 {
@@ -252,11 +252,11 @@ impl Periph {
         let r = Regs {
             analog,
             pcfg: f(&["PCFG"]),
-            ans: f(&["ANS"]),
+            analog_select: f(&["ANS"]),
             ansel: reg("ANSEL"),
             anselh: reg("ANSELH"),
             an_pins: (0..14).map(|k| index(&format!("AN{k}"))).collect(),
-            cm,
+            comparator_mode: cm,
             comp_pins,
             wpu,
             wpu_port,
@@ -278,9 +278,9 @@ impl Periph {
             tmr2if: f(&["TMR2IF"]),
             ccp,
             adcon0: reg("ADCON0"),
-            go: f(&["GO_nDONE", "GO"]),
+            adc_go: f(&["GO_nDONE", "GO"]),
             adon: f(&["ADON"]),
-            chs: f(&["CHS"]),
+            adc_channel: f(&["CHS"]),
             adfm: f(&["ADFM"]),
             adcs: f(&["ADCS"]),
             adcs2: f(&["ADCS2"]),
@@ -331,9 +331,9 @@ impl Periph {
             hook(a);
         }
         for c in &r.ccp {
-            hook(Some(c.con));
+            hook(Some(c.control));
         }
-        if let Some(c) = r.cm {
+        if let Some(c) = r.comparator_mode {
             hook(Some(c.addr));
         }
         if let Some(c) = r.pcfg {
@@ -347,11 +347,11 @@ impl Periph {
             latch: vec![0; dev.ports.len()],
             drives: vec![Drive::Float; n],
             overrides: vec![None; n],
-            ext: vec![None; n],
+            outside_levels: vec![None; n],
             analog: vec![0.0; n],
             vdd: 5.0,
             ccp: vec![CcpState::default(); r.ccp.len()],
-            r: Arc::new(r),
+            regs: Arc::new(r),
             pins,
             t0_pre: 0,
             t0_inhibit: 0,
@@ -388,7 +388,7 @@ impl Periph {
     /// Reset peripheral state (registers are reset by the core).
     pub(crate) fn reset(&mut self) {
         let keep = (
-            self.ext.clone(),
+            self.outside_levels.clone(),
             self.analog.clone(),
             self.vdd,
             std::mem::take(&mut self.serial),
@@ -408,7 +408,7 @@ impl Periph {
         self.tx = None;
         self.rx = None;
         self.rx_fifo.clear();
-        (self.ext, self.analog, self.vdd, self.serial) = keep;
+        (self.outside_levels, self.analog, self.vdd, self.serial) = keep;
     }
 
     /// Clear the prescaler when it is assigned to the watchdog (CLRWDT, SLEEP).
@@ -442,27 +442,27 @@ impl Pic {
     }
 
     fn port_index(&self, a: u16) -> Option<usize> {
-        self.dev.ports.iter().position(|p| p.port == a)
+        self.device.ports.iter().position(|p| p.port == a)
     }
 
     pub(crate) fn read_hook(&mut self, a: u16) -> u8 {
         if let Some(k) = self.port_index(a) {
             let v = self.read_port(k);
-            if Some(k) == self.p.r.ioc_port {
-                self.p.ioc_last = v;
-                self.p.ioc_mismatch = false;
+            if Some(k) == self.periph.regs.ioc_port {
+                self.periph.ioc_last = v;
+                self.periph.ioc_mismatch = false;
             }
             return v;
         }
-        if Some(a) == self.p.r.rcreg {
-            let v = self.p.rx_fifo.pop_front().unwrap_or(0);
+        if Some(a) == self.periph.regs.rcreg {
+            let v = self.periph.rx_fifo.pop_front().unwrap_or(0);
             let rx9d = v >> 8 & 1 == 1;
-            if let Some(rc) = self.p.r.rcsta {
+            if let Some(rc) = self.periph.regs.rcsta {
                 let r = &mut self.ram[usize::from(rc)];
                 *r = (*r & !1) | u8::from(rx9d);
             }
-            if self.p.rx_fifo.is_empty() {
-                let f = self.p.r.rcif;
+            if self.periph.rx_fifo.is_empty() {
+                let f = self.periph.regs.rcif;
                 self.set_field(f, false);
             }
             return v as u8;
@@ -473,38 +473,38 @@ impl Pic {
     pub(crate) fn write_hook(&mut self, a: u16, old: u8, new: u8, v: u8) {
         let i = usize::from(a);
         if let Some(k) = self.port_index(a) {
-            self.p.latch[k] = v;
-            if Some(k) == self.p.r.ioc_port {
+            self.periph.latch[k] = v;
+            if Some(k) == self.periph.regs.ioc_port {
                 // Writing the port also ends a change mismatch (it reads the pins).
-                self.p.ioc_last = self.read_port(k);
-                self.p.ioc_mismatch = false;
+                self.periph.ioc_last = self.read_port(k);
+                self.periph.ioc_mismatch = false;
             }
             self.update_pins_after_write();
             return;
         }
         self.ram[i] = new;
-        let r = Arc::clone(&self.p.r);
+        let r = Arc::clone(&self.periph.regs);
         if a == TMR0 {
-            self.p.t0_inhibit = T0_INHIBIT;
+            self.periph.t0_inhibit = T0_INHIBIT;
             if self.ram[usize::from(OPTION)] & 0x08 == 0 {
-                self.p.t0_pre = 0;
+                self.periph.t0_pre = 0;
             }
         } else if Some(a) == r.tmr1l || Some(a) == r.tmr1h {
-            self.p.t1_pre = 0;
+            self.periph.t1_pre = 0;
         } else if Some(a) == r.t1con {
-            self.p.t1_skip = true;
+            self.periph.t1_skip = true;
         } else if Some(a) == r.t2con || Some(a) == r.tmr2 {
-            self.p.t2_pre = 0;
-            self.p.t2_post = 0;
+            self.periph.t2_pre = 0;
+            self.periph.t2_post = 0;
         } else if Some(a) == r.adcon0 {
-            let go = r.go.map_or(0, |f| 1 << f.bit);
+            let go = r.adc_go.map_or(0, |f| 1 << f.bit);
             if new & go != 0 && old & go == 0 && self.field_val(r.adon) == 1 {
                 self.adc_start();
             } else if new & go == 0 {
-                self.p.adc = None;
+                self.periph.adc = None;
             }
         } else if Some(a) == r.eecon2 {
-            self.p.ee_seq = match (v, self.p.ee_seq) {
+            self.periph.ee_seq = match (v, self.periph.ee_seq) {
                 (0x55, _) => 1,
                 (0xAA, 1) => 2,
                 _ => 0,
@@ -513,17 +513,17 @@ impl Pic {
             self.eecon1_written(a, old, new);
         } else if Some(a) == r.txreg {
             let tx9d = u16::from(self.reg(r.txsta) & 1);
-            self.p.txbuf = Some(u16::from(v) | tx9d << 8);
+            self.periph.txbuf = Some(u16::from(v) | tx9d << 8);
             let f = r.txif;
             self.set_field(f, false);
         } else if Some(a) == r.rcsta {
             // Clearing CREN clears an overrun.
             if new & 0x10 == 0 {
                 self.ram[i] &= !0x02;
-                self.p.rx = None;
+                self.periph.rx = None;
             }
         }
-        if let Some(k) = r.ccp.iter().position(|c| c.con == a) {
+        if let Some(k) = r.ccp.iter().position(|c| c.control == a) {
             self.ccp_mode_written(k, old, new);
         }
         self.update_pins_after_write();
@@ -556,13 +556,13 @@ impl Pic {
     /// pending, and TMR1 not counting an external clock (see `skip_idle_sleep`).
     pub(crate) fn sleep_idle(&self) -> bool {
         let t1_external = self
-            .p
-            .r
+            .periph
+            .regs
             .t1con
             .is_some_and(|a| self.ram[usize::from(a)] & 0x03 == 0x03);
-        self.p.adc.is_none()
-            && self.p.ee_write.is_none()
-            && self.p.ccp.iter().all(|c| c.fall.is_none())
+        self.periph.adc.is_none()
+            && self.periph.ee_write.is_none()
+            && self.periph.ccp.iter().all(|c| c.fall.is_none())
             && !t1_external
     }
 
@@ -572,28 +572,28 @@ impl Pic {
             true
         } else {
             // T0CKI: rising edge, or falling with T0SE.
-            let lvl = self.p.r.t0cki.is_some_and(|k| self.level(k));
+            let lvl = self.periph.regs.t0cki.is_some_and(|k| self.level(k));
             let edge = if opt & 0x10 == 0 {
-                lvl && !self.p.t0_last
+                lvl && !self.periph.t0_last
             } else {
-                !lvl && self.p.t0_last
+                !lvl && self.periph.t0_last
             };
-            self.p.t0_last = lvl;
+            self.periph.t0_last = lvl;
             edge
         };
-        if self.p.t0_inhibit > 0 {
-            self.p.t0_inhibit -= 1;
+        if self.periph.t0_inhibit > 0 {
+            self.periph.t0_inhibit -= 1;
             return;
         }
         if !tick {
             return;
         }
         if opt & 0x08 == 0 {
-            self.p.t0_pre += 1;
-            if self.p.t0_pre < 2 << (opt & 7) {
+            self.periph.t0_pre += 1;
+            if self.periph.t0_pre < 2 << (opt & 7) {
                 return;
             }
-            self.p.t0_pre = 0;
+            self.periph.t0_pre = 0;
         }
         let v = self.ram[usize::from(TMR0)].wrapping_add(1);
         self.ram[usize::from(TMR0)] = v;
@@ -603,54 +603,54 @@ impl Pic {
     }
 
     fn tmr1_cycle(&mut self, sleeping: bool) {
-        let r = &self.p.r;
-        let (Some(con), Some(lo), Some(hi)) = (r.t1con, r.tmr1l, r.tmr1h) else {
+        let regs = &self.periph.regs;
+        let (Some(con), Some(lo), Some(hi)) = (regs.t1con, regs.tmr1l, regs.tmr1h) else {
             return;
         };
-        let c = self.ram[usize::from(con)];
-        if c & 1 == 0 || std::mem::take(&mut self.p.t1_skip) {
+        let control = self.ram[usize::from(con)];
+        if control & 1 == 0 || std::mem::take(&mut self.periph.t1_skip) {
             return;
         }
-        let external = c & 0x02 != 0;
+        let external = control & 0x02 != 0;
         if sleeping && !external {
             return;
         }
         let tick = if external {
-            let lvl = r.t1cki.is_some_and(|k| self.level(k));
-            let edge = lvl && !self.p.t1_last;
-            self.p.t1_last = lvl;
+            let clock_level = regs.t1cki.is_some_and(|k| self.level(k));
+            let edge = clock_level && !self.periph.t1_last;
+            self.periph.t1_last = clock_level;
             edge
         } else {
             true
         };
         // Gate: counts while T1G is low (high with T1GINV).
-        if self.field_val(r.tmr1ge) == 1 {
-            let g = r.t1g.is_some_and(|k| self.level(k));
-            if g != (self.field_val(r.t1ginv) == 1) {
+        if self.field_val(regs.tmr1ge) == 1 {
+            let gate_level = regs.t1g.is_some_and(|k| self.level(k));
+            if gate_level != (self.field_val(regs.t1ginv) == 1) {
                 return;
             }
         }
         if !tick {
             return;
         }
-        self.p.t1_pre += 1;
-        if self.p.t1_pre < 1 << (c >> 4 & 3) {
+        self.periph.t1_pre += 1;
+        if self.periph.t1_pre < 1 << (control >> 4 & 3) {
             return;
         }
-        self.p.t1_pre = 0;
+        self.periph.t1_pre = 0;
         let v = (u16::from(self.ram[usize::from(hi)]) << 8 | u16::from(self.ram[usize::from(lo)]))
             .wrapping_add(1);
         self.ram[usize::from(lo)] = v as u8;
         self.ram[usize::from(hi)] = (v >> 8) as u8;
         if v == 0 {
-            let f = self.p.r.tmr1if;
-            self.set_field(f, true);
+            let flag = self.periph.regs.tmr1if;
+            self.set_field(flag, true);
         }
         self.ccp_compare(v);
     }
 
     fn tmr2_cycle(&mut self, t: u64) {
-        let r = &self.p.r;
+        let r = &self.periph.regs;
         let (Some(con), Some(tmr), Some(pr)) = (r.t2con, r.tmr2, r.pr2) else {
             return;
         };
@@ -659,17 +659,17 @@ impl Pic {
             return;
         }
         let ps = [1, 4, 16, 16][usize::from(c & 3)];
-        self.p.t2_pre += 1;
-        if self.p.t2_pre < ps {
+        self.periph.t2_pre += 1;
+        if self.periph.t2_pre < ps {
             return;
         }
-        self.p.t2_pre = 0;
+        self.periph.t2_pre = 0;
         if self.ram[usize::from(tmr)] == self.ram[usize::from(pr)] {
             self.ram[usize::from(tmr)] = 0;
-            self.p.t2_post += 1;
-            if self.p.t2_post > u32::from(c >> 3 & 0xF) {
-                self.p.t2_post = 0;
-                let f = self.p.r.tmr2if;
+            self.periph.t2_post += 1;
+            if self.periph.t2_post > u32::from(c >> 3 & 0xF) {
+                self.periph.t2_post = 0;
+                let f = self.periph.regs.tmr2if;
                 self.set_field(f, true);
             }
             self.pwm_period(t + 4, ps);
@@ -680,39 +680,39 @@ impl Pic {
 
     /// A PWM period starts at oscillator period `t` (TMR2 reset).
     fn pwm_period(&mut self, t: u64, ps: u32) {
-        let period = 4 * (u64::from(self.reg(self.p.r.pr2)) + 1);
-        for k in 0..self.p.r.ccp.len() {
-            let c = self.p.r.ccp[k];
-            let con = self.ram[usize::from(c.con)];
+        let period = 4 * (u64::from(self.reg(self.periph.regs.pr2)) + 1);
+        for k in 0..self.periph.regs.ccp.len() {
+            let c = self.periph.regs.ccp[k];
+            let con = self.ram[usize::from(c.control)];
             if con & 0x0C != 0x0C {
                 continue;
             }
             // Duty latched: CCPRxH ← CCPRxL.
-            let rl = self.ram[usize::from(c.rl)];
-            self.ram[usize::from(c.rh)] = rl;
+            let rl = self.ram[usize::from(c.reg_low)];
+            self.ram[usize::from(c.reg_high)] = rl;
             let duty = u64::from(rl) << 2 | u64::from(con >> 4 & 3);
             let Some(pin) = c.pin else { continue };
             let on = duty > 0;
             self.set_override_at(pin, Some(if on { Drive::High } else { Drive::Low }), t);
-            self.p.ccp[k].fall = (on && duty < period).then_some(t + duty * u64::from(ps));
+            self.periph.ccp[k].fall = (on && duty < period).then_some(t + duty * u64::from(ps));
         }
     }
 
     fn ccp_cycle(&mut self, t: u64) {
-        for k in 0..self.p.r.ccp.len() {
-            let c = self.p.r.ccp[k];
-            let mode = self.ram[usize::from(c.con)] & 0x0F;
+        for k in 0..self.periph.regs.ccp.len() {
+            let c = self.periph.regs.ccp[k];
+            let mode = self.ram[usize::from(c.control)] & 0x0F;
             if mode >= 0x0C {
-                if let (Some(fall), Some(pin)) = (self.p.ccp[k].fall, c.pin) {
+                if let (Some(fall), Some(pin)) = (self.periph.ccp[k].fall, c.pin) {
                     if fall < t + 4 {
-                        self.p.ccp[k].fall = None;
+                        self.periph.ccp[k].fall = None;
                         self.set_override_at(pin, Some(Drive::Low), fall.max(t));
                     }
                 }
             } else if (4..=7).contains(&mode) {
                 let Some(pin) = c.pin else { continue };
                 let lvl = self.level(pin);
-                let s = &mut self.p.ccp[k];
+                let s = &mut self.periph.ccp[k];
                 let edge = match mode {
                     4 => s.last && !lvl,
                     _ => !s.last && lvl,
@@ -731,9 +731,12 @@ impl Pic {
                     continue;
                 }
                 s.edges = 0;
-                let (lo, hi) = (self.reg(self.p.r.tmr1l), self.reg(self.p.r.tmr1h));
-                self.ram[usize::from(c.rl)] = lo;
-                self.ram[usize::from(c.rh)] = hi;
+                let (lo, hi) = (
+                    self.reg(self.periph.regs.tmr1l),
+                    self.reg(self.periph.regs.tmr1h),
+                );
+                self.ram[usize::from(c.reg_low)] = lo;
+                self.ram[usize::from(c.reg_high)] = hi;
                 self.set_field(c.flag, true);
             }
         }
@@ -741,14 +744,14 @@ impl Pic {
 
     /// Compare modes: TMR1 reached `v`.
     fn ccp_compare(&mut self, v: u16) {
-        for k in 0..self.p.r.ccp.len() {
-            let c = self.p.r.ccp[k];
-            let mode = self.ram[usize::from(c.con)] & 0x0F;
+        for k in 0..self.periph.regs.ccp.len() {
+            let c = self.periph.regs.ccp[k];
+            let mode = self.ram[usize::from(c.control)] & 0x0F;
             if !(8..=0x0B).contains(&mode) {
                 continue;
             }
-            let ccpr = u16::from(self.ram[usize::from(c.rh)]) << 8
-                | u16::from(self.ram[usize::from(c.rl)]);
+            let ccpr = u16::from(self.ram[usize::from(c.reg_high)]) << 8
+                | u16::from(self.ram[usize::from(c.reg_low)]);
             if ccpr != v {
                 continue;
             }
@@ -756,18 +759,18 @@ impl Pic {
             match mode {
                 8 | 9 => {
                     if let Some(pin) = c.pin {
-                        self.p.ccp[k].out = Some(mode == 8);
+                        self.periph.ccp[k].out = Some(mode == 8);
                         let d = if mode == 8 { Drive::High } else { Drive::Low };
                         self.set_override_at(pin, Some(d), self.cycle * 4 + 4);
                     }
                 }
                 0x0B => {
-                    if let (Some(lo), Some(hi)) = (self.p.r.tmr1l, self.p.r.tmr1h) {
+                    if let (Some(lo), Some(hi)) = (self.periph.regs.tmr1l, self.periph.regs.tmr1h) {
                         self.ram[usize::from(lo)] = 0;
                         self.ram[usize::from(hi)] = 0;
                     }
-                    if c.starts_adc && self.field_val(self.p.r.adon) == 1 {
-                        let go = self.p.r.go;
+                    if c.starts_adc && self.field_val(self.periph.regs.adon) == 1 {
+                        let go = self.periph.regs.adc_go;
                         self.set_field(go, true);
                         self.adc_start();
                     }
@@ -778,15 +781,15 @@ impl Pic {
     }
 
     fn ccp_mode_written(&mut self, k: usize, old: u8, new: u8) {
-        let c = self.p.r.ccp[k];
+        let c = self.periph.regs.ccp[k];
         let Some(pin) = c.pin else { return };
         if old & 0x0F == new & 0x0F {
             return;
         }
         let mode = new & 0x0F;
-        self.p.ccp[k] = CcpState::default();
-        let (port, bit) = self.p.pins[pin];
-        let output = self.ram[usize::from(self.dev.ports[port].tris)] >> bit & 1 == 0;
+        self.periph.ccp[k] = CcpState::default();
+        let (port, bit) = self.periph.pins[pin];
+        let output = self.ram[usize::from(self.device.ports[port].tris)] >> bit & 1 == 0;
         let d = match mode {
             // Compare: the pin starts at the opposite of what the match drives.
             8 => Some(Drive::Low),
@@ -800,9 +803,9 @@ impl Pic {
 
     fn set_override_at(&mut self, pin: usize, d: Option<Drive>, t: u64) {
         // A peripheral drives its pin only while TRIS makes it an output.
-        let (port, bit) = self.p.pins[pin];
-        let output = self.ram[usize::from(self.dev.ports[port].tris)] >> bit & 1 == 0;
-        self.p.overrides[pin] = d.filter(|_| output);
+        let (port, bit) = self.periph.pins[pin];
+        let output = self.ram[usize::from(self.device.ports[port].tris)] >> bit & 1 == 0;
+        self.periph.overrides[pin] = d.filter(|_| output);
         self.update_pins_at(t);
     }
 
@@ -810,7 +813,7 @@ impl Pic {
 
     /// TAD in oscillator periods, or `None` for the internal RC clock.
     fn tad(&self) -> Option<u64> {
-        let r = &self.p.r;
+        let r = &self.periph.regs;
         let cs = self.field_val(r.adcs);
         let width = r.adcs.map_or(0, |f| f.width);
         let code = if width >= 3 {
@@ -830,16 +833,16 @@ impl Pic {
     }
 
     fn adc_start(&mut self) {
-        let r = Arc::clone(&self.p.r);
-        let ch = usize::from(self.field_val(r.chs));
+        let r = Arc::clone(&self.periph.regs);
+        let ch = usize::from(self.field_val(r.adc_channel));
         let vin = r
             .an_pins
             .get(ch)
             .copied()
             .flatten()
-            .map_or(0.0, |k| self.p.analog[k]);
-        let pin_v = |k: Option<usize>| k.map_or(0.0, |k| self.p.analog[k]);
-        let (mut hi, mut lo) = (self.p.vdd, 0.0);
+            .map_or(0.0, |k| self.periph.analog[k]);
+        let pin_v = |k: Option<usize>| k.map_or(0.0, |k| self.periph.analog[k]);
+        let (mut hi, mut lo) = (self.periph.vdd, 0.0);
         match r.analog {
             AnalogSel::Pcfg => {
                 let mode = self.field_val(r.pcfg);
@@ -848,7 +851,7 @@ impl Pic {
                 } else {
                     mode
                 };
-                let (_, vp, vn) = pcfg(mode);
+                let (_, vp, vn) = analog_config(mode);
                 if vp {
                     hi = pin_v(r.an_pins[3]);
                 }
@@ -880,7 +883,7 @@ impl Pic {
             Some(tad) => (n * tad).div_ceil(4),
             None => (n as f64 * self.params.adc_frc * self.fcy()).ceil() as u64,
         };
-        self.p.adc = Some((self.cycle + cycles, code));
+        self.periph.adc = Some((self.cycle + cycles, code));
         if self.stop_on_sample {
             self.sample_hit = true;
         }
@@ -888,25 +891,25 @@ impl Pic {
 
     /// Re-take the pending conversion's sample (after the caller updated the analog inputs).
     pub fn resample(&mut self) {
-        if let Some((done, _)) = self.p.adc {
+        if let Some((done, _)) = self.periph.adc {
             self.adc_start();
             self.sample_hit = false;
-            if let Some(a) = self.p.adc.as_mut() {
+            if let Some(a) = self.periph.adc.as_mut() {
                 a.0 = done;
             }
         }
     }
 
     fn adc_cycle(&mut self) {
-        let Some((done, code)) = self.p.adc else {
+        let Some((done, code)) = self.periph.adc else {
             return;
         };
         // GO clears and the result lands in cycle `done` (as the MPLAB simulator stamps it).
         if self.cycle < done {
             return;
         }
-        self.p.adc = None;
-        let r = Arc::clone(&self.p.r);
+        self.periph.adc = None;
+        let r = Arc::clone(&self.periph.regs);
         if let Some(lo) = r.adresl {
             let (h, l) = if self.field_val(r.adfm) == 1 {
                 ((code >> 8) as u8, code as u8)
@@ -920,21 +923,21 @@ impl Pic {
         } else if let Some(hi) = r.adresh {
             self.ram[usize::from(hi)] = code as u8;
         }
-        self.set_field(r.go, false);
+        self.set_field(r.adc_go, false);
         self.set_field(r.adif, true);
     }
 
     // ---------------------------------------------------------------- EEPROM
 
     fn eecon1_written(&mut self, a: u16, old: u8, new: u8) {
-        let r = Arc::clone(&self.p.r);
+        let r = Arc::clone(&self.periph.regs);
         let i = usize::from(a);
         let pm = Some(a) == r.pmcon1 || new & 0x80 != 0 && r.eedath.is_some();
         // RD: read at once, RD clears.
         if new & 0x01 != 0 && old & 0x01 == 0 {
             if pm {
                 let (adr, adrh, dat, dath) = if Some(a) == r.pmcon1 {
-                    let d = &self.dev;
+                    let d = &self.device;
                     (
                         d.sfr("PMADRL"),
                         d.sfr("PMADRH"),
@@ -960,7 +963,7 @@ impl Pic {
         }
         // WR: only right after the 55h/AAh sequence and with WREN.
         if new & 0x02 != 0 && old & 0x02 == 0 {
-            let unlocked = self.p.ee_seq == 2 && new & 0x04 != 0;
+            let unlocked = self.periph.ee_seq == 2 && new & 0x04 != 0;
             if !unlocked || pm || self.eeprom.is_empty() {
                 if pm && unlocked {
                     self.warn("program memory writes are not modelled".into());
@@ -970,25 +973,25 @@ impl Pic {
                 let addr = usize::from(self.reg(r.eeadr)) % self.eeprom.len();
                 let data = self.reg(r.eedata);
                 let cycles = (self.params.eeprom_write * self.fcy()).round().max(1.0) as u64;
-                self.p.ee_write = Some((self.cycle + cycles, addr, data));
+                self.periph.ee_write = Some((self.cycle + cycles, addr, data));
             }
         }
-        self.p.ee_seq = 0;
+        self.periph.ee_seq = 0;
     }
 
     fn eeprom_cycle(&mut self) {
-        let Some((done, addr, data)) = self.p.ee_write else {
+        let Some((done, addr, data)) = self.periph.ee_write else {
             return;
         };
         if self.cycle + 1 < done {
             return;
         }
-        self.p.ee_write = None;
+        self.periph.ee_write = None;
         self.eeprom[addr] = data;
-        if let Some(c) = self.p.r.eecon1 {
+        if let Some(c) = self.periph.regs.eecon1 {
             self.ram[usize::from(c)] &= !0x02;
         }
-        let f = self.p.r.eeif;
+        let f = self.periph.regs.eeif;
         self.set_field(f, true);
     }
 
@@ -996,7 +999,7 @@ impl Pic {
 
     /// Bit time in oscillator periods.
     fn baud_tosc(&self) -> u64 {
-        let r = &self.p.r;
+        let r = &self.periph.regs;
         let brgh = self.reg(r.txsta) & 0x04 != 0;
         let brg16 = self.reg(r.baudctl) & 0x08 != 0;
         let n = u64::from(self.reg(r.spbrg))
@@ -1015,7 +1018,7 @@ impl Pic {
 
     fn usart_cycle(&mut self, t: u64) {
         let (txsta, rcsta, tx_pin, txif) = {
-            let r = &self.p.r;
+            let r = &self.periph.regs;
             (r.txsta, r.rcsta, r.tx_pin, r.txif)
         };
         let (Some(txsta), Some(rcsta)) = (txsta, rcsta) else {
@@ -1031,8 +1034,8 @@ impl Pic {
             } else {
                 None
             };
-            if self.p.overrides[pin].is_some() != want.is_some() && want.is_none() {
-                self.p.overrides[pin] = None;
+            if self.periph.overrides[pin].is_some() != want.is_some() && want.is_none() {
+                self.periph.overrides[pin] = None;
                 self.update_pins_at(t);
             }
             if spen && txen {
@@ -1040,7 +1043,7 @@ impl Pic {
             }
         }
         if spen && txen {
-            self.set_field(txif, self.p.txbuf.is_none());
+            self.set_field(txif, self.periph.txbuf.is_none());
         }
         if spen && rs & 0x10 != 0 {
             self.rx_cycle(t, rs);
@@ -1048,7 +1051,7 @@ impl Pic {
     }
 
     fn tx_level(&self, t: u64) -> Drive {
-        match &self.p.tx {
+        match &self.periph.tx {
             Some(tx) if t >= tx.start => {
                 let k = ((t - tx.start) / tx.bit).min(u64::from(tx.count) - 1);
                 if tx.bits >> k & 1 == 1 {
@@ -1062,25 +1065,25 @@ impl Pic {
     }
 
     fn tx_cycle(&mut self, t: u64, pin: usize, ts: u8) {
-        if self.p.tx.is_none() {
-            if let Some(b) = self.p.txbuf.take() {
+        if self.periph.tx.is_none() {
+            if let Some(b) = self.periph.txbuf.take() {
                 let nine = ts & 0x40 != 0;
                 let data = if nine { b & 0x1FF } else { b & 0xFF };
                 let n = if nine { 9 } else { 8 };
-                self.p.tx = Some(Tx {
+                self.periph.tx = Some(Tx {
                     bits: data << 1 | 1 << (n + 1),
                     count: n + 2,
                     start: t + 4,
                     bit: self.baud_tosc(),
                     byte: data as u8,
                 });
-                if let Some(a) = self.p.r.txsta {
+                if let Some(a) = self.periph.regs.txsta {
                     self.ram[usize::from(a)] &= !0x02; // TRMT
                 }
             }
         }
         // Emit every bit edge that falls in this cycle.
-        if let Some(tx) = self.p.tx.clone() {
+        if let Some(tx) = self.periph.tx.clone() {
             let end = tx.start + tx.bit * u64::from(tx.count);
             for k in 0..tx.count {
                 let at = tx.start + tx.bit * u64::from(k);
@@ -1090,41 +1093,41 @@ impl Pic {
                     } else {
                         Drive::Low
                     };
-                    self.p.overrides[pin] = Some(d);
+                    self.periph.overrides[pin] = Some(d);
                     self.update_pins_at(at);
                 }
             }
             if end <= t + 4 {
-                self.p.tx = None;
-                self.p.serial.push((self.cycle, tx.byte));
-                if let Some(a) = self.p.r.txsta {
+                self.periph.tx = None;
+                self.periph.serial.push((self.cycle, tx.byte));
+                if let Some(a) = self.periph.regs.txsta {
                     self.ram[usize::from(a)] |= 0x02;
                 }
             }
-        } else if self.p.overrides[pin] != Some(Drive::High) {
-            self.p.overrides[pin] = Some(Drive::High);
+        } else if self.periph.overrides[pin] != Some(Drive::High) {
+            self.periph.overrides[pin] = Some(Drive::High);
             self.update_pins_at(t);
         }
     }
 
     /// Level of the RX line at oscillator period `t`.
     fn rx_level(&mut self, t: u64) -> bool {
-        let Some(pin) = self.p.r.rx_pin else {
+        let Some(pin) = self.periph.regs.rx_pin else {
             return true;
         };
-        if self.p.ext[pin].is_some() {
+        if self.periph.outside_levels[pin].is_some() {
             return self.level(pin);
         }
         // Not connected: the serial monitor's bytes.
         let bit = self.baud_tosc();
-        while let Some(&(start, _)) = self.p.rx_inject.front() {
+        while let Some(&(start, _)) = self.periph.rx_inject.front() {
             if t >= start + 10 * bit {
-                self.p.rx_inject.pop_front();
+                self.periph.rx_inject.pop_front();
             } else {
                 break;
             }
         }
-        match self.p.rx_inject.front() {
+        match self.periph.rx_inject.front() {
             Some(&(start, b)) if t >= start => {
                 let k = (t - start) / bit;
                 match k {
@@ -1138,11 +1141,11 @@ impl Pic {
     }
 
     fn rx_cycle(&mut self, t: u64, rs: u8) {
-        let lvl = self.rx_level(t);
-        if self.p.rx.is_none() {
-            if !lvl {
+        let level = self.rx_level(t);
+        if self.periph.rx.is_none() {
+            if !level {
                 let nine = rs & 0x40 != 0;
-                self.p.rx = Some(Rx {
+                self.periph.rx = Some(Rx {
                     start: t,
                     bit: self.baud_tosc(),
                     data: 0,
@@ -1152,7 +1155,7 @@ impl Pic {
             }
             return;
         }
-        let rx = self.p.rx.as_mut().unwrap();
+        let rx = self.periph.rx.as_mut().unwrap();
         let at = rx.start + rx.bit * u64::from(rx.next) + rx.bit / 2;
         if t < at {
             return;
@@ -1160,31 +1163,33 @@ impl Pic {
         let k = rx.next;
         rx.next += 1;
         if k == 0 {
-            if lvl {
-                self.p.rx = None; // false start
+            if level {
+                self.periph.rx = None; // false start
             }
             return;
         }
         if k + 1 < rx.count {
-            rx.data |= u16::from(lvl) << (k - 1);
+            rx.data |= u16::from(level) << (k - 1);
             return;
         }
         // Stop bit.
         let data = rx.data;
-        self.p.rx = None;
-        let Some(rc) = self.p.r.rcsta else { return };
+        self.periph.rx = None;
+        let Some(rc) = self.periph.regs.rcsta else {
+            return;
+        };
         let r = &mut self.ram[usize::from(rc)];
-        if lvl {
+        if level {
             *r &= !0x04;
         } else {
             *r |= 0x04;
         }
-        if self.p.rx_fifo.len() >= 2 {
+        if self.periph.rx_fifo.len() >= 2 {
             *r |= 0x02;
         } else {
-            self.p.rx_fifo.push_back(data);
-            let f = self.p.r.rcif;
-            self.set_field(f, true);
+            self.periph.rx_fifo.push_back(data);
+            let flag = self.periph.regs.rcif;
+            self.set_field(flag, true);
         }
     }
 
@@ -1192,54 +1197,58 @@ impl Pic {
     pub fn send_serial(&mut self, bytes: &[u8]) {
         let bit = self.baud_tosc();
         let mut at = self
-            .p
+            .periph
             .rx_inject
             .back()
             .map_or(self.cycle * 4, |&(s, _)| s + 10 * bit)
             .max(self.cycle * 4);
         for &b in bytes {
-            self.p.rx_inject.push_back((at, b));
+            self.periph.rx_inject.push_back((at, b));
             at += 10 * bit;
         }
     }
 
     /// Bytes the USART sent: (cycle the frame ended, byte).
     pub fn serial_log(&self) -> &[(u64, u8)] {
-        &self.p.serial
+        &self.periph.serial
     }
 
     /// Forget logged bytes sent before `cycle`.
     pub fn forget_serial(&mut self, cycle: u64) {
-        self.p.serial.retain(|&(c, _)| c >= cycle);
+        self.periph.serial.retain(|&(c, _)| c >= cycle);
     }
 
     // ---------------------------------------------------------------- INT, change
 
     fn change_cycle(&mut self) {
         // INT pin edge (INTEDG = OPTION bit 6: rising).
-        if let Some(k) = self.p.r.int_pin {
+        if let Some(k) = self.periph.regs.int_pin {
             let lvl = self.level(k);
             let rising = self.ram[usize::from(OPTION)] & 0x40 != 0;
-            if lvl != self.p.int_last && lvl == rising {
+            if lvl != self.periph.int_last && lvl == rising {
                 self.ram[usize::from(INTCON)] |= 0x02;
             }
-            self.p.int_last = lvl;
+            self.periph.int_last = lvl;
         }
         // Change on the port's enabled input pins vs the last read.
-        if let Some(port) = self.p.r.ioc_port {
-            let mask = self.p.r.ioc.map_or(0xF0, |a| self.ram[usize::from(a)]);
-            let tris = self.ram[usize::from(self.dev.ports[port].tris)];
+        if let Some(port) = self.periph.regs.ioc_port {
+            let mask = self
+                .periph
+                .regs
+                .ioc
+                .map_or(0xF0, |a| self.ram[usize::from(a)]);
+            let tris = self.ram[usize::from(self.device.ports[port].tris)];
             let m = mask & tris;
             if m != 0 {
-                let now = match self.p.ioc_now {
+                let now = match self.periph.ioc_now {
                     Some(v) => v,
-                    None => *self.p.ioc_now.insert(self.read_port(port)),
+                    None => *self.periph.ioc_now.insert(self.read_port(port)),
                 };
-                if (now ^ self.p.ioc_last) & m != 0 {
-                    self.p.ioc_mismatch = true;
+                if (now ^ self.periph.ioc_last) & m != 0 {
+                    self.periph.ioc_mismatch = true;
                 }
             }
-            if self.p.ioc_mismatch {
+            if self.periph.ioc_mismatch {
                 self.ram[usize::from(INTCON)] |= 0x01;
             }
         }

@@ -77,7 +77,7 @@ scope.onmessage = async (e) => {
         const run = req.run;
         const runner = new RealtimeRunner(
           session,
-          { speed: req.speed, probes: req.probes },
+          { speed: req.speed, ...req.watched },
           (chunk) => scope.postMessage({ type: "liveChunk", run, ...chunk }, [chunk.rows.buffer]),
           (message) => scope.postMessage({ type: "liveError", run, message }),
           clock,
@@ -95,8 +95,8 @@ scope.onmessage = async (e) => {
       case "liveSpeed":
         live?.runner.setSpeed(req.speed);
         return reply({ id: req.id, type: "ok" });
-      case "liveProbes":
-        live?.runner.setProbes(req.probes);
+      case "liveWatch":
+        live?.runner.watch(req.watched.probes, req.watched.nets);
         return reply({ id: req.id, type: "ok" });
       case "liveInput":
         live?.session.setInput(req.element, req.index, req.value);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EXAMPLES } from "@/examples";
 import { PARTS } from "@/parts/registry";
 import { DIVIDER } from "./fixtures";
-import { add, eq, onSegmentInterior, type Pt } from "./geometry";
+import { addPoints, samePoint, onSegmentInterior, type Pt } from "./geometry";
 import { onlyPart, type Schematic } from "./model";
 import { connectivity, pinPositions } from "./netlist";
 import { apply } from "./ops";
@@ -31,11 +31,13 @@ function lands(s: Schematic, id: string, delta: Pt): boolean {
   const net = (p: Pt) => netAt.get(`${p[0]},${p[1]}`);
   const others = s.parts.filter((p) => p.id !== id).flatMap(pinPositions);
   return pinPositions(s.parts.find((p) => p.id === id)!).some((q) => {
-    const to = add(q, delta);
+    const to = addPoints(q, delta);
     return (
-      others.some((o) => eq(o, to)) ||
+      others.some((o) => samePoint(o, to)) ||
       s.wires.some(
-        (w) => net(w.a) !== net(q) && (eq(w.a, to) || eq(w.b, to) || onSegmentInterior(to, w.a, w.b)),
+        (w) =>
+          net(w.a) !== net(q) &&
+          (samePoint(w.a, to) || samePoint(w.b, to) || onSegmentInterior(to, w.a, w.b)),
       )
     );
   });

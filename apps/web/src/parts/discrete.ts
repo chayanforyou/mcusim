@@ -37,7 +37,7 @@ interface DarlingtonType {
 // TIP12x: hFE ≥ 1000 at 3 A, VCE(sat) 2 V at 3 A, VBE(on) 2.5 V; R1 ≈ 8 kΩ, R2 ≈ 120 Ω.
 const tipDriver = bjtFit({ hfe: 60, vbe: 0.7, ic: 50e-3, icMax: 0.5, ft: 30e6, cob: 20e-12 });
 const tipOutput = bjtFit({ hfe: 40, vbe: 0.9, ic: 2, icMax: 5, ft: 4e6, cob: 150e-12, rb: 1, rc: 0.1 });
-const tip = (name: string, title: string, pnp: boolean): DarlingtonType => ({
+const tipDarlington = (name: string, title: string, pnp: boolean): DarlingtonType => ({
   name,
   title,
   pnp,
@@ -49,10 +49,10 @@ const tip = (name: string, title: string, pnp: boolean): DarlingtonType => ({
 });
 
 export const DARLINGTON_TYPES: DarlingtonType[] = [
-  tip("TIP122", "NPN, 100 V 5 A", false),
-  tip("TIP120", "NPN, 60 V 5 A", false),
-  tip("TIP127", "PNP, −100 V −5 A", true),
-  tip("TIP125", "PNP, −60 V −5 A", true),
+  tipDarlington("TIP122", "NPN, 100 V 5 A", false),
+  tipDarlington("TIP120", "NPN, 60 V 5 A", false),
+  tipDarlington("TIP127", "PNP, −100 V −5 A", true),
+  tipDarlington("TIP125", "PNP, −60 V −5 A", true),
   {
     // hFE ≈ 30 000 at 20 mA, no internal resistors.
     name: "BC517",
@@ -77,28 +77,28 @@ export const darlington: PartDef = {
   pinNames: ["collector", "base", "emitter"],
   params: [],
   types: DARLINGTON_TYPES.map(({ name, title }) => ({ name, title })),
-  summary: (p) => darlingtonType(p).name,
-  toElements: (p, [c, b, e]) => {
-    const t = darlingtonType(p);
-    const m = `${p.id}_m`;
+  summary: (part) => darlingtonType(part).name,
+  toElements: (part, [c, b, e]) => {
+    const t = darlingtonType(part);
+    const m = `${part.id}_m`;
     const out: ElementSpec[] = [
-      { kind: "bjt", id: `${p.id}:Q1`, c, b, e: m, pnp: t.pnp, model: t.driver },
-      { kind: "bjt", id: `${p.id}:Q2`, c, b: m, e, pnp: t.pnp, model: t.output },
+      { kind: "bjt", id: `${part.id}:Q1`, c, b, e: m, pnp: t.pnp, model: t.driver },
+      { kind: "bjt", id: `${part.id}:Q2`, c, b: m, e, pnp: t.pnp, model: t.output },
     ];
-    if (t.r1) out.push({ kind: "resistor", id: `${p.id}:R1`, a: b, b: m, ohms: t.r1 });
-    if (t.r2) out.push({ kind: "resistor", id: `${p.id}:R2`, a: m, b: e, ohms: t.r2 });
+    if (t.r1) out.push({ kind: "resistor", id: `${part.id}:R1`, a: b, b: m, ohms: t.r1 });
+    if (t.r2) out.push({ kind: "resistor", id: `${part.id}:R2`, a: m, b: e, ohms: t.r2 });
     if (t.diode) {
       // From emitter to collector (NPN), the other way round for PNP.
       const [anode, cathode] = t.pnp ? [c, e] : [e, c];
-      out.push({ kind: "diode", id: `${p.id}:D`, anode, cathode, model: PROTECTION_DIODE });
+      out.push({ kind: "diode", id: `${part.id}:D`, anode, cathode, model: PROTECTION_DIODE });
     }
     return out;
   },
   // Collector and emitter currents of the pair, base from the driver plus R1.
-  pinCurrents: (p, dev) => {
-    const [q1, q2, r1, d] = ["Q1", "Q2", "R1", "D"].map((k) => dev[`${p.id}:${k}`]);
+  pinCurrents: (part, dev) => {
+    const [q1, q2, r1, d] = ["Q1", "Q2", "R1", "D"].map((k) => dev[`${part.id}:${k}`]);
     if (!q1 || !q2) return undefined;
-    const t = darlingtonType(p);
+    const t = darlingtonType(part);
     const ir1 = r1?.[0] ?? 0;
     const id = d ? (t.pnp ? d[0] : -d[1]) : 0;
     const ic = q1[0] + q2[0] + (t.pnp ? id : -id);
@@ -140,13 +140,13 @@ export const uln: PartDef = {
   label: "Darlington array (ULN2003)",
   prefix: "U",
   openPins: true,
-  pins: (p) => boxPins(ulnPins(p)),
-  pinNames: (p) => ulnPins(p).map((q) => q.name),
+  pins: (part) => boxPins(ulnPins(part)),
+  pinNames: (part) => ulnPins(part).map((q) => q.name),
   params: [],
   types: ULN_TYPES.map(({ name, title }) => ({ name, title })),
-  summary: (p) => ulnType(p).name,
-  toElements: (p, nets, { open }) => {
-    const n = ulnType(p).channels;
+  summary: (part) => ulnType(part).name,
+  toElements: (part, nets, { open }) => {
+    const n = ulnType(part).channels;
     const gnd = nets[n];
     const com = nets[2 * n + 1];
     if (open.includes(n)) return [];
@@ -155,8 +155,8 @@ export const uln: PartDef = {
       // A channel with its input or output unconnected does nothing.
       if (open.includes(k) || open.includes(n + 1 + k)) continue;
       const [inp, o] = [nets[k], nets[n + 1 + k]];
-      const id = (s: string) => `${p.id}:${s}${k + 1}`;
-      const [b1, b2] = [`${p.id}_b1_${k + 1}`, `${p.id}_b2_${k + 1}`];
+      const id = (s: string) => `${part.id}:${s}${k + 1}`;
+      const [b1, b2] = [`${part.id}_b1_${k + 1}`, `${part.id}_b2_${k + 1}`];
       out.push(
         { kind: "resistor", id: id("RIN"), a: inp, b: b1, ohms: 2.7e3 },
         { kind: "resistor", id: id("R1"), a: b1, b: gnd, ohms: 7.2e3 },
@@ -170,11 +170,11 @@ export const uln: PartDef = {
     }
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const n = ulnType(p).channels;
+  pinCurrents: (part, dev) => {
+    const n = ulnType(part).channels;
     const cur = new Array<number>(2 * n + 2).fill(0);
     for (let k = 0; k < n; k++) {
-      const at = (s: string) => dev[`${p.id}:${s}${k + 1}`];
+      const at = (s: string) => dev[`${part.id}:${s}${k + 1}`];
       const [rin, q1, q2, d] = [at("RIN"), at("Q1"), at("Q2"), at("D")];
       if (!rin || !q1 || !q2) continue;
       cur[k] = rin[0];
@@ -228,29 +228,29 @@ export const opto: PartDef = {
   pinNames: OPTO_PINS.map((q) => q.name),
   params: [],
   types: OPTO_TYPES.map(({ name, title }) => ({ name, title })),
-  summary: (p) => optoType(p).name,
-  toElements: (p, [a, k, c, e]) => {
-    const t = optoType(p);
-    const [nk, nb] = [`${p.id}_k`, `${p.id}_b`];
+  summary: (part) => optoType(part).name,
+  toElements: (part, [a, k, c, e]) => {
+    const t = optoType(part);
+    const [nk, nb] = [`${part.id}_k`, `${part.id}_b`];
     return [
-      { kind: "diode", id: `${p.id}:LED`, anode: a, cathode: nk, model: IR_LED },
-      { kind: "voltageSource", id: `${p.id}:IF`, pos: nk, neg: k, volts: 0 },
-      { kind: "cccs", id: `${p.id}:F`, pos: e, neg: nb, control: `${p.id}:IF`, gain: t.ctr / t.hfe },
+      { kind: "diode", id: `${part.id}:LED`, anode: a, cathode: nk, model: IR_LED },
+      { kind: "voltageSource", id: `${part.id}:IF`, pos: nk, neg: k, volts: 0 },
+      { kind: "cccs", id: `${part.id}:F`, pos: e, neg: nb, control: `${part.id}:IF`, gain: t.ctr / t.hfe },
       {
         kind: "bjt",
-        id: `${p.id}:Q`,
+        id: `${part.id}:Q`,
         c,
         b: nb,
         e,
         model: bjtFit({ hfe: t.hfe, vbe: 0.6, ic: 1e-3, icMax: 0.1, ft: 300e3, cob: t.cob }),
       },
       // Leakage that keeps the floating base defined.
-      { kind: "resistor", id: `${p.id}:RB`, a: nb, b: e, ohms: 100e6 },
+      { kind: "resistor", id: `${part.id}:RB`, a: nb, b: e, ohms: 100e6 },
     ];
   },
-  pinCurrents: (p, dev) => {
-    const led = dev[`${p.id}:LED`];
-    const q = dev[`${p.id}:Q`];
+  pinCurrents: (part, dev) => {
+    const led = dev[`${part.id}:LED`];
+    const q = dev[`${part.id}:Q`];
     if (!led || !q) return undefined;
     return [led[0], -led[0], q[0], -q[0]];
   },
@@ -280,19 +280,19 @@ export const ssr: PartDef = {
   pinNames: SSR_PINS.map((q) => q.name),
   params: [],
   summary: () => "SSR",
-  toElements: (p, [plus, minus, l1, l2], { open }) => {
+  toElements: (part, [plus, minus, l1, l2], { open }) => {
     if (open.includes(0) || open.includes(1)) return [];
-    const [nk, ctrl] = [`${p.id}_k`, `${p.id}_ctrl`];
+    const [nk, ctrl] = [`${part.id}_k`, `${part.id}_ctrl`];
     const out: ElementSpec[] = [
-      { kind: "diode", id: `${p.id}:LED`, anode: plus, cathode: nk, model: IR_LED },
-      { kind: "voltageSource", id: `${p.id}:IF`, pos: nk, neg: minus, volts: 0 },
-      { kind: "cccs", id: `${p.id}:F`, pos: "0", neg: ctrl, control: `${p.id}:IF`, gain: 1 },
-      { kind: "resistor", id: `${p.id}:RC`, a: ctrl, b: "0", ohms: 1e3 },
+      { kind: "diode", id: `${part.id}:LED`, anode: plus, cathode: nk, model: IR_LED },
+      { kind: "voltageSource", id: `${part.id}:IF`, pos: nk, neg: minus, volts: 0 },
+      { kind: "cccs", id: `${part.id}:F`, pos: "0", neg: ctrl, control: `${part.id}:IF`, gain: 1 },
+      { kind: "resistor", id: `${part.id}:RC`, a: ctrl, b: "0", ohms: 1e3 },
     ];
     if (!open.includes(2) && !open.includes(3)) {
       out.push({
         kind: "logic",
-        id: `${p.id}:SW`,
+        id: `${part.id}:SW`,
         chip: "aswitch",
         pins: [l1, l2, ctrl],
         model: { VCC: 5, RON: 0.1 },
@@ -300,10 +300,10 @@ export const ssr: PartDef = {
     }
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const led = dev[`${p.id}:LED`];
+  pinCurrents: (part, dev) => {
+    const led = dev[`${part.id}:LED`];
     if (!led) return undefined;
-    const sw = dev[`${p.id}:SW:SW0`]?.[0] ?? 0;
+    const sw = dev[`${part.id}:SW:SW0`]?.[0] ?? 0;
     return [led[0], -led[0], sw, -sw];
   },
 };

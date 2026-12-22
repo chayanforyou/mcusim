@@ -14,6 +14,7 @@ import {
 import { CATALOG, PARTS, type CatalogItem, type Placing } from "@/parts/registry";
 import { SymbolIcon } from "@/parts/icons";
 import { ChipPicker } from "./ChipPicker";
+import { LOCKED_TIP } from "./CanvasTools";
 import { PART_MIME } from "./EditorCanvas";
 import { IconButton } from "./ui";
 
@@ -69,7 +70,16 @@ const PART_COUNT = placeableCount();
  * Left panel: searchable, collapsible part categories. Click (or tap) a part
  * and then the canvas to place it, or drag it onto the canvas.
  */
-export function PartsPalette({ placing, onPick }: { placing: Placing | null; onPick(p: Placing): void }) {
+export function PartsPalette({
+  placing,
+  locked,
+  onPick,
+}: {
+  placing: Placing | null;
+  /** The circuit runs: no part can be placed. */
+  locked: boolean;
+  onPick(p: Placing): void;
+}) {
   const [query, setQuery] = useState("");
   const open = useOpenState();
   const [picker, setPicker] = useState(false);
@@ -95,7 +105,7 @@ export function PartsPalette({ placing, onPick }: { placing: Placing | null; onP
             className="w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted"
           />
         </label>
-        <IconButton label="Chip picker" className="size-8" onClick={() => setPicker(true)}>
+        <IconButton label="Chip picker" className="size-8" disabled={locked} onClick={() => setPicker(true)}>
           <Microchip size={17} />
         </IconButton>
       </div>
@@ -140,15 +150,18 @@ export function PartsPalette({ placing, onPick }: { placing: Placing | null; onP
                         {item ? (
                           <button
                             type="button"
-                            draggable
+                            disabled={locked}
+                            draggable={!locked}
                             onDragStart={(e) => {
                               e.dataTransfer.setData(PART_MIME, JSON.stringify(item));
                               e.dataTransfer.effectAllowed = "copy";
                             }}
                             onClick={() => onPick(item)}
                             aria-pressed={active}
-                            title="Click, then click the canvas, or drag onto the canvas"
-                            className={`flex h-9 w-full items-center gap-2.5 px-3 text-left text-sm hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+                            title={
+                              locked ? LOCKED_TIP : "Click, then click the canvas, or drag onto the canvas"
+                            }
+                            className={`flex h-9 w-full items-center gap-2.5 px-3 text-left text-sm hover:bg-raised disabled:opacity-40 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
                               active ? "bg-raised text-accent" : "text-fg"
                             }`}
                           >

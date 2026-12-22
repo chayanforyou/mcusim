@@ -56,6 +56,21 @@ test("an STM32 Blue Pill runs an ELF program and talks over the serial monitor",
   await expect(output).toContainText("HELLO, STM32", { timeout: 15_000 });
 });
 
+test("an STC8G1K08A example prints, echoes and reports its button", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "File menu" }).click();
+  await page.getByRole("menuitem", { name: "Examples" }).click();
+  await page.locator('[data-example="stc8-serial-button"]').click();
+  await page.getByRole("tab", { name: "Serial" }).click();
+  await page.getByRole("button", { name: "Run" }).click();
+  const output = page.getByTestId("serial-output");
+  await expect(output).toContainText("STC8G1K08A ready", { timeout: 30_000 });
+  const input = page.getByRole("textbox", { name: "Serial input" });
+  await input.fill("hello, stc");
+  await input.press("Enter");
+  await expect(output).toContainText("hello, stc", { timeout: 15_000 });
+});
+
 /**
  * NodeMCU with the ESP8266 chip test program (`crates/esp8266/tests/firmware`,
  * the Arduino-style .bin): ROM printf output, then upper-case echo from the

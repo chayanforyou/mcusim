@@ -118,35 +118,35 @@ interface Props {
 /** Below Tailwind's `sm`: phones held upright. */
 const NARROW = "(max-width: 639px)";
 
-export function Toolbar(p: Props) {
+export function Toolbar(props: Props) {
   const own = useRef<HTMLInputElement>(null);
-  const file = p.fileInput ?? own;
+  const file = props.fileInput ?? own;
   const mac = useMac();
   const narrow = useMedia(NARROW);
   const fileMenu: MenuEntry[] = [
-    { label: "New", icon: FilePlus, run: p.onNew },
+    { label: "New", icon: FilePlus, run: props.onNew },
     { label: "Open", icon: FolderOpen, hint: keyHint("open", mac), run: () => file.current?.click() },
-    { label: "Save", icon: Save, hint: keyHint("save", mac), run: p.onSave },
+    { label: "Save", icon: Save, hint: keyHint("save", mac), run: props.onSave },
     {
       label: "Export",
       icon: ImageDown,
-      disabled: !p.canExport,
+      disabled: !props.canExport,
       submenu: EXPORT_FORMATS.map((f) => ({
         label: f.toUpperCase(),
         hint: EXPORT_HINTS[f],
-        run: () => p.onExport(f),
+        run: () => props.onExport(f),
       })),
     },
-    { label: "Import SPICE", icon: FileInput, run: p.onLibrary },
+    { label: "Import SPICE", icon: FileInput, run: props.onLibrary },
     "separator",
-    { label: "Examples", icon: BookOpen, more: true, run: p.onExamples },
-    { label: "Keyboard shortcuts", icon: Keyboard, hint: keyHint("help", mac), run: p.onShortcuts },
+    { label: "Examples", icon: BookOpen, more: true, run: props.onExamples },
+    { label: "Keyboard shortcuts", icon: Keyboard, hint: keyHint("help", mac), run: props.onShortcuts },
     // Phones have no room for the toolbar's share and about buttons.
     ...(narrow
       ? ([
           "separator",
-          { label: "Share link", icon: Share2, run: p.onShare },
-          { label: "About", icon: Info, more: true, run: p.onAbout },
+          { label: "Share link", icon: Share2, run: props.onShare },
+          { label: "About", icon: Info, more: true, run: props.onAbout },
         ] as MenuEntry[])
       : []),
   ];
@@ -159,10 +159,10 @@ export function Toolbar(p: Props) {
         {/* Only where the palette is a drawer; on wide screens it is always shown. */}
         <IconButton
           label="Parts"
-          title={p.paletteOpen ? "Hide parts" : "Show parts"}
-          aria-expanded={p.paletteOpen}
+          title={props.paletteOpen ? "Hide parts" : "Show parts"}
+          aria-expanded={props.paletteOpen}
           className="wide:hidden"
-          onClick={p.onTogglePalette}
+          onClick={props.onTogglePalette}
         >
           <PanelLeft size={18} />
         </IconButton>
@@ -185,8 +185,8 @@ export function Toolbar(p: Props) {
           )}
         />
         {/* A run's time takes the name's place on phones held upright. */}
-        <div className={p.running ? "contents max-sm:hidden" : "contents"}>
-          <FileName key={p.fileName} name={p.fileName} onRename={p.onRename} />
+        <div className={props.running ? "contents max-sm:hidden" : "contents"}>
+          <FileName key={props.fileName} name={props.fileName} onRename={props.onRename} />
         </div>
         <input
           ref={file}
@@ -195,7 +195,7 @@ export function Toolbar(p: Props) {
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) p.onOpen(f);
+            if (f) props.onOpen(f);
             e.target.value = "";
           }}
         />
@@ -203,8 +203,8 @@ export function Toolbar(p: Props) {
           label="Undo (Ctrl+Z)"
           {...keyTip("undo", "Undo", mac)}
           className="max-sm:size-8"
-          onClick={p.onUndo}
-          disabled={!p.canUndo}
+          onClick={props.onUndo}
+          disabled={!props.canUndo}
         >
           <Undo2 size={17} />
         </IconButton>
@@ -212,40 +212,40 @@ export function Toolbar(p: Props) {
           label="Redo (Ctrl+Shift+Z)"
           {...keyTip("redo", "Redo", mac)}
           className="max-sm:size-8"
-          onClick={p.onRedo}
-          disabled={!p.canRedo}
+          onClick={props.onRedo}
+          disabled={!props.canRedo}
         >
           <Redo2 size={17} />
         </IconButton>
-        <EditButtons {...p} />
+        <EditButtons {...props} />
       </div>
 
       <div className="mx-auto flex items-center gap-1 pl-1 max-sm:gap-0.5 lg:mx-0 lg:pl-0 roomy:ml-auto">
-        <RunControls {...p} />
-        <SpeedMenu run={p.run} running={p.running} onSpeed={p.onSpeed} />
+        <RunControls {...props} />
+        <SpeedMenu run={props.run} running={props.running} onSpeed={props.onSpeed} />
         <span className="mx-1 hidden h-5 w-px bg-line roomy:block" />
       </div>
 
       <div className="flex items-center justify-end gap-1 max-sm:gap-0.5">
         <div className="hidden sm:block">
-          <IconButton label="Share link" onClick={p.onShare}>
+          <IconButton label="Share link" onClick={props.onShare}>
             <Share2 size={17} />
           </IconButton>
         </div>
-        <IconButton label={p.dark ? "Light theme" : "Dark theme"} onClick={p.onToggleTheme}>
-          {p.dark ? <Sun size={18} /> : <Moon size={18} />}
+        <IconButton label={props.dark ? "Light theme" : "Dark theme"} onClick={props.onToggleTheme}>
+          {props.dark ? <Sun size={18} /> : <Moon size={18} />}
         </IconButton>
         <div className="hidden sm:block">
-          <IconButton label="About" onClick={p.onAbout}>
+          <IconButton label="About" onClick={props.onAbout}>
             <Info size={18} />
           </IconButton>
         </div>
         <IconButton
           label="Properties"
-          title={p.propertiesOpen ? "Hide properties" : "Show properties"}
-          aria-expanded={p.propertiesOpen}
-          className={p.propertiesOpen ? "wide:bg-raised wide:text-fg" : ""}
-          onClick={p.onToggleProperties}
+          title={props.propertiesOpen ? "Hide properties" : "Show properties"}
+          aria-expanded={props.propertiesOpen}
+          className={props.propertiesOpen ? "wide:bg-raised wide:text-fg" : ""}
+          onClick={props.onToggleProperties}
         >
           <PanelRight size={18} />
         </IconButton>
@@ -255,7 +255,7 @@ export function Toolbar(p: Props) {
 }
 
 /** Clipboard, delete, zoom, turn and flip, where the toolbar has room (`ROOMY`, `SPACIOUS`). */
-function EditButtons(p: Props) {
+function EditButtons(props: Props) {
   const mac = useMac();
   const button = (id: ShortcutId, name: string, icon: React.ReactNode, run: () => void, enabled = true) => (
     <IconButton label={name} {...keyTip(id, name, mac)} className="size-8" disabled={!enabled} onClick={run}>
@@ -264,31 +264,43 @@ function EditButtons(p: Props) {
   );
   return (
     <div className="hidden items-center gap-0.5 roomy:flex">
-      {button("copy", "Copy", <Copy size={16} />, p.onCopy, p.hasSelection)}
-      {button("cut", "Cut", <Scissors size={16} />, p.onCut, p.hasSelection)}
-      {button("paste", "Paste", <ClipboardPaste size={16} />, p.onPaste, p.canPaste)}
-      {button("delete", "Delete", <Trash2 size={16} />, p.onDelete, p.hasSelection)}
+      {button("copy", "Copy", <Copy size={16} />, props.onCopy, props.hasSelection)}
+      {button("cut", "Cut", <Scissors size={16} />, props.onCut, props.hasSelection)}
+      {button("paste", "Paste", <ClipboardPaste size={16} />, props.onPaste, props.canPaste)}
+      {button("delete", "Delete", <Trash2 size={16} />, props.onDelete, props.hasSelection)}
       <span className="mx-1 h-5 w-px bg-line" />
-      {button("zoomOut", "Zoom out", <ZoomOut size={16} />, () => p.onZoom("out"))}
-      {button("zoomIn", "Zoom in", <ZoomIn size={16} />, () => p.onZoom("in"))}
-      {button("fit", "Fit to view", <Maximize size={16} />, () => p.onZoom("fit"))}
+      {button("zoomOut", "Zoom out", <ZoomOut size={16} />, () => props.onZoom("out"))}
+      {button("zoomIn", "Zoom in", <ZoomIn size={16} />, () => props.onZoom("in"))}
+      {button("fit", "Fit to view", <Maximize size={16} />, () => props.onZoom("fit"))}
       <div className="hidden items-center gap-0.5 spacious:flex">
         <span className="mx-1 h-5 w-px bg-line" />
-        {button("rotateLeft", "Rotate left", <RotateLeftIcon size={16} />, () => p.onRotate(-1), p.canRotate)}
-        {button("rotate", "Rotate right", <RotateRightIcon size={16} />, () => p.onRotate(1), p.canRotate)}
+        {button(
+          "rotateLeft",
+          "Rotate left",
+          <RotateLeftIcon size={16} />,
+          () => props.onRotate(-1),
+          props.canRotate,
+        )}
+        {button(
+          "rotate",
+          "Rotate right",
+          <RotateRightIcon size={16} />,
+          () => props.onRotate(1),
+          props.canRotate,
+        )}
         {button(
           "flipHorizontal",
           "Flip horizontal",
           <FlipHorizontalIcon size={16} />,
-          () => p.onFlip("horizontal"),
-          p.canRotate,
+          () => props.onFlip("horizontal"),
+          props.canRotate,
         )}
         {button(
           "flipVertical",
           "Flip vertical",
           <FlipVerticalIcon size={16} />,
-          () => p.onFlip("vertical"),
-          p.canRotate,
+          () => props.onFlip("vertical"),
+          props.canRotate,
         )}
       </div>
     </div>
@@ -302,10 +314,10 @@ const runButton =
  * One button that runs, pauses and resumes, then step and stop. Stop looks dimmed when it can do
  * nothing but stays focusable (`aria-disabled`), so focus is not lost when the state flips.
  */
-function RunControls(p: Props) {
-  const live = p.running && !p.run.paused;
+function RunControls(props: Props) {
+  const live = props.running && !props.run.paused;
   const mac = useMac();
-  const action = live ? "Pause" : p.running ? "Resume" : "Run";
+  const action = live ? "Pause" : props.running ? "Resume" : "Run";
   return (
     <div className="flex items-center gap-0.5">
       <button
@@ -313,9 +325,9 @@ function RunControls(p: Props) {
         aria-label={action}
         title={`${action} (${keyHint("runPause", mac)})`}
         aria-keyshortcuts="Space"
-        onClick={p.running ? p.onTogglePause : p.onToggleRun}
-        disabled={p.engine.state !== "ready" && !p.running}
-        className={`${runButton} grid text-go ${p.running ? "bg-raised" : "hover:bg-raised"}`}
+        onClick={props.running ? props.onTogglePause : props.onToggleRun}
+        disabled={props.engine.state !== "ready" && !props.running}
+        className={`${runButton} grid text-go ${props.running ? "bg-raised" : "hover:bg-raised"}`}
       >
         {live ? <Pause size={18} /> : <Play size={18} />}
       </button>
@@ -324,10 +336,10 @@ function RunControls(p: Props) {
         aria-label="Step"
         title={`Step: advance by one tick, then pause (${keyHint("step", mac)})`}
         aria-keyshortcuts="."
-        onClick={p.onStep}
-        disabled={p.engine.state !== "ready" && !p.running}
+        onClick={props.onStep}
+        disabled={props.engine.state !== "ready" && !props.running}
         // On phones only while paused: the toolbar is full there.
-        className={`${runButton} text-fg hover:bg-raised ${p.running && p.run.paused ? "grid" : "hidden sm:grid"}`}
+        className={`${runButton} text-fg hover:bg-raised ${props.running && props.run.paused ? "grid" : "hidden sm:grid"}`}
       >
         <StepForward size={17} />
       </button>
@@ -335,9 +347,9 @@ function RunControls(p: Props) {
         type="button"
         aria-label="Stop"
         {...keyTip("stop", "Stop", mac)}
-        onClick={() => p.running && p.onToggleRun()}
-        aria-disabled={!p.running || undefined}
-        className={`${runButton} grid ${p.running ? "text-danger hover:bg-raised" : "cursor-default text-muted opacity-50"}`}
+        onClick={() => props.running && props.onToggleRun()}
+        aria-disabled={!props.running || undefined}
+        className={`${runButton} grid ${props.running ? "text-danger hover:bg-raised" : "cursor-default text-muted opacity-50"}`}
       >
         <Square size={15} />
       </button>

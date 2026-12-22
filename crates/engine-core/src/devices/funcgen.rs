@@ -255,10 +255,10 @@ impl Device for FunctionGenerator {
         Some(t + (next - c) / freq)
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let i = &ctx.states.inputs[at.input..at.input + input::COUNT];
         let v = value(i, ctx.time) * ctx.source_scale;
-        s.voltage(self.pos, self.neg, at.branch, v);
+        stamper.voltage(self.pos, self.neg, at.branch, v);
     }
 }
 

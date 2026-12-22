@@ -46,42 +46,49 @@ export interface Digital {
  * Digitise column `col` over [t0, t1]. Edge times are interpolated to where
  * the signal crosses the threshold it had to pass.
  */
-export function digitize(b: TraceBuffer, col: string, t0: number, t1: number, th: Thresholds): Digital {
+export function digitize(
+  buffer: TraceBuffer,
+  col: string,
+  t0: number,
+  t1: number,
+  thresholds: Thresholds,
+): Digital {
   const edges: Digital["edges"] = [];
   let level: boolean | null = null;
   let start: boolean | null = null;
-  const first = Math.max(0, b.indexAt(t0) - 1);
-  const last = Math.min(b.length - 1, b.indexAt(t1));
+  const first = Math.max(0, buffer.indexAt(t0) - 1);
+  const last = Math.min(buffer.length - 1, buffer.indexAt(t1));
+  const [value, time] = [buffer.reader(col), buffer.reader()];
   for (let i = first; i <= last; i++) {
-    const v = b.value(col, i);
+    const v = value(i);
     if (!Number.isFinite(v)) continue;
-    const next: boolean | null = v >= th.high ? true : v <= th.low ? false : level;
+    const next: boolean | null = v >= thresholds.high ? true : v <= thresholds.low ? false : level;
     // A window starting before the data: its start is the first decided level.
     if (level === null && next !== null && start === null && edges.length === 0) start = next;
     if (level !== null && next !== level) {
-      const at = crossing(b, col, i, next ? th.high : th.low);
+      const at = crossing(buffer, col, i, next ? thresholds.high : thresholds.low);
       if (at <= t0) start = next;
       else if (at <= t1) edges.push({ t: at, high: next as boolean });
     }
     level = next;
-    if (b.time(i) <= t0) start = level;
+    if (time(i) <= t0) start = level;
   }
   return { start, edges };
 }
 
 /** Time sample `i`'s segment from `i − 1` crosses voltage `v` (linear). */
-function crossing(b: TraceBuffer, col: string, i: number, v: number) {
-  const [ta, tb] = [b.time(i - 1), b.time(i)];
-  const [va, vb] = [b.value(col, i - 1), b.value(col, i)];
+function crossing(buffer: TraceBuffer, col: string, i: number, v: number) {
+  const [ta, tb] = [buffer.time(i - 1), buffer.time(i)];
+  const [va, vb] = [buffer.value(col, i - 1), buffer.value(col, i)];
   if (!Number.isFinite(va) || va === vb) return tb;
   const f = Math.min(1, Math.max(0, (v - va) / (vb - va)));
   return ta + f * (tb - ta);
 }
 
 /** Level at time `t` (null if undecided). */
-export function levelAt(d: Digital, t: number): boolean | null {
-  let level = d.start;
-  for (const e of d.edges) {
+export function levelAt(digital: Digital, t: number): boolean | null {
+  let level = digital.start;
+  for (const e of digital.edges) {
     if (e.t > t) break;
     level = e.high;
   }
@@ -98,10 +105,10 @@ export interface EdgeStats {
 }
 
 /** Edge counts, frequency and duty cycle of a channel over [t0, t1]. */
-export function edgeStats(d: Digital, t0: number, t1: number): EdgeStats {
-  const rises = d.edges.filter((e) => e.high).map((e) => e.t);
-  let [high, decided, level, at] = [0, 0, d.start, t0];
-  for (const e of [...d.edges, { t: t1, high: null }]) {
+export function edgeStats(digital: Digital, t0: number, t1: number): EdgeStats {
+  const rises = digital.edges.filter((e) => e.high).map((e) => e.t);
+  let [high, decided, level, at] = [0, 0, digital.start, t0];
+  for (const e of [...digital.edges, { t: t1, high: null }]) {
     if (level !== null) {
       decided += e.t - at;
       if (level) high += e.t - at;
@@ -110,7 +117,7 @@ export function edgeStats(d: Digital, t0: number, t1: number): EdgeStats {
   }
   return {
     rising: rises.length,
-    falling: d.edges.length - rises.length,
+    falling: digital.edges.length - rises.length,
     freq: rises.length >= 2 ? (rises.length - 1) / (rises.at(-1)! - rises[0]) : null,
     duty: decided > 0 ? high / decided : null,
   };

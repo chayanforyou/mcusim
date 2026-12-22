@@ -47,19 +47,19 @@ import { PIN, PinLead } from "./outline";
 import { SymbolText } from "./upright";
 
 /** Lead length of the sensor modules' pins (shared). */
-const L = PIN.lead;
+const LEAD = PIN.lead;
 /** Leads from pins at x `xs` on y 0 up to a module's bottom edge. */
 const Leads = ({ xs }: { xs: number[] }) => (
   <>
     {xs.map((x) => (
-      <PinLead key={x} at={[x, 0]} to={[x, -L]} />
+      <PinLead key={x} at={[x, 0]} to={[x, -LEAD]} />
     ))}
   </>
 );
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 /** Boards drawn smaller than true scale, so that they do not dwarf the circuit around them. */
-const BOARD_MM = 0.6 * MM;
+const BOARD_MM = 0.6 * UNITS_PER_MM;
 
 /** The part number printed on a sensor. */
 const Mark = ({ y, size = 7, children }: { y: number; size?: number; children: string }) => (
@@ -69,22 +69,22 @@ const Mark = ({ y, size = 7, children }: { y: number; size?: number; children: s
 );
 
 /** A small module: its board above three leads, a mounting hole in each upper corner, its name below. */
-const MODULE = { w: 64, h: 62, face: -L - 37 };
+const MODULE = { w: 64, h: 62, face: -LEAD - 37 };
 const Module = ({ name, children }: { name: string; children: ReactNode }) => (
   <g>
     <Leads xs={[-20, 0, 20]} />
     <rect
       x={-MODULE.w / 2}
-      y={-L - MODULE.h}
+      y={-LEAD - MODULE.h}
       width={MODULE.w}
       height={MODULE.h}
       rx={4}
       className="fill-panel"
     />
     {[-1, 1].map((k) => (
-      <circle key={k} cx={k * 26} cy={-L - MODULE.h + 6} r={2.4} strokeWidth={1} />
+      <circle key={k} cx={k * 26} cy={-LEAD - MODULE.h + 6} r={2.4} strokeWidth={1} />
     ))}
-    <Mark y={-L - 5}>{name}</Mark>
+    <Mark y={-LEAD - 5}>{name}</Mark>
     <g transform={`translate(0 ${MODULE.face})`}>{children}</g>
   </g>
 );
@@ -122,8 +122,8 @@ export const SLIDERS: Record<string, Slider> = {
 };
 
 const temp = (def: number) => ({ key: "temp", name: "Temperature", unit: "°C", default: def });
-const supply = (p: Part, a: string, b: string, amps: number, volts = 5): ElementSpec[] =>
-  a && b ? [{ kind: "resistor", id: `${p.id}:Rsupply`, a, b, ohms: volts / amps }] : [];
+const supply = (part: Part, a: string, b: string, amps: number, volts = 5): ElementSpec[] =>
+  a && b ? [{ kind: "resistor", id: `${part.id}:Rsupply`, a, b, ohms: volts / amps }] : [];
 
 // Module `pinCurrents` (`elementPins`) leave out digital bridges (data pins): their currents are tiny.
 
@@ -141,22 +141,22 @@ export const lm35: PartDef = {
   params: [temp(25)],
   interactive: "slider",
   slider: SLIDERS.lm35,
-  summary: (p) => `${shown(p.params.temp)} °C`,
+  summary: (part) => `${shown(part.params.temp)} °C`,
   // The output needs the supply: without it the pin floats.
-  toElements: (p, [vs, out, gnd], { open }) =>
+  toElements: (part, [vs, out, gnd], { open }) =>
     open.includes(0) || open.includes(2) || open.includes(1)
       ? []
       : [
           {
             kind: "variable",
-            id: p.id,
+            id: part.id,
             a: out,
             b: gnd,
             what: "voltage",
-            value: p.params.temp * 0.01,
+            value: part.params.temp * 0.01,
             rout: 1,
           },
-          ...supply(p, vs, gnd, 60e-6),
+          ...supply(part, vs, gnd, 60e-6),
         ],
   pinCurrents: elementPins(3, [
     ["", 1, 2],
@@ -179,15 +179,15 @@ export const ntc: PartDef = {
   ],
   interactive: "slider",
   slider: SLIDERS.ntc,
-  summary: (p) => `${shown(p.params.temp)} °C`,
-  toElements: (p, [a, b]) => [
+  summary: (part) => `${shown(part.params.temp)} °C`,
+  toElements: (part, [a, b]) => [
     {
       kind: "variable",
-      id: p.id,
+      id: part.id,
       a,
       b,
       what: "resistor",
-      value: p.params.r25 * Math.exp(p.params.beta * (1 / (p.params.temp + 273.15) - 1 / 298.15)),
+      value: part.params.r25 * Math.exp(part.params.beta * (1 / (part.params.temp + 273.15) - 1 / 298.15)),
     },
   ],
 };
@@ -208,15 +208,15 @@ export const ldr: PartDef = {
   ],
   interactive: "slider",
   slider: SLIDERS.ldr,
-  summary: (p) => `${shown(p.params.lux)} lx`,
-  toElements: (p, [a, b]) => [
+  summary: (part) => `${shown(part.params.lux)} lx`,
+  toElements: (part, [a, b]) => [
     {
       kind: "variable",
-      id: p.id,
+      id: part.id,
       a,
       b,
       what: "resistor",
-      value: Math.min(p.params.rdark, p.params.r10 * (p.params.lux / 10) ** -p.params.gamma),
+      value: Math.min(part.params.rdark, part.params.r10 * (part.params.lux / 10) ** -part.params.gamma),
     },
   ],
 };
@@ -234,21 +234,21 @@ export const hcsr04: PartDef = {
   params: [{ key: "cm", name: "Distance to the object", unit: "cm", default: 50, positive: true }],
   interactive: "slider",
   slider: SLIDERS.hcsr04,
-  summary: (p) => `${shown(p.params.cm)} cm`,
-  toElements: (p, [vcc, trig, echo, gnd], { open }) => {
+  summary: (part) => `${shown(part.params.cm)} cm`,
+  toElements: (part, [vcc, trig, echo, gnd], { open }) => {
     if (open.includes(0) || open.includes(3)) return [];
-    const d = `${p.id}:d`;
+    const d = `${part.id}:d`;
     return [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: "hcsr04",
         pins: [trig, echo, d],
         model: {},
         power: { vdd: vcc, vss: gnd },
       },
-      { kind: "variable", id: `${p.id}:D`, a: d, b: "0", what: "voltage", value: p.params.cm / 100 },
-      ...supply(p, vcc, gnd, 15e-3),
+      { kind: "variable", id: `${part.id}:D`, a: d, b: "0", what: "voltage", value: part.params.cm / 100 },
+      ...supply(part, vcc, gnd, 15e-3),
     ];
   },
   pinCurrents: elementPins(4, [["Rsupply", 0, 3]]),
@@ -278,25 +278,26 @@ export const dht: PartDef = {
   ],
   interactive: "slider",
   slider: SLIDERS.dht,
-  summary: (p) => `${isDht22(p) ? "DHT22" : "DHT11"} ${shown(p.params.temp)} °C ${shown(p.params.hum)} %`,
-  toElements: (p, [vcc, data, gnd], { open }) => {
+  summary: (part) =>
+    `${isDht22(part) ? "DHT22" : "DHT11"} ${shown(part.params.temp)} °C ${shown(part.params.hum)} %`,
+  toElements: (part, [vcc, data, gnd], { open }) => {
     if (open.includes(0) || open.includes(2)) return [];
-    const [t, h] = [`${p.id}:t`, `${p.id}:h`];
+    const [t, h] = [`${part.id}:t`, `${part.id}:h`];
     return [
       {
         kind: "logic",
-        id: p.id,
-        chip: isDht22(p) ? "dht22" : "dht11",
-        pins: [data || `${p.id}:data`, t, h],
+        id: part.id,
+        chip: isDht22(part) ? "dht22" : "dht11",
+        pins: [data || `${part.id}:data`, t, h],
         model: {},
         power: { vdd: vcc, vss: gnd },
       },
-      { kind: "variable", id: `${p.id}:T`, a: t, b: "0", what: "voltage", value: p.params.temp * 0.01 },
-      { kind: "variable", id: `${p.id}:H`, a: h, b: "0", what: "voltage", value: p.params.hum * 0.01 },
+      { kind: "variable", id: `${part.id}:T`, a: t, b: "0", what: "voltage", value: part.params.temp * 0.01 },
+      { kind: "variable", id: `${part.id}:H`, a: h, b: "0", what: "voltage", value: part.params.hum * 0.01 },
       ...(data
-        ? [{ kind: "resistor", id: `${p.id}:Rpull`, a: vcc, b: data, ohms: 10e3 } as ElementSpec]
+        ? [{ kind: "resistor", id: `${part.id}:Rpull`, a: vcc, b: data, ohms: 10e3 } as ElementSpec]
         : []),
-      ...supply(p, vcc, gnd, 1.5e-3),
+      ...supply(part, vcc, gnd, 1.5e-3),
     ];
   },
   pinCurrents: elementPins(3, [
@@ -332,17 +333,24 @@ export const solar: PartDef = {
   params: [{ key: "sun", name: "Sunlight", unit: "W/m²", default: 1000, nonNegative: true }],
   interactive: "slider",
   slider: SLIDERS.solar,
-  summary: (p) => `${solarType(p).title.split(" (")[0]}, ${shown(p.params.sun)} W/m²`,
-  toElements: (p, [plus, minus]): ElementSpec[] => {
-    const t = solarType(p);
-    const j = `${p.id}:j`;
+  summary: (part) => `${solarType(part).title.split(" (")[0]}, ${shown(part.params.sun)} W/m²`,
+  toElements: (part, [plus, minus]): ElementSpec[] => {
+    const t = solarType(part);
+    const j = `${part.id}:j`;
     const n = 1.3 * t.cells;
     const is = t.isc / (Math.exp(t.voc / (n * 0.025852)) - 1);
     return [
-      { kind: "variable", id: p.id, a: j, b: minus, what: "current", value: (t.isc * p.params.sun) / 1000 },
-      { kind: "diode", id: `${p.id}:D`, anode: j, cathode: minus, model: { IS: is, N: n } },
-      { kind: "resistor", id: `${p.id}:Rsh`, a: j, b: minus, ohms: 300 * t.cells },
-      { kind: "resistor", id: `${p.id}:Rs`, a: plus, b: j, ohms: 0.01 * t.cells },
+      {
+        kind: "variable",
+        id: part.id,
+        a: j,
+        b: minus,
+        what: "current",
+        value: (t.isc * part.params.sun) / 1000,
+      },
+      { kind: "diode", id: `${part.id}:D`, anode: j, cathode: minus, model: { IS: is, N: n } },
+      { kind: "resistor", id: `${part.id}:Rsh`, a: j, b: minus, ohms: 300 * t.cells },
+      { kind: "resistor", id: `${part.id}:Rs`, a: plus, b: j, ohms: 0.01 * t.cells },
     ];
   },
   currentElement: "Rs",
@@ -369,14 +377,21 @@ export const photodiode: PartDef = {
   ],
   interactive: "slider",
   slider: SLIDERS.photodiode,
-  summary: (p) => `${shown(p.params.lux)} lx`,
+  summary: (part) => `${shown(part.params.lux)} lx`,
   // A 0 V source in series carries the pins' current: the junction's minus the photocurrent.
-  toElements: (p, [a, k]) => {
-    const s = `${p.id}:s`;
+  toElements: (part, [a, k]) => {
+    const s = `${part.id}:s`;
     return [
-      { kind: "voltageSource", id: `${p.id}:I`, pos: a, neg: s, volts: 0 },
-      { kind: "variable", id: p.id, a: s, b: k, what: "current", value: p.params.sens * p.params.lux },
-      { kind: "diode", id: `${p.id}:D`, anode: s, cathode: k, model: { IS: 2e-9, N: 1.1, CJO: 70e-12 } },
+      { kind: "voltageSource", id: `${part.id}:I`, pos: a, neg: s, volts: 0 },
+      {
+        kind: "variable",
+        id: part.id,
+        a: s,
+        b: k,
+        what: "current",
+        value: part.params.sens * part.params.lux,
+      },
+      { kind: "diode", id: `${part.id}:D`, anode: s, cathode: k, model: { IS: 2e-9, N: 1.1, CJO: 70e-12 } },
     ];
   },
   currentElement: "I",
@@ -411,8 +426,8 @@ export const pir: PartDef = {
     },
   ],
   interactive: "toggle",
-  summary: (p) => (p.params.closed >= 0.5 ? "motion" : "no motion"),
-  toElements: (p, [vcc, out, gnd], { open }) =>
+  summary: (part) => (part.params.closed >= 0.5 ? "motion" : "no motion"),
+  toElements: (part, [vcc, out, gnd], { open }) =>
     open.includes(0) || open.includes(2)
       ? []
       : [
@@ -421,15 +436,15 @@ export const pir: PartDef = {
             : [
                 {
                   kind: "variable",
-                  id: p.id,
+                  id: part.id,
                   a: out,
                   b: gnd,
                   what: "voltage",
-                  value: p.params.closed >= 0.5 ? 3.3 : 0,
+                  value: part.params.closed >= 0.5 ? 3.3 : 0,
                   rout: 100,
                 } as ElementSpec,
               ]),
-          ...supply(p, vcc, gnd, 65e-6),
+          ...supply(part, vcc, gnd, 65e-6),
         ],
   pinCurrents: elementPins(3, [
     ["", 1, 2],
@@ -451,21 +466,21 @@ export const gasSensor: PartDef = {
   params: [{ key: "ppm", name: "Gas concentration", unit: "ppm", default: 100, positive: true }],
   interactive: "slider",
   slider: SLIDERS.gasSensor,
-  summary: (p) => `${shown(p.params.ppm)} ppm`,
-  toElements: (p, [vcc, ao, gnd], { open }) =>
+  summary: (part) => `${shown(part.params.ppm)} ppm`,
+  toElements: (part, [vcc, ao, gnd], { open }) =>
     open.includes(0) || open.includes(2)
       ? []
       : [
           {
             kind: "variable",
-            id: p.id,
+            id: part.id,
             a: vcc,
-            b: ao || `${p.id}:ao`,
+            b: ao || `${part.id}:ao`,
             what: "resistor",
-            value: gasResistance(p.params.ppm),
+            value: gasResistance(part.params.ppm),
           },
-          { kind: "resistor", id: `${p.id}:RL`, a: ao || `${p.id}:ao`, b: gnd, ohms: 10e3 },
-          { kind: "resistor", id: `${p.id}:Rheater`, a: vcc, b: gnd, ohms: 5 / 0.15 },
+          { kind: "resistor", id: `${part.id}:RL`, a: ao || `${part.id}:ao`, b: gnd, ohms: 10e3 },
+          { kind: "resistor", id: `${part.id}:Rheater`, a: vcc, b: gnd, ohms: 5 / 0.15 },
         ],
   pinCurrents: elementPins(3, [
     ["", 0, 1],
@@ -492,9 +507,9 @@ export const soilProbe: PartDef = {
   params: [{ key: "moisture", name: "Moisture", unit: "%", default: 50, nonNegative: true, max: 100 }],
   interactive: "slider",
   slider: SLIDERS.soilProbe,
-  summary: (p) => `${shown(p.params.moisture)} %`,
-  toElements: (p, [a, b]) => [
-    { kind: "variable", id: p.id, a, b, what: "resistor", value: soilResistance(p.params.moisture) },
+  summary: (part) => `${shown(part.params.moisture)} %`,
+  toElements: (part, [a, b]) => [
+    { kind: "variable", id: part.id, a, b, what: "resistor", value: soilResistance(part.params.moisture) },
   ],
 };
 
@@ -505,7 +520,7 @@ const dhtSize = (part?: Part) => (isDht22(part) ? [15.1, 25] : [12, 15.5]).map((
 export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
   switch (kind) {
     case "lm35": {
-      const r = 2.4 * MM;
+      const r = 2.4 * UNITS_PER_MM;
       return (
         <g>
           <path d="M-20 40L-10 24V14M0 40V14M20 40L10 24V14" />
@@ -518,7 +533,7 @@ export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
     }
     case "ntc":
     case "ldr": {
-      const r = 2.55 * MM;
+      const r = 2.55 * UNITS_PER_MM;
       return (
         <g>
           <path d={`M-40 0H${-r}M${r} 0H40`} />
@@ -540,15 +555,15 @@ export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
       return (
         <g>
           <Leads xs={[-30, -10, 10, 30]} />
-          <rect x={-SR_W / 2} y={-L - SR_H} width={SR_W} height={SR_H} rx={4} className="fill-panel" />
+          <rect x={-SR_W / 2} y={-LEAD - SR_H} width={SR_W} height={SR_H} rx={4} className="fill-panel" />
           {[-1, 1].map((k) => (
-            <g key={k} transform={`translate(${k * 13 * BOARD_MM} ${-L - SR_H / 2})`}>
+            <g key={k} transform={`translate(${k * 13 * BOARD_MM} ${-LEAD - SR_H / 2})`}>
               <circle r={8 * BOARD_MM} className="fill-panel" />
               <circle r={6.4 * BOARD_MM} strokeWidth={1} opacity={0.5} />
               <circle r={4.8 * BOARD_MM} strokeDasharray="2 2" strokeWidth={1} />
             </g>
           ))}
-          <Mark y={-L - 5}>HC-SR04</Mark>
+          <Mark y={-LEAD - 5}>HC-SR04</Mark>
         </g>
       );
     case "solar":
@@ -617,13 +632,13 @@ export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
       const [w, h] = dhtSize(part);
       const rows = isDht22(part) ? 7 : 4;
       const [x, slot] = [w / 2 - 7, (w - 14 - 5) / 2];
-      const top = -L - h + (isDht22(part) ? 18 : 8);
-      const pitch = (-L - 16 - top) / rows;
+      const top = -LEAD - h + (isDht22(part) ? 18 : 8);
+      const pitch = (-LEAD - 16 - top) / rows;
       return (
         <g>
           <Leads xs={[-20, 0, 20]} />
-          <rect x={-w / 2} y={-L - h} width={w} height={h} rx={3} className="fill-panel" />
-          {isDht22(part) && <circle cy={-L - h + 9} r={4} strokeWidth={1} />}
+          <rect x={-w / 2} y={-LEAD - h} width={w} height={h} rx={3} className="fill-panel" />
+          {isDht22(part) && <circle cy={-LEAD - h + 9} r={4} strokeWidth={1} />}
           {Array.from({ length: rows }, (_, k) =>
             [-x, x - slot].map((sx) => (
               <rect
@@ -637,7 +652,7 @@ export function SensorArt({ kind, part }: { kind: string; part?: Part }) {
               />
             )),
           )}
-          <Mark y={-L - 6}>{isDht22(part) ? "DHT22" : "DHT11"}</Mark>
+          <Mark y={-LEAD - 6}>{isDht22(part) ? "DHT22" : "DHT11"}</Mark>
         </g>
       );
     }
@@ -654,10 +669,10 @@ export function sensorBounds(kind: string, part?: Part): [number, number, number
     case "solar":
       return [-40, -42, 30, 40];
     case "hcsr04":
-      return [-SR_W / 2, -L - SR_H, SR_W / 2, 0];
+      return [-SR_W / 2, -LEAD - SR_H, SR_W / 2, 0];
     case "dht": {
       const [w, h] = dhtSize(part);
-      return [-w / 2, -L - h, w / 2, 0];
+      return [-w / 2, -LEAD - h, w / 2, 0];
     }
     case "photodiode":
       return [-40, -30, 40, 11];
@@ -665,7 +680,7 @@ export function sensorBounds(kind: string, part?: Part): [number, number, number
       return [-40, -11, 40, 40];
     case "pir":
     case "gasSensor":
-      return [-MODULE.w / 2, -L - MODULE.h, MODULE.w / 2, 0];
+      return [-MODULE.w / 2, -LEAD - MODULE.h, MODULE.w / 2, 0];
     default:
       return [-40, -20, 40, 20];
   }

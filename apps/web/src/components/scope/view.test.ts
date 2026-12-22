@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TraceBuffer } from "@/engine/trace";
-import { decimate, extent, findTrigger, niceRange, niceStep } from "./view";
+import { columnPath, decimate, extent, findTrigger, niceRange, niceStep } from "./view";
 
 describe("scope view", () => {
   it("rounds steps up to 1-2-5", () => {
@@ -27,6 +27,21 @@ describe("scope view", () => {
     expect(min).toBeCloseTo(-1, 3);
     expect(max).toBeCloseTo(1, 3);
     expect(decimate(b, "v:missing", 0, 1, 10).lo.every(Number.isNaN)).toBe(true);
+  });
+
+  it("draws an edge inside a column without a spike", () => {
+    // 5 V falling to 0 V inside column 1 of 4 (samples every 0.1 s).
+    const b = new TraceBuffer();
+    const rows: number[] = [];
+    for (let i = 0; i < 40; i++) rows.push(i / 10, i < 15 ? 5 : 0);
+    b.append(["t", "v:a"], new Float64Array(rows));
+    const d = decimate(b, "v:a", 0, 4, 4);
+    expect([d.first[1], d.last[1]]).toEqual([5, 0]);
+    const path = [0, 1, 2].flatMap((x) => columnPath(d.lo[x], d.hi[x], d.first[x], d.last[x]));
+    // Never back up once down.
+    expect(path).toEqual([5, 5, 5, 5, 5, 5, 0, 0, 0, 0, 0, 0]);
+    // A pulse within one column still shows both extremes.
+    expect(columnPath(0, 5, 0, 0)).toEqual([0, 0, 5, 0]);
   });
 });
 

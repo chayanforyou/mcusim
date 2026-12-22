@@ -24,6 +24,13 @@
 //! CMD.USR clears and SLAVE TRANS_DONE is set (an interrupt with SLAVE
 //! TRANS_INTEN).
 //!
+//! Transmit DMA: DMA_OUT_LINK's START hands the controller a chain of
+//! descriptors, and the next transaction sends their bytes instead of the
+//! data buffer (then OUT_DONE, OUT_EOF and OUT_TOTAL_EOF are set in
+//! DMA_INT_RAW). Checked with ESP-IDF's `spi_master` driver, as the owner's
+//! MTK_SDI_TFT library uses it. The bytes are taken when the chain is
+//! started (assumed: a program leaves them alone until they are sent).
+//!
 //! Checked with Arduino's SPI library and a register-level program (tests
 //! `arduino_spi.rs`, `chip.rs`). Reset values are the field defaults of
 //! ESP-IDF's `spi_reg.h`. Assumed: the CS setup / hold and dummy timing in
@@ -33,9 +40,11 @@
 //! SCK is at most half the CPU clock (40 MHz at an 80 MHz CPU). Not
 //! modelled: the clock's H / L duty fields, CK_DIS, MASTER_CK_SEL,
 //! byte-order (RD/WR_BYTE_ORDER), dual / quad modes, the *_HOLD pauses,
-//! slave mode, DMA, the CRC.
+//! slave mode, receive DMA, the DMA channel choice (DPORT
+//! SPI_DMA_CHAN_SEL) and its interrupts, the CRC.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ev {
@@ -76,13 +85,14 @@ enum Phase {
 /// 24-bit DLEN fields allow 2^24 data bits).
 #[derive(Debug, Clone)]
 struct Trans {
-    /// The registers when it started: the data it sends.
+    /// The registers when it started: the data it sends, unless DMA has it.
     regs: [u32; 256],
+    dma: Option<Arc<[u8]>>,
     /// The phases with their lengths in SCK cycles.
     phases: Vec<(Phase, u32)>,
     /// Time of the first SCK cycle, the SCK period, the clock mode.
-    t0: u64,
-    p: u64,
+    start: u64,
+    period: u64,
     cpol: bool,
     cpha: bool,
     /// The next cycle to queue; how many there are.
@@ -95,15 +105,15 @@ struct Trans {
 impl Trans {
     /// Half period `k` from the first SCK cycle.
     fn edge(&self, k: u32) -> u64 {
-        self.t0 + u64::from(k) * self.p / 2
+        self.start + u64::from(k) * self.period / 2
     }
 
     /// SCK cycle `i`.
     fn slot(&self, mut i: u32) -> Slot {
-        let r = &self.regs;
-        let on = |bit: u32| r[USER] & 1 << bit != 0;
-        let lsb_out = r[CTRL] & 1 << 26 != 0;
-        let lsb_in = r[CTRL] & 1 << 25 != 0;
+        let regs = &self.regs;
+        let on = |bit: u32| regs[USER] & 1 << bit != 0;
+        let lsb_out = regs[CTRL] & 1 << 26 != 0;
+        let lsb_in = regs[CTRL] & 1 << 25 != 0;
         // Bit `i` of a byte stream: (byte index, bit in the byte).
         let pos = |i: u32, lsb: bool| (i / 8, if lsb { i % 8 } else { 7 - i % 8 });
         // Data buffer location of data bit `i` from word `base`.
@@ -112,8 +122,12 @@ impl Trans {
             ((base + byte / 4) as u8 % 16, (8 * (byte % 4) + b) as u8)
         };
         let tx = |i| {
+            if let Some(bytes) = &self.dma {
+                let (byte, b) = pos(i, lsb_out);
+                return bytes.get(byte as usize).is_some_and(|v| v >> b & 1 != 0);
+            }
             let (w, b) = at(i, if on(25) { 8 } else { 0 }, lsb_out);
-            r[W0 + w as usize] >> b & 1 != 0
+            regs[W0 + w as usize] >> b & 1 != 0
         };
         let rx = |i| at(i, if on(24) { 8 } else { 0 }, lsb_in);
         let slot = |out, sample| Slot {
@@ -129,11 +143,11 @@ impl Trans {
             return match phase {
                 Phase::Cmd => {
                     let (byte, b) = pos(i, lsb_out);
-                    slot(Some(r[USER2] >> (8 * (byte % 2) + b) & 1 != 0), None)
+                    slot(Some(regs[USER2] >> (8 * (byte % 2) + b) & 1 != 0), None)
                 }
                 Phase::Addr => {
                     let (byte, b) = pos(i, lsb_out);
-                    let w = r[if byte < 4 { ADDR } else { SLV_WR_STATUS }];
+                    let w = regs[if byte < 4 { ADDR } else { SLV_WR_STATUS }];
                     slot(Some(w >> (8 * (3 - byte % 4) + b) & 1 != 0), None)
                 }
                 Phase::Dummy => Slot {
@@ -164,10 +178,34 @@ const SLV_WR_STATUS: usize = 0x30 / 4;
 const PIN: usize = 0x34 / 4;
 const SLAVE: usize = 0x38 / 4;
 const W0: usize = 0x80 / 4;
+const DMA_CONF: usize = 0x100 / 4;
+const DMA_OUT_LINK: usize = 0x104 / 4;
+const DMA_INT_RAW: usize = 0x114 / 4;
+const DMA_INT_CLR: usize = 0x11c / 4;
 
 const USR: u32 = 1 << 18;
+/// DMA_CONF: OUT_RST.
+const OUT_RST: u32 = 1 << 3;
+/// DMA_OUT_LINK: OUTLINK_START and RESTART, and the descriptor's address bits.
+const OUTLINK_START: u32 = 3 << 29;
+const OUTLINK_ADDR: u32 = 0xf_ffff;
+/// DMA_INT_RAW: OUT_DONE, OUT_EOF and OUT_TOTAL_EOF.
+const OUT_SENT: u32 = 7 << 6;
 const TRANS_DONE: u32 = 1 << 4;
 const TRANS_INTEN: u32 = 1 << 9;
+
+/// A transfer whose edges stay off the pins: its bits, for whoever is on the
+/// other end. Times in CPU cycles.
+#[derive(Debug, Clone)]
+pub(crate) struct SpiBurst {
+    pub at: u64,
+    /// The first rising SCK edge and the SCK period.
+    pub first: u64,
+    pub period: u64,
+    /// From the top bit of the first byte on.
+    pub bits: Arc<[u8]>,
+    pub count: u32,
+}
 
 /// One controller.
 #[derive(Debug, Clone)]
@@ -180,6 +218,11 @@ pub(crate) struct Spi {
     pub cs: [bool; 3],
     busy: bool,
     trans: Option<Trans>,
+    /// What DMA has for the next transaction.
+    dma: Option<Arc<[u8]>>,
+    /// The next transaction may go as a burst.
+    pub quiet: bool,
+    pub burst: Option<SpiBurst>,
 }
 
 impl Spi {
@@ -208,6 +251,9 @@ impl Spi {
             cs: [true; 3],
             busy: false,
             trans: None,
+            dma: None,
+            quiet: false,
+            burst: None,
         };
         s.idle();
         s
@@ -243,8 +289,28 @@ impl Spi {
                 false
             }
             PIN if !self.busy => self.idle(),
+            DMA_CONF if v & OUT_RST != 0 => {
+                self.dma = None;
+                false
+            }
+            DMA_INT_CLR => {
+                self.regs[DMA_INT_RAW] &= !v;
+                false
+            }
             _ => false,
         }
+    }
+
+    /// The first descriptor's address if writing `v` to the register at
+    /// `off` starts transmit DMA (descriptors are in internal DRAM).
+    pub fn starts_dma(off: u32, v: u32) -> Option<u32> {
+        (off as usize / 4 == DMA_OUT_LINK && v & OUTLINK_START != 0)
+            .then_some(0x3ff0_0000 | v & OUTLINK_ADDR)
+    }
+
+    /// Send `bytes`, gathered from a descriptor chain, in the next transaction.
+    pub fn load_dma(&mut self, bytes: Vec<u8>) {
+        self.dma = Some(bytes.into());
     }
 
     /// Set the idle levels of SCK and the chip selects; true if one changed.
@@ -326,10 +392,11 @@ impl Spi {
         let phases = self.phases();
         self.trans = Some(Trans {
             regs: self.regs,
+            dma: self.dma.take(),
             len: phases.iter().map(|ph| ph.1).sum(),
             phases,
-            t0: now + setup * p,
-            p,
+            start: now + setup * p,
+            period: p,
             cpol,
             cpha: (user & 1 << 7 != 0) != cpol,
             next: 0,
@@ -337,7 +404,54 @@ impl Spi {
         });
         self.busy = true;
         self.queue.push_back((now, Ev::Cs(true)));
+        if self.quiet {
+            self.send_burst(now);
+        }
         self.fill();
+    }
+
+    /// Give the transaction just started as a burst, if it only sends and its
+    /// data is good at rising edges (modes 0 and 3): what is left for the
+    /// pins is MOSI's last level.
+    fn send_burst(&mut self, now: u64) {
+        let Some(t) = &mut self.trans else {
+            return;
+        };
+        let sends = |(phase, _): &(Phase, u32)| match phase {
+            Phase::Cmd | Phase::Addr | Phase::Out => true,
+            Phase::Duplex => t.regs[USER] & 3 << 27 == 1 << 27,
+            Phase::Dummy | Phase::In => false,
+        };
+        if t.cpha != t.cpol || t.len == 0 || !t.phases.iter().all(sends) {
+            return;
+        }
+        let bits = match (&t.dma, &t.phases[..]) {
+            // As they lie in memory.
+            (Some(bytes), [_])
+                if t.regs[CTRL] & 1 << 26 == 0 && bytes.len() * 8 >= t.len as usize =>
+            {
+                bytes.clone()
+            }
+            _ => {
+                let mut bytes = vec![0; t.len.div_ceil(8) as usize];
+                for i in 0..t.len {
+                    let bit = t.slot(i).out == Some(true);
+                    bytes[i as usize / 8] |= u8::from(bit) << (7 - i % 8);
+                }
+                bytes.into()
+            }
+        };
+        let last = t.len - 1;
+        let level = bits[last as usize / 8] >> (7 - last % 8) & 1 != 0;
+        self.burst = Some(SpiBurst {
+            at: now,
+            first: t.edge(if t.cpol { 2 } else { 1 }),
+            period: t.period,
+            bits,
+            count: t.len,
+        });
+        insert(&mut self.queue, t.edge(2 * last), Ev::Mosi(level));
+        t.next = t.len;
     }
 
     /// Queue SCK cycles until the next one to queue starts after the first
@@ -402,7 +516,9 @@ impl Spi {
                 }
                 Ev::Done => {
                     self.busy = false;
-                    self.trans = None;
+                    if self.trans.take().is_some_and(|t| t.dma.is_some()) {
+                        self.regs[DMA_INT_RAW] |= OUT_SENT;
+                    }
                     self.regs[CMD] &= !USR;
                     self.regs[SLAVE] |= TRANS_DONE;
                     changed |= self.idle();
@@ -551,6 +667,72 @@ mod tests {
             bits(&run(&mut s, true, |_| false)),
             byte_bits(0x81, 8, false)
         );
+    }
+
+    #[test]
+    fn dma_replaces_the_data_buffer_once() {
+        let mut s = master(MHZ1);
+        assert_eq!(
+            Spi::starts_dma(0x104, 1 << 29 | 0xb_0010),
+            Some(0x3ffb_0010)
+        );
+        assert_eq!(Spi::starts_dma(0x104, 1 << 28 | 0xb_0010), None);
+        // 66 bytes, more than the buffer holds.
+        let bytes: Vec<u8> = (0..66).map(|k| 3 * k + 1).collect();
+        s.load_dma(bytes.clone());
+        s.write(0x1c, USR_MOSI, 0, 1);
+        s.write(0x80, 0xff, 0, 1);
+        s.write(0x28, 8 * 66 - 1, 0, 1);
+        s.write(0x00, USR, 0, 1);
+        let sent = bits(&run(&mut s, true, |_| false));
+        let want: Vec<bool> = (bytes.iter())
+            .flat_map(|&b| byte_bits(b.into(), 8, false))
+            .collect();
+        assert_eq!(sent, want);
+        assert_eq!(s.read(0x114), OUT_SENT);
+        s.write(0x11c, OUT_SENT, 0, 1);
+        assert_eq!(s.read(0x114), 0);
+        // The next transaction is from the buffer again.
+        s.write(0x28, 7, 0, 1);
+        s.write(0x00, USR, 100_000, 1);
+        assert_eq!(
+            bits(&run(&mut s, true, |_| false)),
+            byte_bits(0xff, 8, false)
+        );
+    }
+
+    #[test]
+    fn a_quiet_transfer_is_a_burst_of_the_same_bits_and_length() {
+        let transfer = |quiet: bool, mode3: bool, dma: bool| {
+            let mut s = master(MHZ1);
+            s.write(0x34, u32::from(mode3) << 29, 0, 1);
+            s.write(0x1c, USR_MOSI, 0, 1);
+            s.write(0x80, 0x5a_c3_0f_a5, 0, 1);
+            s.write(0x28, 20, 0, 1);
+            if dma {
+                s.load_dma(vec![0x12, 0x34, 0x56]);
+            }
+            s.quiet = quiet;
+            s.write(0x00, USR, 100, 1);
+            let t = run(&mut s, true, |_| false);
+            (t, s.burst.take(), s.mosi)
+        };
+        for (mode3, dma) in [(false, false), (true, false), (false, true)] {
+            let (edges, none, mosi) = transfer(false, mode3, dma);
+            assert!(none.is_none());
+            let (quiet, burst, quiet_mosi) = transfer(true, mode3, dma);
+            let burst = burst.unwrap();
+            assert!(quiet.bits.is_empty());
+            assert_eq!(quiet.cs_low, edges.cs_low);
+            assert_eq!(quiet_mosi, mosi);
+            let told: Vec<(u64, bool)> = (0..burst.count)
+                .map(|k| {
+                    let bit = burst.bits[k as usize / 8] >> (7 - k % 8) & 1 != 0;
+                    (burst.first + u64::from(k) * burst.period, bit)
+                })
+                .collect();
+            assert_eq!(told, edges.bits);
+        }
     }
 
     #[test]

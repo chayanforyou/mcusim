@@ -6,16 +6,28 @@
 import type { Part } from "@/editor/model";
 import {
   BLACK_PILL,
+  CH32V003_EVT,
+  NUCLEO_F446,
   BLUE_PILL,
   D1_MINI,
   ESP01,
   ESP32_DEVKIT,
   NANO,
+  MCU_PIN_NAMES,
+  mcuPin,
   NODEMCU,
   PRO_MINI,
   UNO,
   type Board,
 } from "./boards";
+import {
+  CH32V003,
+  type Ch32Kind,
+  PY32F002A_TSSOP20,
+  PY32F002AL15S_SOP8,
+  STC8G1K08A_DIP,
+  STM8S003_TSSOP20,
+} from "./chips";
 import { PRESETS, type ModelFamily } from "./models";
 import { PIC_DEVICES } from "./picDevices";
 import {
@@ -41,7 +53,11 @@ export const CHIP_FAMILIES = [
   "AVR",
   "PIC",
   "dsPIC",
+  "STC",
+  "STM8",
   "STM32",
+  "PY32",
+  "CH32",
   "ESP",
 ] as const;
 export type ChipFamily = (typeof CHIP_FAMILIES)[number];
@@ -98,6 +114,7 @@ const KIND_FAMILY: Partial<Record<PartKind, ChipFamily>> = {
   ssr: "Drivers",
   lcd: "Displays & modules",
   glcd: "Displays & modules",
+  oled: "Displays & modules",
   tft: "Displays & modules",
   max7219: "Displays & modules",
   rtc: "Displays & modules",
@@ -112,9 +129,18 @@ const KIND_FAMILY: Partial<Record<PartKind, ChipFamily>> = {
   atmega328p: "AVR",
   picmid: "PIC",
   dspic30f2010: "dsPIC",
+  stc8g1k08a: "STC",
+  stm8s003f3p6: "STM8",
+  py32f002a: "PY32",
+  py32f002al15s: "PY32",
+  ch32v003f4p6: "CH32",
+  ch32v003a4m6: "CH32",
+  ch32v003j4m6: "CH32",
   dspic30f4013: "dsPIC",
   bluePill: "STM32",
   blackPill: "STM32",
+  nucleoF446: "STM32",
+  ch32v003evt: "CH32",
   nodemcu: "ESP",
   d1mini: "ESP",
   esp01: "ESP",
@@ -140,12 +166,32 @@ const BOARDS: Partial<Record<PartKind, Board>> = {
   arduinoProMini: PRO_MINI,
   bluePill: BLUE_PILL,
   blackPill: BLACK_PILL,
+  nucleoF446: NUCLEO_F446,
+  ch32v003evt: CH32V003_EVT,
   nodemcu: NODEMCU,
   d1mini: D1_MINI,
   esp01: ESP01,
   esp01s: ESP01,
   esp32devkit: ESP32_DEVKIT,
 };
+
+/**
+ * A microcontroller's pin in words: on a board by its header name and the chip's own, "D1 (PD1)", on
+ * a bare chip with its number, "PD1, pin 3". `k`: pin index of the part.
+ */
+export function mcuPinTitle(part: Part, k: number): string {
+  const name = pinNamesOf(part)?.[k]?.trim() ?? `pin ${k + 1}`;
+  const board = BOARDS[part.kind];
+  if (board) {
+    const wired = board.pins[k]?.signal;
+    // The Arduinos' header names are not the ATmega328P's.
+    const pin = wired && /^atmega328p/i.test(board.chip) ? mcuPin(wired) : null;
+    const signal = pin === null ? wired : MCU_PIN_NAMES[pin];
+    return signal && signal !== name ? `${name} (${signal})` : name;
+  }
+  // Older files draw some chips by port, not by package pin.
+  return part.pinout === "ports" ? name : `${name}, pin ${k + 1}`;
+}
 
 /** Lower case, letters and digits only: "74HC-595 N" → "74hc595n". */
 export const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -174,11 +220,11 @@ export const previewPart = (e: { placing: Placing }): Part => ({
 /** Peripherals shown by pin names and functions. */
 const PERIPHERALS: [string, RegExp][] = [
   // AN pins may feed an ADC or only comparators (PIC16F628): named for what the pin shows.
-  ["Analog inputs", /^(AN\d+|A\d+|ADC\d+)$/],
-  ["CCP / PWM", /^(CCP\d|P1[A-D])$/],
-  ["UART", /^(TX\d?|RX\d?|U\d?TXD?|U\d?RXD?)$/],
-  ["I2C", /^(SDA|SCL)$/],
-  ["SPI", /^(SCK|SDI|SDO|MOSI|MISO)$/],
+  ["Analog inputs", /^(AI?N\d+|A\d+|ADC\d+|ADC_IN\d+)$/],
+  ["CCP / PWM", /^(CCP\d|P1[A-D]|TIM\d+_CH\dN?)$/],
+  ["UART", /^(TX\d?|RX\d?|U\d?TXD?|U\d?RXD?|TXD|RXD|US?ART\d_(TX|RX))$/],
+  ["I2C", /^(I2C\d?_)?(SDA|SCL)$/],
+  ["SPI", /^(SPI\d?_)?(SCK|SDI|SDO|MOSI|MISO)$/],
   ["Comparator", /^(C\d?IN\d?[+-]?|CIN[+-])$/],
   ["Timer clock input", /^T\dCKI$/],
   ["External interrupt", /^INT\d?$/],
@@ -213,6 +259,13 @@ const PACKAGE_ORDER: Partial<Record<PartKind, string>> = {
   lm35: "TI SNIS159H, TO-92",
 };
 
+/** Package pins from their "/"-joined functions, pin 1 first. */
+const packageRows = (pkg: string[]): ChipPinRow[] =>
+  pkg.map((text, k) => {
+    const [name, ...functions] = text.split("/");
+    return { number: k + 1, name, functions };
+  });
+
 interface Seed {
   name: string;
   family: ChipFamily;
@@ -232,14 +285,16 @@ function entry({ name, family, description, placing, keywords = "" }: Seed): Chi
   let mcu = "";
   if (placing.kind === "picmid") {
     const d = PIC_DEVICES.find((x) => x.name === placing.model)!;
-    pins = d.package.map((p, k) => {
-      const [pin, ...functions] = p.split("/");
-      return { number: k + 1, name: pin, functions };
-    });
+    pins = packageRows(d.package);
     pinSource = "package";
     facts.push(`Program memory: ${d.words / 1024}K words (14-bit)`);
     if (d.eeprom) facts.push(`Data EEPROM: ${d.eeprom} bytes`);
   } else if (def.firmware) {
+    if (placing.kind === "stc8g1k08a") pins = packageRows(STC8G1K08A_DIP);
+    if (placing.kind === "stm8s003f3p6") pins = packageRows(STM8S003_TSSOP20);
+    if (placing.kind === "py32f002a") pins = packageRows(PY32F002A_TSSOP20);
+    if (placing.kind === "py32f002al15s") pins = packageRows(PY32F002AL15S_SOP8);
+    if (placing.kind in CH32V003) pins = packageRows(CH32V003[placing.kind as Ch32Kind]);
     // A loaded program's summary names the MCU on the board ("STM32F103C8").
     mcu = def.summary?.({ ...part, text: "-" }) ?? "";
     if (mcu && mcu !== name) facts.push(`MCU: ${mcu}`);

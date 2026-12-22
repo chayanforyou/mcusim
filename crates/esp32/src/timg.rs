@@ -127,7 +127,7 @@ impl Timer {
 #[derive(Debug, Clone)]
 pub(crate) struct Group {
     /// T0, T1 and the LACT.
-    t: [Timer; 3],
+    timers: [Timer; 3],
     int_ena: u32,
     int_raw: u32,
     /// Edge-interrupt pulses not yet seen (INT_BIT positions).
@@ -138,7 +138,7 @@ pub(crate) struct Group {
 impl Group {
     pub fn new() -> Self {
         Self {
-            t: [Timer::new(), Timer::new(), Timer::new()],
+            timers: [Timer::new(), Timer::new(), Timer::new()],
             int_ena: 0,
             int_raw: 0,
             pulses: 0,
@@ -158,7 +158,7 @@ impl Group {
     }
 
     pub fn next_event(&self, cpu_div: u64) -> u64 {
-        self.t
+        self.timers
             .iter()
             .map(|t| t.alarm_at(cpu_div))
             .min()
@@ -167,7 +167,7 @@ impl Group {
 
     /// Fire the alarms due at `now`.
     pub fn service(&mut self, now: u64, cpu_div: u64) {
-        for (t, bit) in self.t.iter_mut().zip(INT_BIT) {
+        for (t, bit) in self.timers.iter_mut().zip(INT_BIT) {
             let at = t.alarm_at(cpu_div);
             if at <= now {
                 t.rebase(at, cpu_div);
@@ -185,14 +185,14 @@ impl Group {
 
     /// Re-base both counters (before a clock change).
     pub fn rebase(&mut self, now: u64, cpu_div: u64) {
-        for t in &mut self.t {
+        for t in &mut self.timers {
             t.rebase(now, cpu_div);
         }
     }
 
     pub fn read(&self, off: u32) -> u32 {
         if let Some((k, off)) = reg(off) {
-            let t = &self.t[k];
+            let t = &self.timers[k];
             return match off {
                 0x00 => t.config,
                 0x04 => t.latched as u32,
@@ -214,7 +214,7 @@ impl Group {
 
     pub fn write(&mut self, off: u32, v: u32, now: u64, cpu_div: u64) {
         if let Some((k, off)) = reg(off) {
-            let t = &mut self.t[k];
+            let t = &mut self.timers[k];
             t.rebase(now, cpu_div);
             let lo = |x: u64| x & !0xffff_ffff | u64::from(v);
             let hi = |x: u64| x & 0xffff_ffff | u64::from(v) << 32;

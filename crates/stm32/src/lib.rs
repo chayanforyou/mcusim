@@ -5,6 +5,9 @@
 //! single-precision FPU instructions of the Cortex-M4F), takes exceptions
 //! through its NVIC and counts SysTick and the DWT cycle counter. It reaches
 //! memory and peripherals through a [`Bus`].
+//!
+//! Two chips of other makers have peripherals close enough to run here too:
+//! the PY32F002A (Cortex-M0+) and the CH32V003, whose RISC-V core is [`Rv`].
 
 mod adc;
 mod alu;
@@ -14,16 +17,16 @@ mod cpu;
 mod exec;
 mod fpu;
 mod gpio;
-mod i2c;
 pub mod image;
+mod pfic;
 mod rcc;
+mod rv;
+mod rvc;
 mod scs;
-mod spi;
-mod timer;
-mod usart;
 
 pub use bus::Bus;
-pub use chip::{by_name, Family, PinEvent, Stm32, Variant, VARIANTS};
-pub use cpu::{Cpu, Halt};
+pub use chip::{by_name, Family, Package, PinEvent, Stm32, Variant, VARIANTS};
+pub use cpu::{Core, Cpu, Halt};
 pub use gpio::Drive;
 pub use image::Image;
+pub use rv::Rv;

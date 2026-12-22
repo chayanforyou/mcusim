@@ -19,8 +19,8 @@ function supplied(file: string, volts: number, ...taps: Pt[]): Sketch {
 }
 
 /** Wires each pin straight up to the supply rail. */
-const toRail = (s: Sketch, ...pins: string[]) =>
-  pins.reduce((t, pin) => t.wire(pin, [t.pin(pin)[0], RAIL]), s);
+const toRail = (sketch: Sketch, ...pins: string[]) =>
+  pins.reduce((t, pin) => t.wire(pin, [t.pin(pin)[0], RAIL]), sketch);
 
 interface LowSide {
   volts: number;
@@ -38,7 +38,7 @@ interface LowSide {
  * pulling it down, and an LED with R3 from the rail into the collector or drain.
  */
 function lowSide(file: string, d: LowSide): Sketch {
-  const s = supplied(file, d.volts, [260, RAIL], [500, RAIL])
+  const sketch = supplied(file, d.volts, [260, RAIL], [500, RAIL])
     .add("S1", d.input, [260, 220], { rot: 1 })
     .add("R1", "resistor", [340, 360], { params: { ohms: d.rIn } })
     .add("Q1", d.q[0], [480, 360], { model: d.q[1] })
@@ -49,12 +49,13 @@ function lowSide(file: string, d: LowSide): Sketch {
     .ground("Q1.3")
     .wire("R3.2", "LED1.anode")
     .wire("LED1.cathode", "Q1.1");
-  toRail(s, "S1.1", "R3.1");
+  toRail(sketch, "S1.1", "R3.1");
   if (d.pull)
-    s.add("R2", "resistor", [400, 420], { rot: 1, params: { ohms: d.pull } })
+    sketch
+      .add("R2", "resistor", [400, 420], { rot: 1, params: { ohms: d.pull } })
       .wire([400, 360], "R2.1")
       .ground("R2.2");
-  return s.probes("Q1.2", "Q1.1");
+  return sketch.probes("Q1.2", "Q1.1");
 }
 
 export const TRANSISTORS: Example[] = [
@@ -96,7 +97,7 @@ export const TRANSISTORS: Example[] = [
       "Open S1 and R2 lifts the base to the emitter: Q1 turns off.",
     ],
     build: () => {
-      const s = supplied("pnp-high-side-switch.mcusim", 5, [300, RAIL], [400, RAIL])
+      const sketch = supplied("pnp-high-side-switch.mcusim", 5, [300, RAIL], [400, RAIL])
         .add("Q1", "pnp", [320, 200], { rot: 2, model: "2N3906" })
         .add("R2", "resistor", [400, 160], { rot: 1, params: { ohms: 47e3 } })
         .add("R1", "resistor", [480, 200], { params: { ohms: 10e3 } })
@@ -109,7 +110,7 @@ export const TRANSISTORS: Example[] = [
         .wire("Q1.collector", "R3.1")
         .wire("R3.2", "LED1.anode")
         .ground("LED1.cathode");
-      return toRail(s, "Q1.emitter", "R2.1").probes("Q1.base", "Q1.collector").done();
+      return toRail(sketch, "Q1.emitter", "R2.1").probes("Q1.base", "Q1.collector").done();
     },
   },
   {
@@ -126,7 +127,7 @@ export const TRANSISTORS: Example[] = [
       "The output is bigger than the input and upside down.",
     ],
     build: () => {
-      const s = supplied("common-emitter.mcusim", 12, [420, RAIL], [520, RAIL])
+      const sketch = supplied("common-emitter.mcusim", 12, [420, RAIL], [520, RAIL])
         .add("FG1", "funcGen", [260, 340], { params: { freq: 1e3, amplitude: 0.1 } })
         .add("C1", "capacitor", [340, 260], { params: { farads: 1e-6 } })
         .add("R1", "resistor", [420, 180], { rot: 1, params: { ohms: 47e3 } })
@@ -148,7 +149,7 @@ export const TRANSISTORS: Example[] = [
         .ground("RL.2")
         .label([260, 260], "in", 3)
         .label([700, 220], "out", 3);
-      return toRail(s, "R1.1", "RC.1").probes("in", "out").done();
+      return toRail(sketch, "R1.1", "RC.1").probes("in", "out").done();
     },
   },
   {
@@ -165,7 +166,7 @@ export const TRANSISTORS: Example[] = [
       "Q1 supplies the current, so the 1 kΩ load hardly loads the source.",
     ],
     build: () => {
-      const s = supplied("emitter-follower.mcusim", 12, [420, RAIL], [520, RAIL])
+      const sketch = supplied("emitter-follower.mcusim", 12, [420, RAIL], [520, RAIL])
         .add("FG1", "funcGen", [260, 340], { params: { freq: 1e3, amplitude: 1 } })
         .add("C1", "capacitor", [340, 260], { params: { farads: 10e-6 } })
         .add("R1", "resistor", [420, 180], { rot: 1, params: { ohms: 10e3 } })
@@ -186,7 +187,7 @@ export const TRANSISTORS: Example[] = [
         .ground("RL.2")
         .label([260, 260], "in", 3)
         .label([700, 300], "out", 3);
-      return toRail(s, "R1.1", "Q1.collector").probes("in", "out").settings({ window: 3e-3 }).done();
+      return toRail(sketch, "R1.1", "Q1.collector").probes("in", "out").settings({ window: 3e-3 }).done();
     },
   },
   {
@@ -229,7 +230,7 @@ export const TRANSISTORS: Example[] = [
       "Turn RV1 and AM2 barely moves.",
     ],
     build: () => {
-      const s = supplied("current-mirror.mcusim", 12, [280, RAIL], [480, RAIL])
+      const sketch = supplied("current-mirror.mcusim", 12, [280, RAIL], [480, RAIL])
         .add("R1", "resistor", [280, 180], { rot: 1, params: { ohms: 10e3 } })
         .add("AM1", "ammeter", [280, 280], { rot: 1 })
         .add("Q1", "npn", [260, 400], { model: "2N3904" })
@@ -245,7 +246,7 @@ export const TRANSISTORS: Example[] = [
         .wire("RV1.wiper", [520, 240], [480, 240])
         .wire("AM2.2", "Q2.collector")
         .ground("Q2.emitter");
-      return toRail(s, "R1.1", "RV1.end 1").probes("i:AM1", "i:AM2").done();
+      return toRail(sketch, "R1.1", "RV1.end 1").probes("i:AM1", "i:AM2").done();
     },
   },
   {
@@ -262,7 +263,7 @@ export const TRANSISTORS: Example[] = [
       "That holds the LEDs at about 20 mA, whatever V1 is.",
     ],
     build: () => {
-      const s = supplied("constant-current-led.mcusim", 12, [300, RAIL], [440, RAIL])
+      const sketch = supplied("constant-current-led.mcusim", 12, [300, RAIL], [440, RAIL])
         .add("LED1", "led", [300, 160], { rot: 1, model: "Red" })
         .add("LED2", "led", [300, 240], { rot: 1, model: "Red" })
         .add("LED3", "led", [300, 320], { rot: 1, model: "Red" })
@@ -281,7 +282,7 @@ export const TRANSISTORS: Example[] = [
         .wire([440, 400], [220, 400], [220, 480], "Q1.base")
         .ground("Q2.emitter")
         .ground("R4.2");
-      return toRail(s, "R1.1", "LED1.anode").probes("sense", "i:LED1").done();
+      return toRail(sketch, "R1.1", "LED1.anode").probes("sense", "i:LED1").done();
     },
   },
   {
@@ -322,7 +323,7 @@ export const TRANSISTORS: Example[] = [
       "M1 then connects the LED to the 12 V rail.",
     ],
     build: () => {
-      const s = supplied("p-mosfet-high-side.mcusim", 12, [300, RAIL], [400, RAIL])
+      const sketch = supplied("p-mosfet-high-side.mcusim", 12, [300, RAIL], [400, RAIL])
         .add("M1", "pmos", [320, 200], { rot: 2, model: "IRF9540N" })
         .add("R2", "resistor", [400, 160], { rot: 1, params: { ohms: 10e3 } })
         .add("Q1", "npn", [680, 300], { model: "2N3904" })
@@ -342,7 +343,7 @@ export const TRANSISTORS: Example[] = [
         .ground("LED1.cathode")
         .label([560, 200], "gate", 3)
         .label([300, 250], "out", 2);
-      return toRail(s, "M1.source", "R2.1").probes("gate", "out").done();
+      return toRail(sketch, "M1.source", "R2.1").probes("gate", "out").done();
     },
   },
   {
@@ -359,7 +360,7 @@ export const TRANSISTORS: Example[] = [
       "Change V1 from 9 V to 24 V: AM1 hardly moves.",
     ],
     build: () => {
-      const s = supplied("jfet-current-limiter.mcusim", 12, [320, RAIL])
+      const sketch = supplied("jfet-current-limiter.mcusim", 12, [320, RAIL])
         .add("AM1", "ammeter", [320, 160], { rot: 1 })
         .add("J1", "njf", [300, 240], { model: "2N5457" })
         .add("R1", "resistor", [320, 340], { rot: 1, params: { ohms: 100 } })
@@ -369,7 +370,7 @@ export const TRANSISTORS: Example[] = [
         .wire("J1.gate", [260, 400], [320, 400])
         .wire("R1.2", [320, 400], "LED1.anode")
         .ground("LED1.cathode");
-      return toRail(s, "AM1.1").probes("i:AM1").done();
+      return toRail(sketch, "AM1.1").probes("i:AM1").done();
     },
   },
   {
@@ -386,7 +387,7 @@ export const TRANSISTORS: Example[] = [
       "The LED shows y.",
     ],
     build: () => {
-      const s = supplied("transistor-not-gate.mcusim", 5, [260, RAIL], [480, RAIL])
+      const sketch = supplied("transistor-not-gate.mcusim", 5, [260, RAIL], [480, RAIL])
         .add("S1", "switch", [260, 200], { rot: 1 })
         .add("R2", "resistor", [260, 360], { rot: 1, params: { ohms: 10e3 } })
         .add("R1", "resistor", [340, 300], { params: { ohms: 10e3 } })
@@ -405,7 +406,7 @@ export const TRANSISTORS: Example[] = [
         .ground("LED1.cathode")
         .label([260, 300], "a", 2)
         .label([560, 240], "y", 3);
-      return toRail(s, "S1.1", "RC.1").logic("a", "y").done();
+      return toRail(sketch, "S1.1", "RC.1").logic("a", "y").done();
     },
   },
   {
@@ -422,7 +423,7 @@ export const TRANSISTORS: Example[] = [
       "On, 4.7 A flows through RL; off, the collector rises to 48 V.",
     ],
     build: () => {
-      const s = supplied("igbt-power-switch.mcusim", 48, [440, RAIL])
+      const sketch = supplied("igbt-power-switch.mcusim", 48, [440, RAIL])
         .add("V2", "pulseVoltage", [260, 360], {
           params: { v1: 0, v2: 15, period: 1e-3, width: 0.5e-3 },
         })
@@ -436,7 +437,7 @@ export const TRANSISTORS: Example[] = [
         .ground("Q1.emitter")
         .label([260, 280], "drive", 3)
         .label([440, 220], "collector", 0);
-      return toRail(s, "RL.1").probes("drive", "collector").settings({ window: 3e-3 }).done();
+      return toRail(sketch, "RL.1").probes("drive", "collector").settings({ window: 3e-3 }).done();
     },
   },
   {
@@ -453,7 +454,7 @@ export const TRANSISTORS: Example[] = [
       "Tap S2 to take its current away and it drops out.",
     ],
     build: () => {
-      const s = supplied("scr-latch.mcusim", 12, [260, RAIL], [460, RAIL])
+      const sketch = supplied("scr-latch.mcusim", 12, [260, RAIL], [460, RAIL])
         .add("S1", "pushButton", [260, 200], { rot: 1 })
         .add("R2", "resistor", [340, 400], { params: { ohms: 1e3 } })
         .add("R3", "resistor", [380, 460], { rot: 1, params: { ohms: 1e3 } })
@@ -472,7 +473,7 @@ export const TRANSISTORS: Example[] = [
         .ground("Q1.cathode")
         .note([180, 200], "S1 fires", { size: 14, color: "grey" })
         .note([600, 400], "S2 resets", { size: 14, color: "grey" });
-      return toRail(s, "S1.1", "R1.1").probes("Q1.anode", "i:LED1").done();
+      return toRail(sketch, "S1.1", "R1.1").probes("Q1.anode", "i:LED1").done();
     },
   },
   {
@@ -489,7 +490,7 @@ export const TRANSISTORS: Example[] = [
       "D1 catches the coil's kick when Q1 turns off.",
     ],
     build: () => {
-      const s = supplied(
+      const sketch = supplied(
         "relay-driver.mcusim",
         5,
         [280, RAIL],
@@ -519,7 +520,7 @@ export const TRANSISTORS: Example[] = [
         .ground([620, 340])
         .wire("K1.NO", [640, 340], [740, 340], "D2.cathode")
         .wire("K1.NC", [600, 380], [840, 380], "D3.cathode");
-      return toRail(s, "K1.coil 2").probes("Q1.collector").done();
+      return toRail(sketch, "K1.coil 2").probes("Q1.collector").done();
     },
   },
   {
@@ -536,7 +537,7 @@ export const TRANSISTORS: Example[] = [
       "That base recovers through 47 kΩ, so the LEDs take turns.",
     ],
     build: () => {
-      const s = supplied(
+      const sketch = supplied(
         "astable-multivibrator.mcusim",
         9,
         [320, RAIL],
@@ -550,7 +551,8 @@ export const TRANSISTORS: Example[] = [
         { n: 2, x: 700, led: "Green" },
       ]) {
         const [q, rb, c] = [`Q${n}`, `RB${n}`, `C${n}`];
-        s.add(`R${n}`, "resistor", [x, 160], { rot: 1, params: { ohms: 470 } })
+        sketch
+          .add(`R${n}`, "resistor", [x, 160], { rot: 1, params: { ohms: 470 } })
           .add(`LED${n}`, "led", [x, 280], { rot: 1, model: led })
           .add(q, "npn", [x - 20, 400], { model: "2N3904" })
           .add(rb, "resistor", [x - 100, 240], { rot: 1, params: { ohms: 47e3 } })
@@ -560,10 +562,10 @@ export const TRANSISTORS: Example[] = [
           .wire(`${rb}.2`, [x - 100, 340], [x - 100, 400], `${q}.base`)
           .wire(`${c}.2`, [x - 100, 340])
           .ground(`${q}.emitter`);
-        toRail(s, `R${n}.1`, `${rb}.1`);
+        toRail(sketch, `R${n}.1`, `${rb}.1`);
       }
       return (
-        s
+        sketch
           .wire([420, 340], "C2.1")
           // Q2's collector goes back under both transistors to C1.
           .wire([700, 340], [760, 340], [760, 480], [200, 480], [200, 340], "C1.1")

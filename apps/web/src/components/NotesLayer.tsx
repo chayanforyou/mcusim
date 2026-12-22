@@ -20,8 +20,8 @@ export function NotesLayer({
 }) {
   return (
     <g className="pointer-events-none" data-notes="">
-      {notes.map((n) => (
-        <NoteShape key={n.id} note={n} marked={marked.includes(n.id)} />
+      {notes.map((note) => (
+        <NoteShape key={note.id} note={note} marked={marked.includes(note.id)} />
       ))}
     </g>
   );
@@ -105,11 +105,11 @@ export function NoteSelection({ notes, k }: { notes: readonly Note[]; k: number 
   const r = 4 / k;
   return (
     <g className="pointer-events-none" {...SKIP}>
-      {notes.map((n) => {
-        const [[x0, y0], [x1, y1]] = noteBounds(n);
+      {notes.map((note) => {
+        const [[x0, y0], [x1, y1]] = noteBounds(note);
         return (
           <rect
-            key={n.id}
+            key={note.id}
             {...SKIP}
             x={x0 - pad}
             y={y0 - pad}

@@ -75,19 +75,19 @@ export const patternGen: PartDef = {
       return typeof r === "string" ? r : null;
     },
   },
-  summary: (p) => {
-    const r = parsePattern(p.text ?? "");
+  summary: (part) => {
+    const r = parsePattern(part.text ?? "");
     return typeof r === "string" ? "pattern" : `${r.length} words`;
   },
-  toElements: (p, nets) => [
+  toElements: (part, nets) => [
     {
       kind: "logic",
-      id: p.id,
+      id: part.id,
       chip: "pattern",
       pins: nets,
-      model: { RATE: p.params.rate, LOOP: p.params.loop, VCC: p.params.vcc },
-      firmware: p.text ?? "",
+      model: { RATE: part.params.rate, LOOP: part.params.loop, VCC: part.params.vcc },
+      firmware: part.text ?? "",
     },
   ],
-  pinCurrents: (p, dev) => PATTERN_PINS.map((q) => dev[`${p.id}:${q.name}`]?.[0] ?? 0),
+  pinCurrents: (part, dev) => PATTERN_PINS.map((q) => dev[`${part.id}:${q.name}`]?.[0] ?? 0),
 };

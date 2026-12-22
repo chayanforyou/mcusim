@@ -46,10 +46,10 @@ export const ExampleThumbnail = memo(function ExampleThumbnail({
 });
 
 function Drawing({ example }: { example: Example }) {
-  const s = schematicOf(example);
-  const v = schematicBox(s);
+  const schematic = schematicOf(example);
+  const v = schematicBox(schematic);
   if (!v) return null;
-  const { loose } = connectivity(s);
+  const { loose } = connectivity(schematic);
   return (
     <svg
       viewBox={`${v.x} ${v.y} ${v.w} ${v.h}`}
@@ -57,11 +57,18 @@ function Drawing({ example }: { example: Example }) {
       // Thin, even lines at any scale; a static picture, so no pointer events.
       className="pointer-events-none size-full text-[var(--part)] [&_*]:[vector-effect:non-scaling-stroke] [&_*]:[stroke-width:1.1px]"
     >
-      {s.wires.map((w) => (
-        <line key={w.id} x1={w.a[0]} y1={w.a[1]} x2={w.b[0]} y2={w.b[1]} stroke="var(--wire)" />
+      {schematic.wires.map((wire) => (
+        <line
+          key={wire.id}
+          x1={wire.a[0]}
+          y1={wire.a[1]}
+          x2={wire.b[0]}
+          y2={wire.b[1]}
+          stroke="var(--wire)"
+        />
       ))}
-      {s.parts.map((p) => (
-        <PartView key={p.id} part={p} bare loose={loose[p.id]} />
+      {schematic.parts.map((part) => (
+        <PartView key={part.id} part={part} bare loose={loose[part.id]} />
       ))}
     </svg>
   );

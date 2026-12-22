@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/avr", "crates/dspic", "crates/engine-core", "crates/engine-wasm", "crates/pic", "crates/stm32", "crates/xtensa", "crates/esp8266", "crates/esp32", "crates/ihex"]
+members = ["crates/avr", "crates/dspic", "crates/engine-core", "crates/engine-wasm", "crates/pic", "crates/stm32", "crates/xtensa", "crates/esp8266", "crates/esp32", "crates/ihex", "crates/stc8", "crates/stm8", "crates/st-periph"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +19,9 @@ xtensa = { path = "crates/xtensa" }
 esp8266 = { path = "crates/esp8266" }
 esp32 = { path = "crates/esp32" }
 ihex = { path = "crates/ihex" }
+stc8 = { path = "crates/stc8" }
+stm8 = { path = "crates/stm8" }
+st-periph = { path = "crates/st-periph" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2"

@@ -8,7 +8,7 @@
 //! samples are then taken again from the analog voltages at that instant.
 
 use super::{ChipDef, Io, IoDrive, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 use dspic::{Analog, Device, Dspic, DSPIC30F2010, DSPIC30F4013};
 
 /// Smallest and largest speculation window (cycles).
@@ -26,16 +26,16 @@ const MIN_VDD: f64 = 2.5;
 const MIN_RESET_PULSE: f64 = 2e-6;
 
 const PARAMS: [Param; 8] = [
-    p(&["VDD", "VCC"], 5.0),
-    p(&["FCY", "CLOCK"], 24.576e6),
-    p(&["TR"], 10e-9),
-    p(&["ROUT"], 70.0),
-    p(&["RPULL"], 1e12),
-    p(&["RIN"], 1e9),
-    p(&["VIH"], f64::NAN),
+    param(&["VDD", "VCC"], 5.0),
+    param(&["FCY", "CLOCK"], 24.576e6),
+    param(&["TR"], 10e-9),
+    param(&["ROUT"], 70.0),
+    param(&["RPULL"], 1e12),
+    param(&["RIN"], 1e9),
+    param(&["VIH"], f64::NAN),
     // A crystal on OSC1 / OSC2 (`PowerPins::osc`): FCY then follows from it
     // and the firmware's FOSC configuration word (`crystal_fcy`).
-    p(&["XTAL"], f64::NAN),
+    param(&["XTAL"], f64::NAN),
 ];
 
 /// Address of the FOSC configuration word.
@@ -89,7 +89,7 @@ pub fn build(
     let dev = [&DSPIC30F2010, &DSPIC30F4013]
         .into_iter()
         .find(|d| d.name.eq_ignore_ascii_case(name))?;
-    Some(make(dev, given, firmware.unwrap_or("")))
+    Some(build_chip(dev, given, firmware.unwrap_or("")))
 }
 
 /// Port pins of `dev` in the part's pin order: ports in order, bits ascending.
@@ -104,10 +104,14 @@ pub fn port_pins(dev: &Device) -> Vec<(char, u8)> {
         .collect()
 }
 
-fn make(dev: &'static Device, given: &ModelParams, firmware: &str) -> Result<ChipDef, String> {
+fn build_chip(
+    dev: &'static Device,
+    given: &ModelParams,
+    firmware: &str,
+) -> Result<ChipDef, String> {
     let lname = dev.name.to_ascii_lowercase();
-    let [vdd, fcy, tr, rout, rpull, rin, vih, xtal] = read(&lname, &PARAMS, given)?;
-    if !(vdd > 0.0 && fcy > 0.0 && tr >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
+    let [vdd, fcy, transition, rout, rpull, rin, vih, xtal] = read(&lname, &PARAMS, given)?;
+    if !(vdd > 0.0 && fcy > 0.0 && transition >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
         return Err(format!(
             "{lname}: need VDD, FCY, ROUT, RPULL, RIN > 0 and TR >= 0"
         ));
@@ -138,8 +142,8 @@ fn make(dev: &'static Device, given: &ModelParams, firmware: &str) -> Result<Chi
         vcc: vdd,
         vil: 0.2 * vdd,
         vih: if vih.is_nan() { 0.8 * vdd } else { vih },
-        tpd: 0.0,
-        tr,
+        delay: 0.0,
+        transition,
         rout,
         rin,
         rpull,
@@ -307,7 +311,7 @@ impl Pic {
 
 impl Logic for Pic {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let c = (io.t * self.clock).round().max(0.0) as u64;
+        let c = (io.time * self.clock).round().max(0.0) as u64;
         let Some(spec) = self.spec.take() else {
             let d = self.base.clone();
             self.commit(d, io);
@@ -330,7 +334,7 @@ impl Logic for Pic {
         }
         // Re-run from the snapshot to the change; the device sees an input
         // from the first cycle edge after it crossed.
-        let c = (io.t * self.clock - 1e-6).ceil().max(0.0) as u64;
+        let c = (io.time * self.clock - 1e-6).ceil().max(0.0) as u64;
         let mut d = self.base.clone();
         self.run_to(&mut d, c);
         self.window = (2 * c.saturating_sub(self.last_surprise)).clamp(MIN_AHEAD, MAX_AHEAD);

@@ -2,7 +2,7 @@
  * Orthogonal wire routing that makes no new connection. A straight line or an L is used when it
  * is clear and passes no part; otherwise the cheapest detour on the grid (short, few bends).
  */
-import { eq, GRID, onSegmentInterior, route, type Pt } from "./geometry";
+import { samePoint, GRID, onSegmentInterior, route, type Pt } from "./geometry";
 
 export type Seg = readonly [Pt, Pt];
 
@@ -40,7 +40,7 @@ function isClear(legs: Seg[], { points, wires }: Obstacles): boolean {
   const corners = legs.slice(1).map(([p]) => p);
   return legs.every(
     (leg) =>
-      points.every((p) => !onSegmentInterior(p, leg[0], leg[1]) && !corners.some((c) => eq(c, p))) &&
+      points.every((p) => !onSegmentInterior(p, leg[0], leg[1]) && !corners.some((c) => samePoint(c, p))) &&
       wires.every((w) => !overlaps(leg, w) && !corners.some((c) => onSegmentInterior(c, w[0], w[1]))),
   );
 }
@@ -147,11 +147,11 @@ function detour(a: Pt, b: Pt, { points, wires, bodies }: Obstacles): Seg[] | und
 
 /** Legs of a wire from `a` to `b`, or undefined if every way would connect to something else. */
 export function routeClear(a: Pt, b: Pt, obstacles: Obstacles): Seg[] | undefined {
-  if (eq(a, b)) return [];
+  if (samePoint(a, b)) return [];
   const offBodies = (legs: Seg[]) =>
     legs
       .flatMap((l) => pointsAlong(l, HALF))
-      .every((p) => eq(p, a) || eq(p, b) || !inBody(p, obstacles.bodies));
+      .every((p) => samePoint(p, a) || samePoint(p, b) || !inBody(p, obstacles.bodies));
   const simple = [route(a, b), route(a, b, true)].filter((legs) => isClear(legs, obstacles));
   return simple.find(offBodies) ?? detour(a, b, obstacles) ?? simple[0];
 }

@@ -45,9 +45,9 @@ fn arduino_timing() {
     let (mut pulses, mut rise) = (Vec::new(), None);
     for e in events.iter().filter(|e| e.pin == 2) {
         match (e.drive, rise) {
-            (Drive::High, None) => rise = Some(e.t),
+            (Drive::High, None) => rise = Some(e.time),
             (Drive::Low, Some(r)) => {
-                pulses.push((r, e.t));
+                pulses.push((r, e.time));
                 rise = None;
             }
             _ => {}
@@ -60,7 +60,7 @@ fn arduino_timing() {
         .iter()
         .filter(|e| e.pin == 4 && matches!(e.drive, Drive::High | Drive::Low))
         .skip(2)
-        .map(|e| e.t)
+        .map(|e| e.time)
         .collect();
 
     // micros() counts from esp_timer's start during ESP-IDF's startup

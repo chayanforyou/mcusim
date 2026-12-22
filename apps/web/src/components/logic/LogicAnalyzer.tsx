@@ -42,7 +42,7 @@ export interface LogicAnalyzerProps {
   labels?: string[];
   /** Thresholds kept by the caller (a part's parameters); otherwise kept here. */
   thresholds?: Thresholds;
-  onThresholds?(th: Thresholds): void;
+  onThresholds?(thresholds: Thresholds): void;
   /** Logic supply that sets the thresholds kept here until the user edits them (V, default 5). */
   supply?: number;
   /** Protocol decoder over the shown channels (by index); its annotations are drawn on their rows. */
@@ -74,12 +74,12 @@ const rowHeight = (height: number, n: number) =>
   Math.min(MAX_ROW, Math.max(ROW, Math.floor((height - 2) / Math.max(1, n))));
 
 /** Logic analyzer over the live run's net voltages. */
-export function LogicAnalyzer(p: LogicAnalyzerProps) {
+export function LogicAnalyzer(props: LogicAnalyzerProps) {
   const [ownTh, setOwnTh] = useState<Thresholds | null>(null);
   // One object per pair of values: the redraw effect below depends on it.
-  const { low, high } = p.thresholds ?? ownTh ?? cmosThresholds(p.supply ?? 5);
+  const { low, high } = props.thresholds ?? ownTh ?? cmosThresholds(props.supply ?? 5);
   const th = useMemo(() => ({ low, high }), [low, high]);
-  const setTh = p.onThresholds ?? setOwnTh;
+  const setTh = props.onThresholds ?? setOwnTh;
   const [div, setDiv] = useState<number | null>(null);
   const [heldEnd, setHeldEnd] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -91,14 +91,14 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   const { height } = useSize(area);
   const [summary, setSummary] = useState<Summary>({ stats: {}, levels: [], notes: [] });
   const canvas = useRef<HTMLCanvasElement>(null);
-  const perDiv = div ?? niceStep(p.span / DIVS_X);
+  const perDiv = div ?? niceStep(props.span / DIVS_X);
 
   const hosted = useContext(ViewHost) !== null;
-  const row = hosted ? ROW : rowHeight(height, p.channels.length);
+  const row = hosted ? ROW : rowHeight(height, props.channels.length);
 
-  const state = useRef({ ...p, th, perDiv, heldEnd, row });
+  const state = useRef({ ...props, th, perDiv, heldEnd, row });
   useEffect(() => {
-    state.current = { ...p, th, perDiv, heldEnd, row };
+    state.current = { ...props, th, perDiv, heldEnd, row };
   });
 
   useEffect(() => {
@@ -117,7 +117,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
       }
     };
     const request = () => (frame ||= view.requestAnimationFrame(draw));
-    const off = p.buffer.subscribe(request);
+    const off = props.buffer.subscribe(request);
     const ro = new view.ResizeObserver(request);
     ro.observe(el);
     request();
@@ -126,7 +126,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
       ro.disconnect();
       if (frame) view.cancelAnimationFrame(frame);
     };
-  }, [p.buffer]);
+  }, [props.buffer]);
 
   // Redraw at once when the view or the theme (the canvas has its colours) changes.
   const { dark } = useTheme();
@@ -139,7 +139,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
       );
     });
     return () => view.cancelAnimationFrame(id);
-  }, [perDiv, heldEnd, th, row, p.channels, p.decode, dark]);
+  }, [perDiv, heldEnd, th, row, props.channels, props.decode, dark]);
 
   const zoom = (dir: 1 | -1, at = 0.5) => {
     const next = dir > 0 ? niceStep(perDiv * 1.01) : niceStep(perDiv / 2.6);
@@ -156,7 +156,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   // In the dock, hold and zoom live in the dock's bar.
   useViewHost({
     held: heldEnd !== null,
-    setHeld: (on) => setHeldEnd(on ? p.buffer.end : null),
+    setHeld: (on) => setHeldEnd(on ? props.buffer.end : null),
     zoom,
     fit: () => setDiv(null),
   });
@@ -165,7 +165,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   const showMeasures = measures ?? (hosted || width >= WIDE);
 
   const bus = busValue(summary.levels);
-  const free = (p.nets ?? []).filter((n) => !p.channels.includes(n));
+  const free = (props.nets ?? []).filter((n) => !props.channels.includes(n));
   const thresholdInput = (key: keyof Thresholds, label: string) => (
     <label className="flex items-center gap-1 text-xs text-muted">
       {label}
@@ -188,12 +188,12 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-1.5">
-        {p.onAdd && (
+        {props.onAdd && (
           <select
             aria-label="Add channel"
             value=""
-            disabled={free.length === 0 || p.channels.length >= MAX_CHANNELS}
-            onChange={(e) => e.target.value && p.onAdd!(e.target.value)}
+            disabled={free.length === 0 || props.channels.length >= MAX_CHANNELS}
+            onChange={(e) => e.target.value && props.onAdd!(e.target.value)}
             className="h-8 rounded-md bg-raised px-1.5 text-xs text-muted outline-none hover:text-fg"
           >
             <option value="">Add channel…</option>
@@ -207,13 +207,13 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
         {thresholdInput("low", "Low ≤")}
         {thresholdInput("high", "High ≥")}
         <span className="font-mono text-xs text-muted" data-testid="logic-bus">
-          {p.channels.length > 1 &&
+          {props.channels.length > 1 &&
             (bus === null
               ? "bus –"
               : `bus 0x${bus
                   .toString(16)
                   .toUpperCase()
-                  .padStart(Math.ceil(p.channels.length / 4), "0")} (${bus})`)}
+                  .padStart(Math.ceil(props.channels.length / 4), "0")} (${bus})`)}
         </span>
         <div className="ml-auto flex items-center gap-0.5">
           <select
@@ -222,7 +222,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
             onChange={(e) => setDiv(e.target.value === "auto" ? null : Number(e.target.value))}
             className="h-8 rounded-md bg-raised px-1.5 font-mono text-xs text-muted outline-none hover:text-fg"
           >
-            <option value="auto">auto ({formatSI(niceStep(p.span / DIVS_X), "s")}/div)</option>
+            <option value="auto">auto ({formatSI(niceStep(props.span / DIVS_X), "s")}/div)</option>
             {TIME_DIVS.map((d) => (
               <option key={d} value={String(d)}>
                 {formatSI(d, "s")}/div
@@ -233,17 +233,17 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
             <IconButton
               label={heldEnd !== null ? "Follow live (hold off)" : "Hold"}
               active={heldEnd !== null}
-              onClick={() => setHeldEnd(heldEnd !== null ? null : p.buffer.end)}
+              onClick={() => setHeldEnd(heldEnd !== null ? null : props.buffer.end)}
             >
               {heldEnd !== null ? <Play size={15} /> : <Pause size={15} />}
             </IconButton>
           )}
-          {!hosted && p.channels.length > 0 && (
+          {!hosted && props.channels.length > 0 && (
             <IconButton label="Measurements" active={showMeasures} onClick={() => setMeasures(!showMeasures)}>
               <Table2 size={15} />
             </IconButton>
           )}
-          {p.settings && (
+          {props.settings && (
             <IconButton
               label="Protocol decoder"
               active={showSettings}
@@ -252,17 +252,21 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
               <SlidersHorizontal size={15} />
             </IconButton>
           )}
-          {p.onClear && (
-            <IconButton label="Remove all channels" disabled={p.channels.length === 0} onClick={p.onClear}>
+          {props.onClear && (
+            <IconButton
+              label="Remove all channels"
+              disabled={props.channels.length === 0}
+              onClick={props.onClear}
+            >
               <Trash2 size={15} />
             </IconButton>
           )}
         </div>
       </div>
-      {showSettings && p.settings}
+      {showSettings && props.settings}
       <div ref={area} className="flex min-h-0 flex-1 gap-2 overflow-y-auto">
         <ul className="shrink-0 pt-px font-mono text-xs" aria-label="Logic channels">
-          {p.channels.map((n, k) => (
+          {props.channels.map((n, k) => (
             <li
               key={`${k}:${n}`}
               style={{ height: row }}
@@ -275,15 +279,15 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
               >
                 {k}
               </span>
-              <span className="w-16 truncate" title={p.labels ? `${p.labels[k]}: ${n}` : n}>
-                {p.labels?.[k] ?? n}
+              <span className="w-16 truncate" title={props.labels ? `${props.labels[k]}: ${n}` : n}>
+                {props.labels?.[k] ?? n}
               </span>
-              {p.onRemove && (
+              {props.onRemove && (
                 <button
                   type="button"
                   aria-label={`Remove channel ${n}`}
                   className="grid size-5 place-items-center rounded text-muted hover:bg-raised hover:text-fg"
-                  onClick={() => p.onRemove!(n)}
+                  onClick={() => props.onRemove!(n)}
                 >
                   <X size={11} />
                 </button>
@@ -291,25 +295,32 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
             </li>
           ))}
         </ul>
-        <div className="relative min-w-0 flex-1" style={{ minHeight: Math.max(row * p.channels.length, 64) }}>
+        <div
+          className="relative min-w-0 flex-1"
+          style={{ minHeight: Math.max(row * props.channels.length, 64) }}
+        >
           <canvas
             ref={canvas}
             data-testid="logic"
             className="absolute inset-0 h-full w-full touch-pan-y rounded-md bg-surface"
           />
-          {(p.channels.length === 0 || p.buffer.length === 0) && (
+          {(props.channels.length === 0 || props.buffer.length === 0) && (
             <DockEmpty icon={Cpu} overlay>
-              {p.channels.length > 0 ? "Run (Space)" : p.onAdd ? "Add channels (Shift+P)" : "Wire the inputs"}
+              {props.channels.length > 0
+                ? "Run (Space)"
+                : props.onAdd
+                  ? "Add channels (Shift+P)"
+                  : "No channels"}
             </DockEmpty>
           )}
         </div>
-        {p.channels.length > 0 && (
+        {props.channels.length > 0 && (
           <table
             className="shrink-0 self-start font-mono text-xs tabular-nums"
             aria-label="Logic measurements"
           >
             <tbody>
-              {p.channels.map((n, k) => {
+              {props.channels.map((n, k) => {
                 const s = summary.stats[n];
                 const level = summary.levels[k];
                 return (
@@ -335,7 +346,7 @@ export function LogicAnalyzer(p: LogicAnalyzerProps) {
           </table>
         )}
       </div>
-      {p.decode && (
+      {props.decode && (
         <p
           className="max-h-12 shrink-0 overflow-y-auto font-mono text-xs break-words text-muted"
           aria-label="Decoded"
@@ -354,7 +365,7 @@ function render(
   view: Window & typeof globalThis,
   buffer: TraceBuffer,
   channels: string[],
-  th: Thresholds,
+  thresholds: Thresholds,
   perDiv: number,
   heldEnd: number | null,
   row: number,
@@ -394,7 +405,7 @@ function render(
   const levels: Summary["levels"] = [];
   // Ground has no column: it is a steady low.
   const digital = channels.map((net): Digital =>
-    net === GROUND_NET ? { start: false, edges: [] } : digitize(buffer, `v:${net}`, t0, t1, th),
+    net === GROUND_NET ? { start: false, edges: [] } : digitize(buffer, `v:${net}`, t0, t1, thresholds),
   );
   channels.forEach((net, k) => {
     const d = digital[k];

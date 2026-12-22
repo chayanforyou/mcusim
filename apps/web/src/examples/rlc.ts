@@ -21,25 +21,29 @@ interface Rung extends PartOptions {
  */
 function ladder(name: string, source: Rung, rungs: Rung[], probes: string[]): Sketch {
   const { id: src, kind, ...so } = source;
-  const s = new Sketch(name).add(src, kind, [100, 200], so).wire(`${src}.1`, [100, 120]).ground(`${src}.2`);
+  const sketch = new Sketch(name)
+    .add(src, kind, [100, 200], so)
+    .wire(`${src}.1`, [100, 120])
+    .ground(`${src}.2`);
   let [x, wasShunt] = [100, false];
   for (const { id, kind, shunt, node, ...o } of rungs) {
     if (shunt) {
       x += wasShunt ? 80 : 40;
-      s.add(id, kind, [x, 200], { ...o, rot: 1 })
+      sketch
+        .add(id, kind, [x, 200], { ...o, rot: 1 })
         .wire([x - (wasShunt ? 80 : 40), 120], [x, 120], `${id}.1`)
         .ground(`${id}.2`);
-      if (node) s.label([x, 120], node, 3);
+      if (node) sketch.label([x, 120], node, 3);
     } else {
-      s.add(id, kind, [x + 120, 120], o).wire([x, 120], `${id}.1`);
+      sketch.add(id, kind, [x + 120, 120], o).wire([x, 120], `${id}.1`);
       x += 160;
     }
     wasShunt = !!shunt;
   }
-  return s.label([100, 120], "in", 3).probes(...probes);
+  return sketch.label([100, 120], "in", 3).probes(...probes);
 }
 
-const fg = (params: Record<string, number>): Rung => ({ id: "FG1", kind: "funcGen", params });
+const funcGenRung = (params: Record<string, number>): Rung => ({ id: "FG1", kind: "funcGen", params });
 const step = (period: number): Rung => ({
   id: "V1",
   kind: "pulseVoltage",
@@ -147,7 +151,7 @@ export const RLC: Example[] = [
       "Ten times the capacitance takes ten times as long to charge.",
     ],
     build: () => {
-      const s = new Sketch("capacitor-sizes.mcusim")
+      const sketch = new Sketch("capacitor-sizes.mcusim")
         .add("V1", "pulseVoltage", [100, 240], {
           params: { v1: 0, v2: 5, period: 1, width: 0.5, rise: 1e-6, fall: 1e-6 },
         })
@@ -157,14 +161,15 @@ export const RLC: Example[] = [
       const nets = ["c10", "c47", "c100"];
       [10e-6, 47e-6, 100e-6].forEach((farads, k) => {
         const x = xs[k];
-        s.add(`R${k + 1}`, "resistor", [x, 200], { rot: 1, params: { ohms: 1e3 } })
+        sketch
+          .add(`R${k + 1}`, "resistor", [x, 200], { rot: 1, params: { ohms: 1e3 } })
           .add(`C${k + 1}`, "capacitor", [x, 320], { rot: 1, params: { farads } })
           .wire([k ? xs[k - 1] : 100, 120], [x, 120], `R${k + 1}.1`)
           .wire(`R${k + 1}.2`, [x, 260], `C${k + 1}.1`)
           .ground(`C${k + 1}.2`)
           .label([x, 260], nets[k]);
       });
-      return s
+      return sketch
         .probes(...nets)
         .settings({ window: 1 })
         .done();
@@ -209,7 +214,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "rc-highpass.mcusim",
-        fg({ freq: 100, amplitude: 1 }),
+        funcGenRung({ freq: 100, amplitude: 1 }),
         [part("C1", "capacitor", { farads: 100e-9 }), part("R1", "resistor", { ohms: 10e3 }, "out")],
         ["in", "out"],
       )
@@ -232,7 +237,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "rc-integrator.mcusim",
-        fg({ wave: 1, freq: 5e3, amplitude: 5 }),
+        funcGenRung({ wave: 1, freq: 5e3, amplitude: 5 }),
         [part("R1", "resistor", { ohms: 10e3 }), part("C1", "capacitor", { farads: 100e-9 }, "out")],
         ["in", "out"],
       )
@@ -255,7 +260,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "rc-differentiator.mcusim",
-        fg({ wave: 1, freq: 500, amplitude: 2.5, offset: 2.5 }),
+        funcGenRung({ wave: 1, freq: 500, amplitude: 2.5, offset: 2.5 }),
         [part("C1", "capacitor", { farads: 10e-9 }), part("R1", "resistor", { ohms: 10e3 }, "out")],
         ["in", "out"],
       )
@@ -278,7 +283,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "two-stage-rc-filter.mcusim",
-        fg({ freq: 5e3, amplitude: 1 }),
+        funcGenRung({ freq: 5e3, amplitude: 1 }),
         [
           part("R1", "resistor", { ohms: 1e3 }),
           part("C1", "capacitor", { farads: 100e-9 }, "mid"),
@@ -306,7 +311,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "capacitive-divider.mcusim",
-        fg({ freq: 1e3, amplitude: 10 }),
+        funcGenRung({ freq: 1e3, amplitude: 10 }),
         [
           part("C1", "capacitor", { farads: 100e-9 }),
           part("C2", "capacitor", { farads: 220e-9 }, "out"),
@@ -333,7 +338,7 @@ export const RLC: Example[] = [
     build: () =>
       ladder(
         "rlc-bandpass.mcusim",
-        fg({ freq: 5e3, amplitude: 1 }),
+        funcGenRung({ freq: 5e3, amplitude: 1 }),
         [
           part("L1", "inductor", { henries: 10e-3 }),
           part("C1", "capacitor", { farads: 100e-9 }),

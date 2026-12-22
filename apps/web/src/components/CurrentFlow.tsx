@@ -34,11 +34,11 @@ export function CurrentFlow({ flows, moving }: { flows: WireFlow[]; moving: bool
       const fs = latest.current;
       const top = Math.max(...fs.map((f) => Math.abs(f.current)), 0);
       fs.forEach((f, i) => {
-        const el = lines.current.get(id(f, i));
+        const el = lines.current.get(flowKey(f, i));
         if (!el || top === 0) return;
         const speed = TOP_SPEED * Math.sqrt(Math.abs(f.current) / top) * Math.sign(f.current);
-        const p = ((phases.get(id(f, i)) ?? 0) - speed * dt) % SPACING;
-        phases.set(id(f, i), p);
+        const p = ((phases.get(flowKey(f, i)) ?? 0) - speed * dt) % SPACING;
+        phases.set(flowKey(f, i), p);
         el.style.strokeDashoffset = String(p);
       });
       frame = requestAnimationFrame(tick);
@@ -52,10 +52,10 @@ export function CurrentFlow({ flows, moving }: { flows: WireFlow[]; moving: bool
       {flows.map((f, i) =>
         Math.abs(f.current) > Math.max(1e-9, top * FLOOR) ? (
           <line
-            key={id(f, i)}
+            key={flowKey(f, i)}
             ref={(el) => {
-              if (el) lines.current.set(id(f, i), el);
-              else lines.current.delete(id(f, i));
+              if (el) lines.current.set(flowKey(f, i), el);
+              else lines.current.delete(flowKey(f, i));
             }}
             x1={f.a[0]}
             y1={f.a[1]}
@@ -72,4 +72,4 @@ export function CurrentFlow({ flows, moving }: { flows: WireFlow[]; moving: bool
   );
 }
 
-const id = (f: WireFlow, i: number) => `${f.wire}:${i}`;
+const flowKey = (f: WireFlow, i: number) => `${f.wire}:${i}`;

@@ -26,34 +26,34 @@ export const tristate: PartDef = {
     [0, -40],
     [40, 0],
   ],
-  pinNames: (p) => ["A", activeLow(p.model) ? "~OE" : "EN", "Y"],
+  pinNames: (part) => ["A", activeLow(part.model) ? "~OE" : "EN", "Y"],
   types: TRISTATE_TYPES,
   params: [{ key: "vcc", name: "Supply (VCC)", unit: "V", default: 5, positive: true }],
-  summary: (p) => (activeLow(p.model) ? "~OE" : `${formatSI(p.params.vcc, "V")}`),
-  toElements: (p, [a, en, y], { open }) => {
+  summary: (part) => (activeLow(part.model) ? "~OE" : `${formatSI(part.params.vcc, "V")}`),
+  toElements: (part, [a, en, y], { open }) => {
     if (open.includes(0) || open.includes(2)) return [];
-    const model = { VCC: p.params.vcc };
-    const [mid, ctrl] = [`${p.id}_y`, `${p.id}_en`];
+    const model = { VCC: part.params.vcc };
+    const [mid, ctrl] = [`${part.id}_y`, `${part.id}_en`];
     // An unconnected enable reads low: enabled for ~OE, disabled for EN.
     const enable = open.includes(1) ? "0" : en;
     const out: ElementSpec[] = [
-      { kind: "logic", id: `${p.id}:BUF`, chip: "buf", pins: [a, mid], model },
+      { kind: "logic", id: `${part.id}:BUF`, chip: "buf", pins: [a, mid], model },
       {
         kind: "logic",
-        id: `${p.id}:SW`,
+        id: `${part.id}:SW`,
         chip: "aswitch",
-        pins: [mid, y, activeLow(p.model) ? ctrl : enable],
+        pins: [mid, y, activeLow(part.model) ? ctrl : enable],
         model: { ...model, RON: 1 },
       },
     ];
-    if (activeLow(p.model))
-      out.push({ kind: "logic", id: `${p.id}:INV`, chip: "not", pins: [enable, ctrl], model });
+    if (activeLow(part.model))
+      out.push({ kind: "logic", id: `${part.id}:INV`, chip: "not", pins: [enable, ctrl], model });
     return out;
   },
   // A and the enable draw only input leakage; Y carries the switch's current.
-  pinCurrents: (p, dev) => {
-    const at = (bridge: string) => dev[`${p.id}:${bridge}`]?.[0] ?? 0;
-    return [at("BUF:A"), at(activeLow(p.model) ? "INV:A" : "SW:CTRL"), -at("SW:SW0")];
+  pinCurrents: (part, dev) => {
+    const at = (bridge: string) => dev[`${part.id}:${bridge}`]?.[0] ?? 0;
+    return [at("BUF:A"), at(activeLow(part.model) ? "INV:A" : "SW:CTRL"), -at("SW:SW0")];
   },
 };
 

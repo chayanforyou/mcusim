@@ -15,7 +15,7 @@ function shaper(
   file: string,
   [kind, params]: [PartKind, Record<string, number>],
   series: [PartKind, PartOptions],
-  shunts: (s: Sketch) => Sketch,
+  shunts: (sketch: Sketch) => Sketch,
   window: number,
 ): Schematic {
   const src = kind === "funcGen" ? "FG1" : "V1";
@@ -40,15 +40,15 @@ const sine = (amplitude: number, freq = 1e3): [PartKind, Record<string, number>]
 ];
 
 /** A vertical part at (x, 260) hanging from the "out" rail at y = 180, its foot grounded. */
-function shunt(s: Sketch, id: string, kind: PartKind, x: number, o: PartOptions): Sketch {
+function shunt(sketch: Sketch, id: string, kind: PartKind, x: number, o: PartOptions): Sketch {
   // Turned with `rot: 3`, pin 2 is on top.
   const [top, foot] = o.rot === 3 ? [2, 1] : [1, 2];
-  return s.add(id, kind, [x, 260], o).wire([320, 180], [x, 180], `${id}.${top}`).ground(`${id}.${foot}`);
+  return sketch.add(id, kind, [x, 260], o).wire([320, 180], [x, 180], `${id}.${top}`).ground(`${id}.${foot}`);
 }
 
 /** Resistor `Rn` at (x, y) above LED `LEDn`, both upright, joined. */
-const ledBranch = (s: Sketch, n: number, x: number, y: number, color: string, ohms: number) =>
-  s
+const ledBranch = (sketch: Sketch, n: number, x: number, y: number, color: string, ohms: number) =>
+  sketch
     .add(`R${n}`, "resistor", [x, y], { rot: 1, params: { ohms } })
     .add(`LED${n}`, "led", [x, y + 100], { rot: 1, model: color })
     .wire(`R${n}.2`, `LED${n}.anode`);
@@ -72,7 +72,7 @@ export const DIODES: Example[] = [
         "half-wave-rectifier.mcusim",
         ["sineVoltage", { amplitude: 10, freq: 50 }],
         ["diode", { model: "1N4007" }],
-        (s) => shunt(s, "RL", "resistor", 320, { rot: 1, params: { ohms: 1e3 } }),
+        (sketch) => shunt(sketch, "RL", "resistor", 320, { rot: 1, params: { ohms: 1e3 } }),
         0.06,
       ),
   },
@@ -119,7 +119,7 @@ export const DIODES: Example[] = [
       "D1 points along the current and LED1 lights; D2 points against it and LED2 stays dark.",
     ],
     build: () => {
-      const s = new Sketch("diode-direction.mcusim")
+      const sketch = new Sketch("diode-direction.mcusim")
         .add("BAT1", "battery", [100, 260])
         .add("D1", "diode", [260, 180], { rot: 1, model: "1N4148" })
         .add("D2", "diode", [400, 180], { rot: 3, model: "1N4148" })
@@ -131,11 +131,11 @@ export const DIODES: Example[] = [
         { n: 2, x: 400, from: "D2.anode", color: "Red", net: "rev" },
       ];
       for (const { n, x, from, color, net } of branches)
-        ledBranch(s, n, x, 280, color, 680)
+        ledBranch(sketch, n, x, 280, color, 680)
           .wire(from, `R${n}.1`)
           .ground(`LED${n}.cathode`)
           .label(from, net, 2);
-      return s.probes("fwd", "rev").done();
+      return sketch.probes("fwd", "rev").done();
     },
   },
   {
@@ -154,20 +154,20 @@ export const DIODES: Example[] = [
     build: () => {
       const colors = ["Red", "Yellow", "Green", "Blue", "White"];
       const xs = colors.map((_, k) => 220 + 180 * k);
-      const s = new Sketch("led-colours.mcusim")
+      const sketch = new Sketch("led-colours.mcusim")
         .add("V1", "dcVoltage", [80, 220], { params: { volts: 9 } })
         .wire("V1.1", [80, 120], ...xs.map((x): [number, number] => [x, 120]))
         .ground("V1.2");
       colors.forEach((color, k) => {
         const [n, x] = [k + 1, xs[k]];
-        ledBranch(s, n, x, 180, color, 680)
+        ledBranch(sketch, n, x, 180, color, 680)
           .add(`VM${n}`, "voltmeter", [x + 100, 280], { rot: 1 })
           .wire([x, 120], `R${n}.1`)
           .wire(`LED${n}.anode`, `VM${n}.1`)
           .ground(`LED${n}.cathode`)
           .ground(`VM${n}.2`);
       });
-      return s.label([280, 240], "red", 3).label([820, 240], "blue", 3).probes("red", "blue").done();
+      return sketch.label([280, 240], "red", 3).label([820, 240], "blue", 3).probes("red", "blue").done();
     },
   },
   {
@@ -304,7 +304,7 @@ export const DIODES: Example[] = [
         "diode-clipper.mcusim",
         sine(5),
         ["resistor", { params: { ohms: 1e3 } }],
-        (s) => shunt(s, "D1", "diode", 320, { rot: 1, model: "1N4148" }),
+        (sketch) => shunt(sketch, "D1", "diode", 320, { rot: 1, model: "1N4148" }),
         3e-3,
       ),
   },
@@ -326,8 +326,8 @@ export const DIODES: Example[] = [
         "double-clipper.mcusim",
         sine(6),
         ["resistor", { params: { ohms: 1e3 } }],
-        (s) =>
-          s
+        (sketch) =>
+          sketch
             .add("D1", "diode", [320, 240], { rot: 1, model: "1N4148" })
             .add("V2", "dcVoltage", [320, 340], { params: { volts: 2 } })
             .add("D2", "diode", [420, 240], { rot: 3, model: "1N4148" })
@@ -359,8 +359,8 @@ export const DIODES: Example[] = [
         "diode-clamper.mcusim",
         sine(5),
         ["capacitor", { params: { farads: 1e-6 } }],
-        (s) =>
-          shunt(s, "D1", "diode", 320, { rot: 3, model: "1N4148" })
+        (sketch) =>
+          shunt(sketch, "D1", "diode", 320, { rot: 3, model: "1N4148" })
             .add("RL", "resistor", [420, 260], { rot: 1, params: { ohms: 100e3 } })
             .wire([320, 180], [420, 180], "RL.1")
             .ground("RL.2"),
@@ -418,12 +418,13 @@ export const DIODES: Example[] = [
       "Each diode keeps the other input from being pulled up along with it.",
     ],
     build: () => {
-      const s = new Sketch("diode-or-gate.mcusim").add("V1", "dcVoltage", [60, 260]).ground("V1.2");
+      const sketch = new Sketch("diode-or-gate.mcusim").add("V1", "dcVoltage", [60, 260]).ground("V1.2");
       for (const [n, at, name] of [
         [1, 160, "a"],
         [2, 360, "b"],
       ] as const)
-        s.add(`S${n}`, "switch", [220, at])
+        sketch
+          .add(`S${n}`, "switch", [220, at])
           .add(`R${n}`, "resistor", [300, at + 80], { rot: 1, params: { ohms: 10e3 } })
           .add(`D${n}`, "diode", [380, at], { model: "1N4148" })
           .wire(`S${n}.2`, [300, at], `D${n}.anode`)
@@ -431,7 +432,7 @@ export const DIODES: Example[] = [
           .ground(`R${n}.2`)
           .label([320, at], name, 3);
       return (
-        s
+        sketch
           // The supply reaches both switches by wire: along the top to S1, down the left to S2.
           .wire("V1.1", [60, 160], "S1.1")
           .wire([140, 160], [140, 360], "S2.1")

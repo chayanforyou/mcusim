@@ -162,7 +162,7 @@ pub(crate) struct System {
     /// The APP CPU's boot address (`ets_set_appcpu_boot_addr`).
     pub app_boot: u32,
     /// The CPU now accessing the bus (0 PRO, 1 APP).
-    pub cur: usize,
+    pub active_core: usize,
     from_cpu: [u32; 4],
     per_conf: u32,
     clk_conf: u32,
@@ -170,11 +170,19 @@ pub(crate) struct System {
     /// Internal analog I2C registers (PLL, …): (block << 8 | reg) → value.
     pub regi2c: BTreeMap<u32, u32>,
     /// Level outside each pin (`None`: not connected).
-    ext: Vec<Option<bool>>,
+    outside_levels: Vec<Option<bool>>,
     drives: Vec<Drive>,
     levels: u64,
+    /// The pins that follow a peripheral's output signal (bit k: GPIOk).
+    routed: u64,
+    /// A peripheral's output signals changed, and nothing else that the
+    /// pins depend on (that is `dirty`).
+    signals_changed: bool,
     uart_rx: [bool; 3],
     events: Vec<PinEvent>,
+    /// The (clock, data) pins on which a transfer may go as a [`Burst`].
+    links: Vec<(usize, usize)>,
+    bursts: Vec<Burst>,
     /// Matrix lines last seen by each CPU (for the edge interrupts).
     lines: [u32; 2],
     /// `matrix_lines` of each CPU, computed when first asked for after a
@@ -200,7 +208,7 @@ pub(crate) struct System {
     pub trace: bool,
 }
 
-fn mask(size: u32) -> u32 {
+fn size_mask(size: u32) -> u32 {
     if size >= 4 {
         u32::MAX
     } else {
@@ -265,16 +273,20 @@ impl System {
             // The APP CPU held in reset with its clock gated.
             app_ctrl: [1, 0, 0],
             app_boot: 0,
-            cur: 0,
+            active_core: 0,
             from_cpu: [0; 4],
             per_conf: 0,
             // SOC_CLK_SEL = PLL.
             clk_conf: 1 << 27,
             other: BTreeMap::new(),
             regi2c: BTreeMap::new(),
-            ext: vec![None; PINS],
+            outside_levels: vec![None; PINS],
             drives: vec![Drive::Float; PINS],
             levels: 0,
+            routed: 0,
+            signals_changed: false,
+            links: Vec::new(),
+            bursts: Vec::new(),
             uart_rx: [true; 3],
             events: Vec::new(),
             lines: [0; 2],
@@ -414,12 +426,12 @@ impl System {
 
     /// The ROM's CPU ticks per µs for the CPU now running.
     pub fn ticks_per_us(&mut self) -> u32 {
-        self.read(G_TICKS_PER_US[self.cur], 4).unwrap_or(0)
+        self.read(G_TICKS_PER_US[self.active_core], 4).unwrap_or(0)
     }
 
     /// `ets_update_cpu_frequency`: set it for the CPU now running.
     pub fn set_ticks_per_us(&mut self, v: u32) {
-        self.write(G_TICKS_PER_US[self.cur], 4, v);
+        self.write(G_TICKS_PER_US[self.active_core], 4, v);
     }
 
     pub fn uart_putc(&mut self, n: usize, b: u8) {
@@ -455,7 +467,7 @@ impl System {
     /// `size` bytes at cache address `addr` (little-endian), all in one MMU
     /// page; `None` if the page is not mapped.
     fn flash_read(&self, addr: u32, size: u32) -> Option<u32> {
-        let e = self.mmu[self.cur][mmu_entry(addr)?];
+        let e = self.mmu[self.active_core][mmu_entry(addr)?];
         if e & 0x100 != 0 {
             return None;
         }
@@ -474,30 +486,97 @@ impl System {
         addr & 0xffff <= 0x1_0000 - size
     }
 
+    /// The pins SPI `n`'s clock and data go to, if they are a quiet link and
+    /// go nowhere else.
+    fn quiet_link(&self, n: usize) -> Option<(usize, usize)> {
+        if self.links.is_empty() {
+            return None;
+        }
+        let asked = Cell::new(None);
+        let mut pins = [None; 2];
+        for k in (0..PINS).filter(|k| self.routed >> k & 1 != 0) {
+            asked.set(None);
+            let drive = self.gpio.drive(k, |sig| {
+                asked.set(Some(sig));
+                self.signal(sig)
+            });
+            let line = asked
+                .get()
+                .and_then(|sig| SPI_SIG[n][..2].iter().position(|&s| s == sig));
+            if let Some(line) = line {
+                if pins[line].is_some() || !matches!(drive, Drive::High | Drive::Low) {
+                    return None;
+                }
+                pins[line] = Some(k);
+            }
+        }
+        let link = (pins[0]?, pins[1]?);
+        self.links.contains(&link).then_some(link)
+    }
+
+    /// The bytes of the DMA descriptor chain (`lldesc_t`) from `first`:
+    /// word 0 holds the length (bits 12-23) and the end mark (bit 30), then
+    /// come the buffer's address and the next descriptor's. An end mark, a
+    /// null pointer or memory outside the DRAM ends it.
+    fn dma_chain(&self, first: u32) -> Vec<u8> {
+        /// The most one transaction can send (its length has 24 bits).
+        const LONGEST: usize = 1 << 21;
+        let word = |addr: u32| get(&self.dram, addr.checked_sub(DRAM)?, 4);
+        let mut bytes = Vec::new();
+        let mut next = Some(first);
+        while let Some(at) = next.filter(|_| bytes.len() < LONGEST) {
+            let (Some(head), Some(buffer), Some(link)) = (word(at), word(at + 4), word(at + 8))
+            else {
+                break;
+            };
+            let length = head >> 12 & 0xfff;
+            let start = buffer.wrapping_sub(DRAM) as usize;
+            let Some(data) = self.dram.get(start..start.saturating_add(length as usize)) else {
+                break;
+            };
+            bytes.extend_from_slice(data);
+            next = Some(link).filter(|&link| link != 0 && length > 0 && head & 1 << 30 == 0);
+        }
+        bytes
+    }
+
     // --- Pins and interrupts -----------------------------------------
 
     /// Recompute what the pins drive and their levels; record changes and
     /// raise GPIO interrupts and UART receive edges.
     fn refresh(&mut self, now: u64) {
-        self.irqs_changed();
         self.dirty = false;
-        let t = self.time_of(now);
-        let mut levels = 0;
-        for k in 0..PINS {
+        self.routed = 0;
+        self.refresh_pins(now, u64::MAX);
+    }
+
+    /// [`Self::refresh`] for the pins in `pins`, when nothing changed that
+    /// the others depend on.
+    fn refresh_pins(&mut self, now: u64, pins: u64) {
+        self.irqs_changed();
+        self.signals_changed = false;
+        let time = self.time_of(now);
+        let mut levels = self.levels & !pins;
+        for k in (0..PINS).filter(|k| pins >> k & 1 != 0) {
+            let asked = Cell::new(false);
             let dac = DAC_PINS.iter().position(|&p| p == k);
             let d = match dac.and_then(|n| self.analog.dac(n)) {
                 Some(code) => Drive::Analog(u16::from(code) << 8),
-                None => self.gpio.drive(k, |sig| self.signal(sig)),
+                None => self.gpio.drive(k, |sig| {
+                    asked.set(true);
+                    self.signal(sig)
+                }),
             };
+            self.routed |= u64::from(asked.get()) << k;
             if d != self.drives[k] {
                 self.drives[k] = d;
                 // Driving low pulls a connected line low; how fast it rises
                 // after a release is for the outside to say (`set_input`).
-                if d == Drive::Low && self.ext[k].is_some() {
-                    self.ext[k] = Some(false);
+                if d == Drive::Low && self.outside_levels[k].is_some() {
+                    self.outside_levels[k] = Some(false);
                 }
                 self.events.push(PinEvent {
-                    t,
+                    time,
                     pin: k,
                     drive: d,
                 });
@@ -505,9 +584,9 @@ impl System {
             let lvl = match d {
                 Drive::High => true,
                 Drive::Low => false,
-                Drive::PullUp => self.ext[k].unwrap_or(true),
-                Drive::PullDown | Drive::Float => self.ext[k].unwrap_or(false),
-                Drive::Analog(n) => self.ext[k].unwrap_or(n >= 0x8000),
+                Drive::PullUp => self.outside_levels[k].unwrap_or(true),
+                Drive::PullDown | Drive::Float => self.outside_levels[k].unwrap_or(false),
+                Drive::Analog(n) => self.outside_levels[k].unwrap_or(n >= 0x8000),
             };
             levels |= u64::from(lvl) << k;
         }
@@ -658,12 +737,14 @@ impl System {
             let (scl, sda) = self.i2c_lines(n);
             self.dirty |= self.i2c[n].service(now, d, scl, sda);
             let miso = self.spi_miso(n);
-            self.dirty |= self.spi[n].service(now, miso);
+            self.signals_changed |= self.spi[n].service(now, miso);
         }
         self.dirty |= self.ledc.service(now);
         self.analog.sample(now);
         if self.dirty {
             self.refresh(now);
+        } else if self.signals_changed {
+            self.refresh_pins(now, self.routed);
         }
         self.update_irqs();
         if self.pulses != [0; 2] {
@@ -806,7 +887,24 @@ impl System {
                 }
                 0x3ff6_4000..=0x3ff6_5fff => {
                     let n = (addr >> 12 & 1) as usize;
+                    if let Some(first) = Spi::starts_dma(addr & 0xfff, v) {
+                        let bytes = self.dma_chain(first);
+                        self.spi[n].load_dma(bytes);
+                    }
+                    let link = self.quiet_link(n);
+                    self.spi[n].quiet = link.is_some();
                     self.dirty |= self.spi[n].write(addr & 0xfff, v, now, d);
+                    if let (Some(b), Some(pins)) = (self.spi[n].burst.take(), link) {
+                        let first = self.time_of(b.first);
+                        self.bursts.push(Burst {
+                            at: self.time_of(b.at),
+                            first,
+                            period: self.time_of(b.first + b.period) - first,
+                            bits: b.bits,
+                            count: b.count,
+                            pins,
+                        });
+                    }
                 }
                 0x3ff5_9000..=0x3ff5_91ff => {
                     self.dirty |= self.ledc.write(addr & 0x1ff, v, now);
@@ -868,7 +966,7 @@ impl Bus for System {
             a => {
                 let p = System::periph(a)?;
                 let w = self.read_periph(p & !3);
-                Some(w >> (8 * (p & 3)) & mask(size))
+                Some(w >> (8 * (p & 3)) & size_mask(size))
             }
         }
     }
@@ -930,12 +1028,30 @@ impl Bus for System {
     }
 
     fn irq_lines(&self) -> u32 {
-        self.cached_lines(self.cur) & !(EDGE_INTS | NMI_INT)
+        self.cached_lines(self.active_core) & !(EDGE_INTS | NMI_INT)
     }
 
     fn take_edges(&mut self) -> u32 {
-        std::mem::take(&mut self.edges[self.cur])
+        std::mem::take(&mut self.edges[self.active_core])
     }
+}
+
+/// An SPI transfer told as a whole instead of edge by edge (see
+/// [`Esp32::set_links`]). Times in seconds.
+#[derive(Debug, Clone)]
+pub struct Burst {
+    /// When the program started it.
+    pub at: f64,
+    /// The first rising clock edge and the clock period.
+    pub first: f64,
+    /// See `first`.
+    pub period: f64,
+    /// The bits, from the top bit of the first byte on, and how many.
+    pub bits: std::sync::Arc<[u8]>,
+    /// See `bits`.
+    pub count: u32,
+    /// The clock and the data pin.
+    pub pins: (usize, usize),
 }
 
 /// An ESP32 with its program.
@@ -965,7 +1081,7 @@ struct Nap {
     /// Its cycle when it fell asleep.
     from: u64,
     /// Its cycle had it gone on stepping: where its next step is due.
-    at: u64,
+    due_cycle: u64,
     /// The next event, the end of the run or its own CCOMPARE match,
     /// whichever comes first: where it may find something without the
     /// other CPU's doing.
@@ -1080,6 +1196,17 @@ impl Esp32 {
         &self.sys.drives
     }
 
+    /// Transfers on these (clock, data) pins started from now on stay off the
+    /// pins and are told as [`Burst`]s.
+    pub fn set_links(&mut self, links: &[(usize, usize)]) {
+        self.sys.links = links.to_vec();
+    }
+
+    /// Bursts started since the last call.
+    pub fn take_bursts(&mut self) -> Vec<Burst> {
+        std::mem::take(&mut self.sys.bursts)
+    }
+
     /// Pin changes since the last call.
     pub fn take_events(&mut self) -> Vec<PinEvent> {
         std::mem::take(&mut self.sys.events)
@@ -1090,8 +1217,8 @@ impl Esp32 {
     /// this gives the line's new level (an open-drain line rises at the
     /// pace of its pull-up).
     pub fn set_input(&mut self, k: usize, level: Option<bool>) {
-        if k < PINS && self.sys.ext[k] != level {
-            self.sys.ext[k] = level;
+        if k < PINS && self.sys.outside_levels[k] != level {
+            self.sys.outside_levels[k] = level;
             let now = self.cpu().cycles;
             self.sys.now = now;
             self.sys.refresh(now);
@@ -1172,9 +1299,9 @@ impl Esp32 {
     /// just past the running other CPU, which may wake it. Once such a check
     /// finds nothing, the CPU naps instead (`Nap`): it moves ahead to the
     /// next point where it may find something by itself, and the other CPU
-    /// runs alone while `Nap::at` follows where the checks would be. They
+    /// runs alone while `Nap::due_cycle` follows where the checks would be. They
     /// find nothing as long as no interrupt line, edge or event changes
-    /// (`irq_epoch`); once one does, the nap ends at `at`, where the next
+    /// (`irq_epoch`); once one does, the nap ends at `due_cycle`, where the next
     /// check sees it. So the run is cycle for cycle the same as with every
     /// check made. While recording (`record`) the CPUs do not nap.
     pub fn run_until(&mut self, t: f64) {
@@ -1213,7 +1340,7 @@ impl Esp32 {
                 return;
             }
             self.sys.now = now;
-            self.sys.cur = k;
+            self.sys.active_core = k;
             if self.sys.next <= due {
                 // Each event happens at its own cycle, even when the last
                 // instruction ran past it.
@@ -1236,16 +1363,16 @@ impl Esp32 {
         if self.sys.irq_epoch.get() == nap.epoch {
             let other = &self.cpus[1 - nap.core];
             let c = other.cycles;
-            if c > nap.at || c == nap.at && nap.core == 0 {
-                self.sys.now = nap.at;
-                self.sys.cur = nap.core;
-                nap.at = if other.waiting() {
+            if c > nap.due_cycle || c == nap.due_cycle && nap.core == 0 {
+                self.sys.now = nap.due_cycle;
+                self.sys.active_core = nap.core;
+                nap.due_cycle = if other.waiting() {
                     nap.wake
                 } else {
                     nap.wake.min(c + 1)
                 };
             }
-            if nap.at < nap.wake {
+            if nap.due_cycle < nap.wake {
                 self.nap = Some(nap);
                 return;
             }
@@ -1267,7 +1394,7 @@ impl Esp32 {
     fn wake_at(&mut self, nap: Nap) {
         let cpu = &mut self.cpus[nap.core];
         cpu.cycles = nap.from;
-        cpu.stall(nap.at - nap.from);
+        cpu.stall(nap.due_cycle - nap.from);
     }
 
     /// How far CPU `k` may sleep in WAITI: to the next event, or just past
@@ -1326,7 +1453,7 @@ impl Esp32 {
                 self.nap = Some(Nap {
                     core: k,
                     from: cpu.cycles,
-                    at: cpu.cycles,
+                    due_cycle: cpu.cycles,
                     wake,
                     epoch: self.sys.irq_epoch.get(),
                 });
@@ -1372,6 +1499,29 @@ mod tests {
         assert_eq!(reset.sys.flash_at(0x10_0000), Some(0x5a));
         assert_eq!(reset.sys.dram[0], pristine.sys.dram[0]);
         assert_eq!(pristine.sys.flash_at(0x10_0000), Some(0xff));
+    }
+
+    /// SPI DMA gathers the bytes of a descriptor chain up to its end mark.
+    #[test]
+    fn dma_follows_the_descriptor_chain() {
+        let mut s = system();
+        let (first, second, data) = (DRAM + 0x100, DRAM + 0x200, DRAM + 0x300);
+        for k in 0..5 {
+            s.write(data + k, 1, k + 1);
+        }
+        let end = 1 << 30;
+        for (at, head, buffer, next) in [
+            (first, 3 << 12, data, second),
+            (second, 2 << 12 | end, data + 3, first),
+        ] {
+            s.write(at, 4, head);
+            s.write(at + 4, 4, buffer);
+            s.write(at + 8, 4, next);
+        }
+        assert_eq!(s.dma_chain(first), [1, 2, 3, 4, 5]);
+        // A buffer outside the DRAM ends it.
+        s.write(second + 4, 4, 0x3ff0_0000);
+        assert_eq!(s.dma_chain(first), [1, 2, 3]);
     }
 
     fn system() -> System {
@@ -1442,7 +1592,7 @@ mod tests {
         // esp_rom_set_cpu_ticks_per_us writes the variables directly.
         s.write(G_TICKS_PER_US[0], 4, 240);
         assert_eq!(s.ticks_per_us(), 240);
-        s.cur = 1;
+        s.active_core = 1;
         assert_eq!(s.ticks_per_us(), 80);
     }
 
@@ -1502,7 +1652,7 @@ mod tests {
     fn wakes_as_stepping_would(c: &Esp32, waiter: usize) {
         // After WSR and WAITI, its first sleep starts a nap.
         let mut probe = c.clone();
-        probe.sys.cur = waiter;
+        probe.sys.active_core = waiter;
         for _ in 0..3 {
             probe.step_core(waiter, u64::MAX);
         }
@@ -1516,7 +1666,7 @@ mod tests {
                 let t = f64::from(slice * n) / 80e6;
                 naps.run_until(t);
                 steps.run_until(t);
-                let state = |c: &Esp32| format!("{:?} {} {}", c.cpus, c.sys.now, c.sys.cur);
+                let state = |c: &Esp32| format!("{:?} {} {}", c.cpus, c.sys.now, c.sys.active_core);
                 assert_eq!(state(&naps), state(&steps), "slice {slice}, at {t}");
             }
             assert_eq!(naps.cpus[waiter].pc(), VEC + 0x340, "slice {slice}");

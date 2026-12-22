@@ -12,7 +12,7 @@
 import type { ModelParams } from "@/engine/protocol";
 import type { ModelPreset } from "./models";
 
-const VT = 0.02585;
+const THERMAL_VOLTAGE = 0.02585;
 
 /** Datasheet figures of a bipolar transistor (magnitudes for PNP). */
 interface BjtFigures {
@@ -39,7 +39,7 @@ interface BjtFigures {
 /** Gummel-Poon parameters from datasheet figures. */
 export function bjtFit(f: BjtFigures): ModelParams {
   return {
-    IS: f.ic / Math.exp(f.vbe / VT),
+    IS: f.ic / Math.exp(f.vbe / THERMAL_VOLTAGE),
     BF: f.hfe,
     BR: Math.max(1, f.hfe / 40),
     IKF: f.icMax / 2,
@@ -94,15 +94,19 @@ export function mosFit(f: MosFigures, pmos = false): ModelParams {
   };
 }
 
-const bjt = (name: string, note: string, f: BjtFigures): ModelPreset => ({ name, note, params: bjtFit(f) });
-const mos = (name: string, note: string, f: MosFigures, pmos = false): ModelPreset => ({
+const bjtPreset = (name: string, note: string, f: BjtFigures): ModelPreset => ({
+  name,
+  note,
+  params: bjtFit(f),
+});
+const mosPreset = (name: string, note: string, f: MosFigures, pmos = false): ModelPreset => ({
   name,
   note,
   params: mosFit(f, pmos),
 });
 
 export const POPULAR_NPN: ModelPreset[] = [
-  bjt("BC548B", "general purpose, 100 mA", {
+  bjtPreset("BC548B", "general purpose, 100 mA", {
     hfe: 290,
     vbe: 0.66,
     ic: 2e-3,
@@ -110,7 +114,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     ft: 300e6,
     cob: 3.5e-12,
   }),
-  bjt("BC337-25", "general purpose, 800 mA", {
+  bjtPreset("BC337-25", "general purpose, 800 mA", {
     hfe: 250,
     vbe: 0.7,
     ic: 0.1,
@@ -118,7 +122,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     ft: 200e6,
     cob: 12e-12,
   }),
-  bjt("S8050", "general purpose, 1.5 A (SS8050)", {
+  bjtPreset("S8050", "general purpose, 1.5 A (SS8050)", {
     hfe: 200,
     vbe: 0.72,
     ic: 0.1,
@@ -126,7 +130,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     ft: 150e6,
     cob: 9e-12,
   }),
-  bjt("2SC1815", "C1815, audio, 150 mA", {
+  bjtPreset("2SC1815", "C1815, audio, 150 mA", {
     hfe: 250,
     vbe: 0.65,
     ic: 2e-3,
@@ -134,7 +138,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     ft: 80e6,
     cob: 2e-12,
   }),
-  bjt("2N5551", "160 V, 600 mA", {
+  bjtPreset("2N5551", "160 V, 600 mA", {
     hfe: 120,
     vbe: 0.7,
     ic: 10e-3,
@@ -143,7 +147,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     cob: 6e-12,
     vaf: 150,
   }),
-  bjt("2SD882", "D882, 30 V 3 A", {
+  bjtPreset("2SD882", "D882, 30 V 3 A", {
     hfe: 200,
     vbe: 0.75,
     ic: 0.5,
@@ -153,7 +157,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     rb: 2,
     rc: 0.1,
   }),
-  bjt("BD139", "80 V 1.5 A", {
+  bjtPreset("BD139", "80 V 1.5 A", {
     hfe: 100,
     vbe: 0.75,
     ic: 0.15,
@@ -163,7 +167,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     rb: 3,
     rc: 0.2,
   }),
-  bjt("TIP31C", "100 V 3 A, power", {
+  bjtPreset("TIP31C", "100 V 3 A, power", {
     hfe: 50,
     vbe: 0.85,
     ic: 1,
@@ -173,7 +177,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     rb: 1,
     rc: 0.1,
   }),
-  bjt("TIP41C", "100 V 6 A, power", {
+  bjtPreset("TIP41C", "100 V 6 A, power", {
     hfe: 50,
     vbe: 0.9,
     ic: 3,
@@ -183,7 +187,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     rb: 1,
     rc: 0.05,
   }),
-  bjt("2N3055", "60 V 15 A, power", {
+  bjtPreset("2N3055", "60 V 15 A, power", {
     hfe: 40,
     vbe: 0.95,
     ic: 4,
@@ -194,7 +198,7 @@ export const POPULAR_NPN: ModelPreset[] = [
     rc: 0.03,
     re: 0.01,
   }),
-  bjt("MJE13003", "13003, 400 V 1.5 A, SMPS", {
+  bjtPreset("MJE13003", "13003, 400 V 1.5 A, SMPS", {
     hfe: 20,
     vbe: 0.85,
     ic: 0.5,
@@ -208,7 +212,7 @@ export const POPULAR_NPN: ModelPreset[] = [
 ];
 
 export const POPULAR_PNP: ModelPreset[] = [
-  bjt("BC558B", "general purpose, 100 mA", {
+  bjtPreset("BC558B", "general purpose, 100 mA", {
     hfe: 290,
     vbe: 0.66,
     ic: 2e-3,
@@ -216,7 +220,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     ft: 150e6,
     cob: 6e-12,
   }),
-  bjt("BC327-25", "general purpose, 800 mA", {
+  bjtPreset("BC327-25", "general purpose, 800 mA", {
     hfe: 250,
     vbe: 0.7,
     ic: 0.1,
@@ -224,7 +228,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     ft: 100e6,
     cob: 18e-12,
   }),
-  bjt("S8550", "general purpose, 1.5 A (SS8550)", {
+  bjtPreset("S8550", "general purpose, 1.5 A (SS8550)", {
     hfe: 200,
     vbe: 0.72,
     ic: 0.1,
@@ -232,7 +236,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     ft: 150e6,
     cob: 15e-12,
   }),
-  bjt("2SA1015", "A1015, audio, 150 mA", {
+  bjtPreset("2SA1015", "A1015, audio, 150 mA", {
     hfe: 250,
     vbe: 0.65,
     ic: 2e-3,
@@ -240,7 +244,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     ft: 80e6,
     cob: 4e-12,
   }),
-  bjt("2N5401", "150 V, 600 mA", {
+  bjtPreset("2N5401", "150 V, 600 mA", {
     hfe: 120,
     vbe: 0.7,
     ic: 10e-3,
@@ -249,7 +253,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     cob: 6e-12,
     vaf: 150,
   }),
-  bjt("2SB772", "B772, 30 V 3 A", {
+  bjtPreset("2SB772", "B772, 30 V 3 A", {
     hfe: 200,
     vbe: 0.75,
     ic: 0.5,
@@ -259,7 +263,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     rb: 2,
     rc: 0.1,
   }),
-  bjt("BD140", "80 V 1.5 A", {
+  bjtPreset("BD140", "80 V 1.5 A", {
     hfe: 100,
     vbe: 0.75,
     ic: 0.15,
@@ -269,7 +273,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     rb: 3,
     rc: 0.2,
   }),
-  bjt("TIP32C", "100 V 3 A, power", {
+  bjtPreset("TIP32C", "100 V 3 A, power", {
     hfe: 50,
     vbe: 0.85,
     ic: 1,
@@ -279,7 +283,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     rb: 1,
     rc: 0.1,
   }),
-  bjt("TIP42C", "100 V 6 A, power", {
+  bjtPreset("TIP42C", "100 V 6 A, power", {
     hfe: 50,
     vbe: 0.9,
     ic: 3,
@@ -289,7 +293,7 @@ export const POPULAR_PNP: ModelPreset[] = [
     rb: 1,
     rc: 0.05,
   }),
-  bjt("MJ2955", "60 V 15 A, power", {
+  bjtPreset("MJ2955", "60 V 15 A, power", {
     hfe: 40,
     vbe: 0.95,
     ic: 4,
@@ -303,7 +307,7 @@ export const POPULAR_PNP: ModelPreset[] = [
 ];
 
 export const POPULAR_NMOS: ModelPreset[] = [
-  mos("IRFZ44N", "55 V 49 A, 17.5 mΩ", {
+  mosPreset("IRFZ44N", "55 V 49 A, 17.5 mΩ", {
     vth: 3,
     rds: 17.5e-3,
     vgs: 10,
@@ -311,7 +315,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 360e-12,
     crss: 88e-12,
   }),
-  mos("IRLZ44N", "55 V 47 A, logic level, 25 mΩ at 5 V", {
+  mosPreset("IRLZ44N", "55 V 47 A, logic level, 25 mΩ at 5 V", {
     vth: 1.5,
     rds: 25e-3,
     vgs: 5,
@@ -319,7 +323,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 400e-12,
     crss: 150e-12,
   }),
-  mos("IRF3710", "100 V 57 A, 23 mΩ", {
+  mosPreset("IRF3710", "100 V 57 A, 23 mΩ", {
     vth: 3,
     rds: 23e-3,
     vgs: 10,
@@ -327,7 +331,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 410e-12,
     crss: 72e-12,
   }),
-  mos("IRF1010E", "60 V 84 A, 12 mΩ", {
+  mosPreset("IRF1010E", "60 V 84 A, 12 mΩ", {
     vth: 3,
     rds: 12e-3,
     vgs: 10,
@@ -335,7 +339,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 690e-12,
     crss: 130e-12,
   }),
-  mos("IRF520N", "100 V 9.7 A, 0.2 Ω", {
+  mosPreset("IRF520N", "100 V 9.7 A, 0.2 Ω", {
     vth: 3,
     rds: 0.2,
     vgs: 10,
@@ -343,7 +347,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 92e-12,
     crss: 54e-12,
   }),
-  mos("IRF630", "200 V 9 A, 0.4 Ω", {
+  mosPreset("IRF630", "200 V 9 A, 0.4 Ω", {
     vth: 3,
     rds: 0.4,
     vgs: 10,
@@ -351,7 +355,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 240e-12,
     crss: 76e-12,
   }),
-  mos("IRFP250N", "200 V 30 A, 75 mΩ", {
+  mosPreset("IRFP250N", "200 V 30 A, 75 mΩ", {
     vth: 3,
     rds: 75e-3,
     vgs: 10,
@@ -359,7 +363,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 315e-12,
     crss: 83e-12,
   }),
-  mos("IRF740", "400 V 10 A, 0.55 Ω", {
+  mosPreset("IRF740", "400 V 10 A, 0.55 Ω", {
     vth: 3,
     rds: 0.55,
     vgs: 10,
@@ -367,7 +371,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 330e-12,
     crss: 120e-12,
   }),
-  mos("IRF840", "500 V 8 A, 0.85 Ω", {
+  mosPreset("IRF840", "500 V 8 A, 0.85 Ω", {
     vth: 3,
     rds: 0.85,
     vgs: 10,
@@ -375,7 +379,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 310e-12,
     crss: 120e-12,
   }),
-  mos("IRFP460", "500 V 20 A, 0.27 Ω", {
+  mosPreset("IRFP460", "500 V 20 A, 0.27 Ω", {
     vth: 3,
     rds: 0.27,
     vgs: 10,
@@ -383,7 +387,7 @@ export const POPULAR_NMOS: ModelPreset[] = [
     coss: 870e-12,
     crss: 350e-12,
   }),
-  mos("AO3400", "30 V 5.7 A SMD, logic level, 33 mΩ at 4.5 V", {
+  mosPreset("AO3400", "30 V 5.7 A SMD, logic level, 33 mΩ at 4.5 V", {
     vth: 1.4,
     rds: 33e-3,
     vgs: 4.5,
@@ -394,19 +398,19 @@ export const POPULAR_NMOS: ModelPreset[] = [
 ];
 
 export const POPULAR_PMOS: ModelPreset[] = [
-  mos(
+  mosPreset(
     "IRF4905",
     "−55 V −74 A, 20 mΩ",
     { vth: 3, rds: 20e-3, vgs: 10, ciss: 3400e-12, coss: 1400e-12, crss: 640e-12 },
     true,
   ),
-  mos(
+  mosPreset(
     "IRF5305",
     "−55 V −31 A, 60 mΩ",
     { vth: 3, rds: 60e-3, vgs: 10, ciss: 1200e-12, coss: 520e-12, crss: 250e-12 },
     true,
   ),
-  mos(
+  mosPreset(
     "AO3401",
     "−30 V −4 A SMD, logic level, 60 mΩ at 4.5 V",
     { vth: 0.9, rds: 60e-3, vgs: 4.5, ciss: 650e-12, coss: 90e-12, crss: 60e-12 },
@@ -414,10 +418,14 @@ export const POPULAR_PMOS: ModelPreset[] = [
   ),
 ];
 
-const amp = (name: string, note: string, params: ModelParams): ModelPreset => ({ name, note, params });
+const opAmpPreset = (name: string, note: string, params: ModelParams): ModelPreset => ({
+  name,
+  note,
+  params,
+});
 
 export const POPULAR_OPAMPS: ModelPreset[] = [
-  amp("LM324", "quad, 1 MHz, 0.5 V/µs, single supply", {
+  opAmpPreset("LM324", "quad, 1 MHz, 0.5 V/µs, single supply", {
     AOL: 1e5,
     GBW: 1.2e6,
     SR: 0.5e6,
@@ -426,7 +434,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 0.2e-3,
   }),
-  amp("JRC4558", "dual, audio, 3 MHz, 1 V/µs", {
+  opAmpPreset("JRC4558", "dual, audio, 3 MHz, 1 V/µs", {
     AOL: 1e5,
     GBW: 3e6,
     SR: 1e6,
@@ -435,7 +443,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 1.25e-3,
   }),
-  amp("TL082", "dual JFET input, 3 MHz, 13 V/µs", {
+  opAmpPreset("TL082", "dual JFET input, 3 MHz, 13 V/µs", {
     AOL: 2e5,
     GBW: 3e6,
     SR: 13e6,
@@ -444,7 +452,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 1.4e-3,
   }),
-  amp("TL071", "JFET input, low noise, 3 MHz, 13 V/µs", {
+  opAmpPreset("TL071", "JFET input, low noise, 3 MHz, 13 V/µs", {
     AOL: 2e5,
     GBW: 3e6,
     SR: 13e6,
@@ -453,7 +461,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 1.4e-3,
   }),
-  amp("LM833", "dual, audio, 15 MHz, 7 V/µs", {
+  opAmpPreset("LM833", "dual, audio, 15 MHz, 7 V/µs", {
     AOL: 3e5,
     GBW: 15e6,
     SR: 7e6,
@@ -462,7 +470,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 2.5e-3,
   }),
-  amp("OP07", "precision, 0.6 MHz, 0.3 V/µs", {
+  opAmpPreset("OP07", "precision, 0.6 MHz, 0.3 V/µs", {
     AOL: 4e5,
     GBW: 0.6e6,
     SR: 0.3e6,
@@ -471,7 +479,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 2.5e-3,
   }),
-  amp("CA3140", "MOSFET input, 4.5 MHz, 9 V/µs", {
+  opAmpPreset("CA3140", "MOSFET input, 4.5 MHz, 9 V/µs", {
     AOL: 1e5,
     GBW: 4.5e6,
     SR: 9e6,
@@ -480,7 +488,7 @@ export const POPULAR_OPAMPS: ModelPreset[] = [
     VDROP: 1.5,
     IQ: 4e-3,
   }),
-  amp("MCP6002", "dual, rail-to-rail, 1 MHz, 1.8 V–6 V", {
+  opAmpPreset("MCP6002", "dual, rail-to-rail, 1 MHz, 1.8 V–6 V", {
     AOL: 1.3e5,
     GBW: 1e6,
     SR: 0.6e6,
@@ -495,7 +503,7 @@ export const POPULAR_COMPARATORS: ModelPreset[] = [
   { name: "LM339", note: "quad, open collector", params: { OC: 1, TD: 300e-9, RON: 60, IQ: 0.2e-3 } },
 ];
 
-const reg = (
+const regulatorPreset = (
   name: string,
   note: string,
   vout: number,
@@ -509,12 +517,12 @@ const reg = (
 });
 
 export const POPULAR_REGULATORS: ModelPreset[] = [
-  reg("7806", "6 V, 1.5 A", 6, 2, 1.5, 5e-3),
-  reg("7808", "8 V, 1.5 A", 8, 2, 1.5, 5e-3),
-  reg("7809", "9 V, 1.5 A", 9, 2, 1.5, 5e-3),
-  reg("7815", "15 V, 1.5 A", 15, 2, 1.5, 5e-3),
-  reg("7824", "24 V, 1.5 A", 24, 2, 1.5, 5e-3),
-  reg("78L05", "5 V, 100 mA", 5, 1.7, 0.1, 3e-3),
-  reg("AMS1117-5.0", "5 V LDO, 1 A", 5, 1.1, 1, 5e-3),
-  reg("AMS1117-3.3", "3.3 V LDO, 1 A", 3.3, 1.1, 1, 5e-3),
+  regulatorPreset("7806", "6 V, 1.5 A", 6, 2, 1.5, 5e-3),
+  regulatorPreset("7808", "8 V, 1.5 A", 8, 2, 1.5, 5e-3),
+  regulatorPreset("7809", "9 V, 1.5 A", 9, 2, 1.5, 5e-3),
+  regulatorPreset("7815", "15 V, 1.5 A", 15, 2, 1.5, 5e-3),
+  regulatorPreset("7824", "24 V, 1.5 A", 24, 2, 1.5, 5e-3),
+  regulatorPreset("78L05", "5 V, 100 mA", 5, 1.7, 0.1, 3e-3),
+  regulatorPreset("AMS1117-5.0", "5 V LDO, 1 A", 5, 1.1, 1, 5e-3),
+  regulatorPreset("AMS1117-3.3", "3.3 V LDO, 1 A", 3.3, 1.1, 1, 5e-3),
 ];

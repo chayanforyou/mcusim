@@ -8,10 +8,6 @@ import type { ElementSpec } from "@/engine/protocol";
 import type { TraceBuffer } from "@/engine/trace";
 import { decodeUart, frameBits, type UartLine } from "./uart";
 
-export const BAUDS = [
-  300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 250000, 500000, 1000000,
-];
-
 /** A line's framing and its logic high (V). */
 export type DrivenLine = UartLine & { high: number };
 
@@ -81,7 +77,7 @@ export function serialSession(buffer: TraceBuffer, id: string): SerialSession {
  * while the engine's queue has room. Returns whether anything changed.
  */
 export function pumpSerial(
-  s: SerialSession,
+  session: SerialSession,
   l: DrivenLine,
   rx: string | null,
   buffer: TraceBuffer,
@@ -91,28 +87,28 @@ export function pumpSerial(
   if (n === 0) return false;
   const now = buffer.time(n - 1);
   let changed = false;
-  if (buffer.epoch !== s.epoch) {
+  if (buffer.epoch !== session.epoch) {
     // A new run: start over (typed bytes not yet sent still go out).
-    Object.assign(s, fresh(buffer.epoch), { queue: s.queue });
+    Object.assign(session, fresh(buffer.epoch), { queue: session.queue });
     changed = true;
   }
   if (rx !== null && buffer.has(`v:${rx}`)) {
     const th = { low: 0.3 * l.high, high: 0.7 * l.high };
-    const d = digitize(buffer, `v:${rx}`, Math.max(s.resume, buffer.time(0)), now, th);
-    const { frames, resume, glitches } = decodeUart(d, s.resume, now, l);
+    const digital = digitize(buffer, `v:${rx}`, Math.max(session.resume, buffer.time(0)), now, th);
+    const { frames, resume, glitches } = decodeUart(digital, session.resume, now, l);
     if (frames.length || glitches) {
-      s.rx.push(...frames.map((f) => f.value));
-      if (s.rx.length > KEEP) s.rx.splice(0, s.rx.length - KEEP);
-      s.errors += glitches + frames.filter((f) => f.error).length;
+      session.rx.push(...frames.map((f) => f.value));
+      if (session.rx.length > KEEP) session.rx.splice(0, session.rx.length - KEEP);
+      session.errors += glitches + frames.filter((f) => f.error).length;
       changed = true;
     }
-    s.resume = resume;
+    session.resume = resume;
   }
-  if (send && s.queue.length) {
+  if (send && session.queue.length) {
     const frame = frameBits(l) / l.baud;
-    while (s.queue.length && Math.max(s.sentUntil, now) - now < AHEAD * frame) {
-      send(s.queue.shift()!);
-      s.sentUntil = Math.max(s.sentUntil, now) + frame;
+    while (session.queue.length && Math.max(session.sentUntil, now) - now < AHEAD * frame) {
+      send(session.queue.shift()!);
+      session.sentUntil = Math.max(session.sentUntil, now) + frame;
       changed = true;
     }
   }
@@ -120,14 +116,14 @@ export function pumpSerial(
 }
 
 /** Forget what was received. */
-export function clearSerial(s: SerialSession) {
-  s.rx = [];
-  s.errors = 0;
+export function clearSerial(session: SerialSession) {
+  session.rx = [];
+  session.errors = 0;
 }
 
 /** Queue typed bytes for sending. */
-export function typeSerial(s: SerialSession, bytes: number[]) {
-  s.queue.push(...bytes);
+export function typeSerial(session: SerialSession, bytes: number[]) {
+  session.queue.push(...bytes);
 }
 
 /** Received bytes as text, with control characters other than line breaks and tabs shown as hex. */

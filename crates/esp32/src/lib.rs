@@ -22,7 +22,7 @@ mod spi;
 pub mod spiflash;
 mod timg;
 
-pub use chip::Esp32;
+pub use chip::{Burst, Esp32};
 pub use esp8266::{Drive, PinEvent};
 pub use gpio::{exists as pin_exists, PINS};
 pub use image::Image;

@@ -18,9 +18,13 @@
 
 use super::st77xx::base64;
 use super::{ChipDef, ColorScreen, Io, Logic, PinKind, Screen, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const PARAMS: [Param; 3] = [p(&["WIDTH"], 64.0), p(&["HEIGHT"], 32.0), p(&["VCC"], 5.0)];
+const PARAMS: [Param; 3] = [
+    param(&["WIDTH"], 64.0),
+    param(&["HEIGHT"], 32.0),
+    param(&["VCC"], 5.0),
+];
 const NAMES: [&str; 14] = [
     "R1", "G1", "B1", "R2", "G2", "B2", "A", "B", "C", "D", "E", "CLK", "LAT", "OE",
 ];
@@ -31,23 +35,23 @@ const OE: usize = 13;
 
 /// A HUB75 panel.
 pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
-    let [w, h, vcc] = read("hub75", &PARAMS, given)?;
-    if !(8.0..=128.0).contains(&w) || ![16.0, 32.0, 64.0].contains(&h) {
+    let [width, height, vcc] = read("hub75", &PARAMS, given)?;
+    if !(8.0..=128.0).contains(&width) || ![16.0, 32.0, 64.0].contains(&height) {
         return Err("hub75: WIDTH 8–128, HEIGHT 16, 32 or 64".into());
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let (w, h) = (w as usize, h as usize);
+    let (width, height) = (width as usize, height as usize);
     Ok(ChipDef {
         pins: NAMES
             .iter()
             .map(|n| ((*n).to_owned(), PinKind::In))
             .collect(),
         logic: Box::new(Hub75 {
-            w,
-            h,
-            shift: vec![[false; 6]; w],
-            out: vec![[false; 6]; w],
-            lit: vec![[0.0; 3]; w * h],
+            width,
+            height,
+            shift: vec![[false; 6]; width],
+            out: vec![[false; 6]; width],
+            lit_time: vec![[0.0; 3]; width * height],
             since: None,
             last: 0.0,
             shown: Vec::new(),
@@ -56,8 +60,8 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
             vcc,
             vil: 0.3 * vcc,
             vih: 0.7 * vcc,
-            tpd: 0.0,
-            tr: 20e-9,
+            delay: 0.0,
+            transition: 20e-9,
             rout: 100.0,
             rin: 1e9,
             rpull: 50e3,
@@ -68,12 +72,12 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
 
 #[derive(Debug)]
 struct Hub75 {
-    w: usize,
-    h: usize,
+    width: usize,
+    height: usize,
     shift: Vec<[bool; 6]>,
     out: Vec<[bool; 6]>,
     /// Seconds each LED (R, G, B) was lit since the last picture.
-    lit: Vec<[f64; 3]>,
+    lit_time: Vec<[f64; 3]>,
     /// Start of the present picture's time.
     since: Option<f64>,
     /// Time of the last change on the inputs.
@@ -90,7 +94,7 @@ impl Hub75 {
         if dt <= 0.0 || prev[OE] {
             return;
         }
-        let half = self.h / 2;
+        let half = self.height / 2;
         let row = (0..5)
             .filter(|&k| prev[ADDR + k])
             .map(|k| 1 << k)
@@ -98,7 +102,7 @@ impl Hub75 {
             % half;
         for (x, bits) in self.out.iter().enumerate() {
             for (half_k, y) in [row, row + half].into_iter().enumerate() {
-                let led = &mut self.lit[y * self.w + x];
+                let led = &mut self.lit_time[y * self.width + x];
                 for c in 0..3 {
                     if bits[3 * half_k + c] {
                         led[c] += dt;
@@ -111,14 +115,14 @@ impl Hub75 {
 
 impl Logic for Hub75 {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         self.since.get_or_insert(t);
         self.credit(t, io.prev);
         if io.rose(CLK) {
             self.shift.rotate_left(1);
             let mut bits = [false; 6];
             bits.copy_from_slice(&io.inputs[..6]);
-            self.shift[self.w - 1] = bits;
+            self.shift[self.width - 1] = bits;
         }
         if io.rose(LAT) {
             self.out.clone_from(&self.shift);
@@ -133,11 +137,11 @@ impl Logic for Hub75 {
         }
         // A row pair is lit at most 1 / (HEIGHT / 2) of the time.
         #[allow(clippy::cast_precision_loss)]
-        let full = window / (self.h / 2) as f64;
+        let full = window / (self.height / 2) as f64;
         let level = |s: f64| (s / full).clamp(0.0, 1.0);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let pixels: Vec<u16> = self
-            .lit
+            .lit_time
             .iter()
             .map(|[r, g, b]| {
                 let (r, g, b) = (level(*r), level(*g), level(*b));
@@ -146,7 +150,7 @@ impl Logic for Hub75 {
                     | (b * 31.0).round() as u16
             })
             .collect();
-        self.lit.iter_mut().for_each(|l| *l = [0.0; 3]);
+        self.lit_time.iter_mut().for_each(|l| *l = [0.0; 3]);
         self.since = Some(self.last);
         if pixels == self.shown {
             return None;
@@ -154,7 +158,7 @@ impl Logic for Hub75 {
         let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_be_bytes()).collect();
         self.shown = pixels;
         #[allow(clippy::cast_possible_truncation)]
-        let (w, h) = (self.w as u16, self.h as u16);
+        let (w, h) = (self.width as u16, self.height as u16);
         Some(Screen::Color(ColorScreen {
             width: w,
             height: h,
@@ -224,7 +228,7 @@ mod tests {
             // Shifting takes no time; each OE-low step lasts a scan slot.
             let mut outs: Vec<Option<bool>> = Vec::new();
             let mut io = Io {
-                t,
+                time: t,
                 inputs: s,
                 prev: &prev,
                 analog: &[],
@@ -233,6 +237,7 @@ mod tests {
                 switches: &mut [],
                 wake: None,
                 forecast: None,
+                bursts: None,
             };
             panel.eval(&mut io);
             if !s[OE] {

@@ -36,7 +36,7 @@ pub fn set_byte(bus: &mut dyn Bus, addr: u32, v: u8) -> Result<(), String> {
 }
 
 /// A NUL-terminated string (at most 64 KiB).
-pub fn cstr(bus: &mut dyn Bus, addr: u32) -> Result<Vec<u8>, String> {
+pub fn c_string(bus: &mut dyn Bus, addr: u32) -> Result<Vec<u8>, String> {
     let mut s = Vec::new();
     for k in 0..0x1_0000 {
         match byte(bus, addr.wrapping_add(k))? {
@@ -47,7 +47,7 @@ pub fn cstr(bus: &mut dyn Bus, addr: u32) -> Result<Vec<u8>, String> {
     Ok(s)
 }
 
-fn f32a(v: u32) -> f32 {
+fn f32_from_bits(v: u32) -> f32 {
     f32::from_bits(v)
 }
 
@@ -141,23 +141,23 @@ pub fn call(
         "__paritydi2" => u(d(0).count_ones() & 1),
         "__bswapdi2" => w(d(0).swap_bytes()),
         // Single precision.
-        "__addsf3" => u((f32a(a(0)) + f32a(a(1))).to_bits()),
-        "__subsf3" => u((f32a(a(0)) - f32a(a(1))).to_bits()),
-        "__mulsf3" => u((f32a(a(0)) * f32a(a(1))).to_bits()),
-        "__divsf3" => u((f32a(a(0)) / f32a(a(1))).to_bits()),
+        "__addsf3" => u((f32_from_bits(a(0)) + f32_from_bits(a(1))).to_bits()),
+        "__subsf3" => u((f32_from_bits(a(0)) - f32_from_bits(a(1))).to_bits()),
+        "__mulsf3" => u((f32_from_bits(a(0)) * f32_from_bits(a(1))).to_bits()),
+        "__divsf3" => u((f32_from_bits(a(0)) / f32_from_bits(a(1))).to_bits()),
         "__negsf2" => u(a(0) ^ 0x8000_0000),
-        "__fixsfsi" => u(f32a(a(0)) as i32 as u32),
-        "__fixunssfsi" => u(f32a(a(0)) as u32),
-        "__fixsfdi" => w(f32a(a(0)) as i64 as u64),
-        "__fixunssfdi" => w(f32a(a(0)) as u64),
+        "__fixsfsi" => u(f32_from_bits(a(0)) as i32 as u32),
+        "__fixunssfsi" => u(f32_from_bits(a(0)) as u32),
+        "__fixsfdi" => w(f32_from_bits(a(0)) as i64 as u64),
+        "__fixunssfdi" => w(f32_from_bits(a(0)) as u64),
         "__floatsisf" => u((a(0) as i32 as f32).to_bits()),
         "__floatunsisf" => u((a(0) as f32).to_bits()),
         "__floatdisf" => u((d(0) as i64 as f32).to_bits()),
         "__floatundisf" => u((d(0) as f32).to_bits()),
-        "__eqsf2" | "__nesf2" => u(cmp(f32a(a(0)), f32a(a(1)), 1) & 1),
-        "__ltsf2" | "__lesf2" => u(cmp(f32a(a(0)), f32a(a(1)), 1)),
-        "__gtsf2" | "__gesf2" => u(cmp(f32a(a(0)), f32a(a(1)), -1)),
-        "__unordsf2" => bit(f32a(a(0)).is_nan() || f32a(a(1)).is_nan()),
+        "__eqsf2" | "__nesf2" => u(cmp(f32_from_bits(a(0)), f32_from_bits(a(1)), 1) & 1),
+        "__ltsf2" | "__lesf2" => u(cmp(f32_from_bits(a(0)), f32_from_bits(a(1)), 1)),
+        "__gtsf2" | "__gesf2" => u(cmp(f32_from_bits(a(0)), f32_from_bits(a(1)), -1)),
+        "__unordsf2" => bit(f32_from_bits(a(0)).is_nan() || f32_from_bits(a(1)).is_nan()),
         // Double precision.
         "__adddf3" => w((f64a(0) + f64a(2)).to_bits()),
         "__subdf3" => w((f64a(0) - f64a(2)).to_bits()),
@@ -173,7 +173,7 @@ pub fn call(
         "__floatdidf" => w((d(0) as i64 as f64).to_bits()),
         "__floatundidf" => w((d(0) as f64).to_bits()),
         "__truncdfsf2" => u((f64a(0) as f32).to_bits()),
-        "__extendsfdf2" => w(f64::from(f32a(a(0))).to_bits()),
+        "__extendsfdf2" => w(f64::from(f32_from_bits(a(0))).to_bits()),
         "__eqdf2" | "__nedf2" => u(cmp(f64a(0), f64a(2), 1) & 1),
         "__ltdf2" | "__ledf2" => u(cmp(f64a(0), f64a(2), 1)),
         "__gtdf2" | "__gedf2" => u(cmp(f64a(0), f64a(2), -1)),
@@ -206,21 +206,21 @@ pub fn call(
 /// Memory and string functions.
 fn libc(
     name: &str,
-    a: &dyn Fn(usize) -> u32,
+    arg: &dyn Fn(usize) -> u32,
     bus: &mut dyn Bus,
 ) -> Option<Result<(Ret, u64), String>> {
     let run = || -> Result<(Ret, u64), String> {
-        let (p, q, n) = (a(0), a(1), a(2));
+        let (first, second, count) = (arg(0), arg(1), arg(2));
         Ok(match name {
             "memcmp" | "strcmp" | "strncmp" => {
                 let (limit, stop_at_nul) = match name {
-                    "memcmp" => (n, false),
+                    "memcmp" => (count, false),
                     "strcmp" => (u32::MAX, true),
-                    _ => (n, true),
+                    _ => (count, true),
                 };
                 let mut v = 0;
                 for k in 0..limit {
-                    let (x, y) = (byte(bus, p + k)?, byte(bus, q + k)?);
+                    let (x, y) = (byte(bus, first + k)?, byte(bus, second + k)?);
                     if x != y || (stop_at_nul && x == 0) {
                         v = i32::from(x) - i32::from(y);
                         break;
@@ -229,67 +229,72 @@ fn libc(
                 (Ret::U32(v as u32), 20 + u64::from(limit.min(256)))
             }
             "memcpy" | "memmove" => {
-                let bytes: Vec<u8> = (0..n).map(|k| byte(bus, q + k)).collect::<Result<_, _>>()?;
+                let bytes: Vec<u8> = (0..count)
+                    .map(|k| byte(bus, second + k))
+                    .collect::<Result<_, _>>()?;
                 for (k, b) in bytes.into_iter().enumerate() {
-                    set_byte(bus, p + k as u32, b)?;
+                    set_byte(bus, first + k as u32, b)?;
                 }
-                (Ret::U32(p), 20 + u64::from(n))
+                (Ret::U32(first), 20 + u64::from(count))
             }
             "memset" => {
-                for k in 0..n {
-                    set_byte(bus, p + k, q as u8)?;
+                for k in 0..count {
+                    set_byte(bus, first + k, second as u8)?;
                 }
-                (Ret::U32(p), 20 + u64::from(n / 2))
+                (Ret::U32(first), 20 + u64::from(count / 2))
             }
             "bzero" => {
-                for k in 0..q {
-                    set_byte(bus, p + k, 0)?;
+                for k in 0..second {
+                    set_byte(bus, first + k, 0)?;
                 }
-                (Ret::Void, 20 + u64::from(q / 2))
+                (Ret::Void, 20 + u64::from(second / 2))
             }
             "memchr" => {
                 let mut r = 0;
-                for k in 0..n {
-                    if byte(bus, p + k)? == q as u8 {
-                        r = p + k;
+                for k in 0..count {
+                    if byte(bus, first + k)? == second as u8 {
+                        r = first + k;
                         break;
                     }
                 }
-                (Ret::U32(r), 20 + u64::from(n))
+                (Ret::U32(r), 20 + u64::from(count))
             }
-            "strlen" => (Ret::U32(cstr(bus, p)?.len() as u32), 20),
-            "strnlen" => (Ret::U32((cstr(bus, p)?.len() as u32).min(q)), 20),
+            "strlen" => (Ret::U32(c_string(bus, first)?.len() as u32), 20),
+            "strnlen" => (
+                Ret::U32((c_string(bus, first)?.len() as u32).min(second)),
+                20,
+            ),
             "strcpy" | "strcat" => {
-                let s = cstr(bus, q)?;
+                let s = c_string(bus, second)?;
                 let at = if name == "strcat" {
-                    p + cstr(bus, p)?.len() as u32
+                    first + c_string(bus, first)?.len() as u32
                 } else {
-                    p
+                    first
                 };
                 for (k, &b) in s.iter().chain([0u8].iter()).enumerate() {
                     set_byte(bus, at + k as u32, b)?;
                 }
-                (Ret::U32(p), 20 + s.len() as u64)
+                (Ret::U32(first), 20 + s.len() as u64)
             }
             "strncpy" => {
-                let s = cstr(bus, q)?;
-                for k in 0..n {
-                    set_byte(bus, p + k, *s.get(k as usize).unwrap_or(&0))?;
+                let s = c_string(bus, second)?;
+                for k in 0..count {
+                    set_byte(bus, first + k, *s.get(k as usize).unwrap_or(&0))?;
                 }
-                (Ret::U32(p), 20 + u64::from(n))
+                (Ret::U32(first), 20 + u64::from(count))
             }
             "strncat" => {
-                let s = cstr(bus, q)?;
-                let at = p + cstr(bus, p)?.len() as u32;
-                let s = &s[..s.len().min(n as usize)];
+                let s = c_string(bus, second)?;
+                let at = first + c_string(bus, first)?.len() as u32;
+                let s = &s[..s.len().min(count as usize)];
                 for (k, &b) in s.iter().chain([0u8].iter()).enumerate() {
                     set_byte(bus, at + k as u32, b)?;
                 }
-                (Ret::U32(p), 20 + s.len() as u64)
+                (Ret::U32(first), 20 + s.len() as u64)
             }
             "strchr" | "strrchr" => {
-                let s = cstr(bus, p)?;
-                let c = q as u8;
+                let s = c_string(bus, first)?;
+                let c = second as u8;
                 let k = if c == 0 {
                     Some(s.len())
                 } else if name == "strchr" {
@@ -297,21 +302,24 @@ fn libc(
                 } else {
                     s.iter().rposition(|&b| b == c)
                 };
-                (Ret::U32(k.map_or(0, |k| p + k as u32)), 20 + s.len() as u64)
+                (
+                    Ret::U32(k.map_or(0, |k| first + k as u32)),
+                    20 + s.len() as u64,
+                )
             }
             "strstr" => {
-                let (h, nd) = (cstr(bus, p)?, cstr(bus, q)?);
+                let (h, nd) = (c_string(bus, first)?, c_string(bus, second)?);
                 let r = if nd.is_empty() {
-                    p
+                    first
                 } else {
                     h.windows(nd.len())
                         .position(|w| w == nd.as_slice())
-                        .map_or(0, |k| p + k as u32)
+                        .map_or(0, |k| first + k as u32)
                 };
                 (Ret::U32(r), 20 + h.len() as u64)
             }
             "atoi" | "atol" => {
-                let s = cstr(bus, p)?;
+                let s = c_string(bus, first)?;
                 let t = String::from_utf8_lossy(&s);
                 let t = t.trim_start();
                 let end = t
@@ -397,7 +405,7 @@ pub fn format(
                 if p == 0 {
                     b"(null)".to_vec()
                 } else {
-                    cstr(bus, p)?
+                    c_string(bus, p)?
                 }
             }
             b'%' => vec![b'%'],

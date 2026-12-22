@@ -19,20 +19,22 @@ export interface InstrumentContext {
 
 /** Parts with a panel of their own, and how to draw it. */
 const INSTRUMENTS: Partial<
-  Record<PartKind, { icon: LucideIcon; panel(p: Part, c: InstrumentContext): ReactNode }>
+  Record<PartKind, { icon: LucideIcon; panel(part: Part, c: InstrumentContext): ReactNode }>
 > = {
   funcGen: {
     icon: AudioWaveform,
-    panel: (p, c) => <FuncGenPanel part={p} running={c.running} onSet={(k, v) => c.setParam(p.id, k, v)} />,
+    panel: (part, c) => (
+      <FuncGenPanel part={part} running={c.running} onSet={(k, v) => c.setParam(part.id, k, v)} />
+    ),
   },
   patternGen: {
     icon: Binary,
-    panel: (p, c) => (
+    panel: (part, c) => (
       <PatternPanel
-        part={p}
+        part={part}
         running={c.running}
-        onSet={(k, v) => c.setParam(p.id, k, v)}
-        onText={(t) => c.setText(p.id, t)}
+        onSet={(k, v) => c.setParam(part.id, k, v)}
+        onText={(t) => c.setText(part.id, t)}
       />
     ),
   },
@@ -67,16 +69,16 @@ export function useInstruments(
   setLayout: (id: string, l: PanelLayout | null) => void,
 ): { tabs: InstrumentTab[]; windows: ReactNode } {
   const desktop = useDesktop();
-  const parts = doc.parts.filter((p) => hasPanel(p.kind));
+  const parts = doc.parts.filter((part) => hasPanel(part.kind));
   const layoutOf = (id: string) => doc.panels?.[id];
 
   // Open-on-run windows float when the simulation starts.
   const wasRunning = useRef(ctx.running);
   useEffect(() => {
     if (ctx.running && !wasRunning.current && desktop) {
-      for (const p of parts) {
-        const l = layoutOf(p.id);
-        if (l?.openOnRun && !l.float) setLayout(p.id, { ...l, float: true });
+      for (const part of parts) {
+        const l = layoutOf(part.id);
+        if (l?.openOnRun && !l.float) setLayout(part.id, { ...l, float: true });
       }
     }
     wasRunning.current = ctx.running;
@@ -89,20 +91,20 @@ export function useInstruments(
     if (l) setLayout(id, { ...l, float: false });
   };
 
-  const tabs = parts.map((p, index): InstrumentTab => {
-    const l = layoutOf(p.id);
+  const tabs = parts.map((part, index): InstrumentTab => {
+    const l = layoutOf(part.id);
     return {
-      id: p.id,
-      label: p.id,
-      icon: INSTRUMENTS[p.kind]!.icon,
-      content: INSTRUMENTS[p.kind]!.panel(p, ctx),
+      id: part.id,
+      label: part.id,
+      icon: INSTRUMENTS[part.kind]!.icon,
+      content: INSTRUMENTS[part.kind]!.panel(part, ctx),
       floating: desktop && !!l?.float,
-      onFloat: desktop ? () => float(p.id, index) : undefined,
-      onDock: () => dock(p.id),
+      onFloat: desktop ? () => float(part.id, index) : undefined,
+      onDock: () => dock(part.id),
       openOnRun: !!l?.openOnRun,
       onOpenOnRun: desktop
         ? (on) =>
-            setLayout(p.id, {
+            setLayout(part.id, {
               ...(l ?? { ...defaultLayout(index, window.innerWidth), float: false }),
               openOnRun: on,
             })
@@ -111,18 +113,18 @@ export function useInstruments(
   });
 
   const windows = desktop
-    ? parts.map((p) => {
-        const l = layoutOf(p.id);
+    ? parts.map((part) => {
+        const l = layoutOf(part.id);
         if (!l?.float) return null;
         return (
           <FloatingPanel
-            key={p.id}
-            title={p.id}
+            key={part.id}
+            title={part.id}
             layout={l}
-            onLayout={(next) => setLayout(p.id, next)}
-            onDock={() => dock(p.id)}
+            onLayout={(next) => setLayout(part.id, next)}
+            onDock={() => dock(part.id)}
           >
-            {INSTRUMENTS[p.kind]!.panel(p, ctx)}
+            {INSTRUMENTS[part.kind]!.panel(part, ctx)}
           </FloatingPanel>
         );
       })

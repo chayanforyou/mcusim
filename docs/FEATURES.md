@@ -15,10 +15,10 @@ labels, has undo/redo, autosaves to the browser (IndexedDB) and opens/saves JSON
 simulates in real time (pause, speed), colours wires by voltage and animates current. The scope
 probe (`P`) adds net voltages and part currents to the scope's four channels A–D, each with its
 colour and a round lettered marker on the canvas (hold, zoom, cursors, measurements, pop-out
-window; per-channel volts/div, offset and AC/DC, and a trigger, saved with the circuit). Edits during a run restart it from t = 0
-(a paused run stays paused), except operating a part: push
-buttons (hold), switches and changeovers (click) and potentiometers (drag the way the arrow moves) act on the running
-simulation. Digital parts run event-driven next to the analog solver with bridged pins: gates,
+window; per-channel volts/div, offset and AC/DC, and a trigger, saved with the circuit). While it runs or is paused the circuit is locked: parts, wires, net labels, notes and probes
+cannot be selected, moved, added or deleted until Stop. Only live parts are operated: push buttons (hold), switches,
+changeovers and the motion sensor (click), potentiometers and sensors such as the LDR and the HC-SR04 (drag).
+A changed simulation setting restarts the run from t = 0 (a paused run stays paused). Digital parts run event-driven next to the analog solver with bridged pins: gates,
 74HC/HCT and CD4000 chips (latches, flip-flops, counters, decoders, shift register, 7-segment
 decoder, analog switches), a clock, ADC, DAC and analog switch, plus a relay, 7-segment displays
 and an 8×8 LED matrix. The Logic tab is a logic analyzer over up to 16 nets, each with a
@@ -27,10 +27,11 @@ UART, SPI and I2C decoders). An ATmega328P (bare chip, or on an Arduino Uno boar
 its D13 LED) runs Intel HEX firmware cycle by cycle at 16 MHz: AVR CPU, GPIO with pull-ups,
 external and pin-change interrupts, timers 0/1/2 (PWM, CTC, input capture), ADC, USART, SPI,
 TWI (I²C), EEPROM, watchdog and sleep. Its pins are part of the circuit (LEDs, buttons, pots,
-other chips, a second MCU); the Serial tab shows only what a serial probe is on.
-It has an RX and a TX, crossed over like a USB-serial adapter's: with the serial probe (`U`)
-click the chip's TX (or any wire, a software UART's included) for RX, then its RX for TX. RX alone
-only receives, TX alone only sends. Choose the baud rate (8N1). All probes are saved with the circuit and stay on their wire
+other chips, a second MCU); a Virtual terminal (Instruments), its TX
+on the chip's TX and its RX on the chip's RX by wires or net labels, opens the Serial tab: it shows what the chip
+sends (software UARTs too) and sends what is typed. TX alone only receives, RX alone only sends. Each terminal has
+its own baud rate (8N1), and several can be placed. A net label `5V`, `3.3V` or `VCC` supplies its net if nothing
+else does, and `GND` is ground. All probes are saved with the circuit and stay on their wire
 when parts are deleted or renamed.
 Load firmware from the part's properties (Load HEX…); from the Arduino IDE, Sketch → Export
 Compiled Binary writes the `.hex`. Microchip parts run the same way: dsPIC30F2010 / 30F4013
@@ -41,11 +42,22 @@ against the MPLAB X simulator (mdb). Power and display parts for them: an HD4478
 (16×2, 20×4; 4- and 8-bit, custom characters, busy flag) that shows the running firmware's
 text, a TLP250 gate driver and an IRF3205 MOSFET model. The "IPS
 inverter" example (File → Examples) is the full board (dsPIC30F2010, LCD, four TLP250s, IRF3205
-H-bridge): open it and load the firmware HEX into U1. STM32 boards: the Blue Pill (STM32F103C8, Cortex-M3, 72 MHz) and the
-Black Pill (STM32F401CC, Cortex-M4F, 84 MHz) run ELF, BIN or HEX programs (Load program… in the
+H-bridge): open it and load the firmware HEX into U1. The STC8G1K08A (8 pins, an 8051 with one clock
+per cycle) runs the HEX of SDCC, Keil or an Arduino core for it: ports in all four modes, timers
+0/1/2, UART, 10-bit ADC, three PWM / capture / compare channels, SPI, I²C, EEPROM, 16-bit
+multiply/divide unit, watchdog and power modes. Set its System clock to the program's. The STM8S003F3P6 (20 pins, 8-bit,
+16 MHz) runs the HEX of SDCC: ports, clock controller, nested interrupts, timers 1, 2 and 4, UART, SPI,
+I²C, 10-bit ADC, beeper, auto-wakeup, both watchdogs, flash, EEPROM and option bytes, wait and halt
+modes. STM32 boards: the Blue Pill (STM32F103C8, Cortex-M3, 72 MHz) and the
+Black Pill (STM32F401CC, Cortex-M4F, 84 MHz) and the Nucleo-F446RE (Cortex-M4F, 180 MHz; its ARDUINO
+connectors) run ELF, BIN or HEX programs (Load program… in the
 part's properties; from PlatformIO or the Arduino STM32 core, the `firmware.elf` or `.bin`):
 clock tree and PLL, SysTick, NVIC, GPIO and EXTI, timers with PWM and capture, USART, SPI, I²C
-and the ADC. ESP8266 boards: NodeMCU, Wemos D1 mini, ESP-01 and ESP-01S run ELF or Arduino
+and the ADC. The WCH CH32V003 (32-bit RISC-V, 48 MHz; the 20-pin F4P6, 16-pin A4M6 and 8-pin J4M6, and the
+F4P6's EVT board) runs its
+ELF, HEX and BIN files with GPIO, timers, USART, SPI, I2C, ADC, interrupts and SysTick. The Puya PY32F002A (Cortex-M0+, 24 MHz; TSSOP-20 and the 8-pin PY32F002AL15S) runs
+the same kinds of program: HSI clock, SysTick, GPIO and EXTI, TIM1 PWM, USART, SPI, I²C, ADC and
+flash programming. ESP8266 boards: NodeMCU, Wemos D1 mini, ESP-01 and ESP-01S run ELF or Arduino
 `.bin` programs (the `.bin` from Arduino's Export compiled binary or PlatformIO), including
 Arduino sketches on Espressif's SDK: GPIO, UART, HSPI (`SPI`), bit-banged I²C (`Wire`),
 software PWM (`analogWrite`), the ADC on A0 (`analogRead`), FRC timers, `delay()`,
@@ -59,8 +71,9 @@ their pins like the ATmega328P: an STM32F103C8 (LQFP-48), an ESP-12F module (ESP
 ESP32-WROOM-32 module, with the boards' programs and settings. See `PLAN.md` for the roadmap.
 
 Displays and modules: MAX7219 LED matrix / 7-segment modules, colour TFTs on SPI (ST7789
-2.8" including 3-wire 9-bit SPI, ILI9341 2.4"/2.8"/3.2", ST7735 1.8"), 128×64 graphic LCDs
-(KS0108, ST7920 serial), DS1307 / DS3231 real-time clocks (they start at the computer's time),
+2.8" including 3-wire 9-bit SPI, ILI9341 2.4"/2.8"/3.2", ST7735 1.8", and the bare 14-pin ST7789
+panel of feature phones), 128×64 graphic LCDs
+(KS0108, ST7920 serial), a 0.96" SSD1306 OLED on I2C, DS1307 / DS3231 real-time clocks (they start at the computer's time),
 DC motors (130, TT gear motor, RS-385; the rotor turns with the speed, either way), SG90 / MG996R servos, the 28BYJ-48 stepper and HUB75
 RGB LED panels. Each is drawn at its real size and shows what the firmware sends it. Sensors
 (LM35, NTC, LDR, HC-SR04, DHT11/DHT22) and solar panels have a slider for what they sense:
@@ -90,7 +103,7 @@ a part that moves and stay connected.
 The scope and logic analyzer lay themselves out by the size of their window: in a small floating one
 the plot takes the room and the Measurements button shows the numbers.
 
-Editor: `V` select, `W` wire, `L` net label, `P` scope probe, `Shift+P` logic probe, `U` serial probe, `R` rotate
+Editor: `V` select, `W` wire, `L` net label, `P` scope probe, `Shift+P` logic probe, `R` rotate
 (`Shift+R` the other way), `X` / `Y` flip left to right / top to bottom (all also while placing a part), `Del` delete, arrows nudge, `Esc` cancel, `Space` run / pause, `Shift+S` stop, `Ctrl+Z` /
 `Ctrl+Shift+Z` undo/redo, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D` copy, cut, paste, duplicate,
 `Ctrl+A` select all, `Shift+click` add to selection; `?` lists every shortcut (⌘ works for Ctrl).
@@ -106,7 +119,7 @@ heavy for the one asked for. Both
 side panels and the bottom dock collapse.
 
 Files and sharing (File menu, Share button): a new visit starts with an empty circuit; Examples
-opens a searchable library of 179 ready circuits in 13 categories (basics to microcontrollers), each checked
+opens a searchable library of 190 ready circuits in 13 categories (basics to microcontrollers), each checked
 against theory in the engine; the microcontroller ones carry their own firmware source
 (`apps/web/src/examples/firmware`). Export writes the schematic as PNG, SVG or PDF.
 Share makes a link that holds the whole circuit in its `#` fragment (nothing is uploaded). Notes

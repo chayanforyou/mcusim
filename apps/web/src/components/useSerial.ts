@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
-import type { Schematic, SerialProbes } from "@/editor/model";
-import { probeKeys, refFor } from "@/editor/probeRefs";
+import { isGroundName, nominalSupply } from "@/editor/labelNames";
+import type { Schematic } from "@/editor/model";
 import type { Netlist } from "@/engine/protocol";
 import type { TraceBuffer } from "@/engine/trace";
 import {
@@ -15,57 +15,66 @@ import {
   typeSerial,
   type DrivenLine,
 } from "@/lib/serialLink";
+import { TERMINAL_RX, TERMINAL_TX } from "@/parts/virtualTerminal";
 
 /**
- * The two pins of the Serial tab, wired like a USB-serial adapter: it receives on the net that RX
- * is on (a chip's TX) and transmits on the net that TX is on (a chip's RX). Null: not connected.
+ * A port of the Serial tab: a virtual terminal on the canvas. Like a USB-serial adapter it receives
+ * on the net of a chip's TX (`rx`) and transmits on the net of its RX (`tx`). Null: not wired.
  */
-export interface SerialNets {
+export interface SerialPort {
+  /** The terminal's part id. */
+  id: string;
   baud: number;
   rx: string | null;
   tx: string | null;
 }
 
-const ID = "serial";
-const DEFAULT_BAUD = 9600;
-
-/**
- * The serial probe tool on `net`: puts RX there, or TX when RX is in use; `full` when both are
- * (nothing changes). On a net that has one: RX becomes TX if that is free, else the pin goes.
- */
-export function toggleSerial(s: SerialNets, net: string): { serial: SerialNets; full: boolean } {
-  const to = (pins: Partial<SerialNets>) => ({ serial: { ...s, ...pins }, full: false });
-  if (s.tx === net) return to({ tx: null });
-  if (s.rx === net) return to(s.tx ? { rx: null } : { rx: null, tx: net });
-  if (!s.rx) return to({ rx: net });
-  return s.tx ? { serial: s, full: true } : to({ tx: net });
+/** The document's virtual terminals, in their order; a pin on nothing, or on ground, is not wired. */
+export function serialPorts(schematic: Schematic, nets: Record<string, string[]>): SerialPort[] {
+  return schematic.parts
+    .filter((part) => part.kind === "virtualTerminal")
+    .map((part) => {
+      const at = (pin: number) => {
+        const net = nets[part.id][pin];
+        const joined = schematic.parts.some((other) => other !== part && nets[other.id].includes(net));
+        return joined && !isGroundName(net) ? net : null;
+      };
+      return { id: part.id, baud: part.params.baud, rx: at(TERMINAL_TX), tx: at(TERMINAL_RX) };
+    });
 }
 
-/** 8 data bits, no parity, 1 stop bit. */
-const frame = (baud: number, high: number): DrivenLine => ({ baud, bits: 8, parity: "none", stop: 1, high });
-
-/** `netlist` with the Serial tab's transmitter on the net that TX is on. */
-export const withSerialDriver = (netlist: Netlist, s: SerialNets, high: number): Netlist =>
-  s.tx === null
-    ? netlist
-    : { ...netlist, elements: [...netlist.elements, ...serialDriver(ID, s.tx, frame(s.baud, high))] };
-
-/** The nets the document's serial probes are on. */
-export function serialNets(s: Schematic, nets: Record<string, string[]>): SerialNets {
-  const net = (ref?: string) => probeKeys(s, nets, ref ? [ref] : [])[0]?.slice(2) ?? null;
-  return { baud: s.serial?.baud ?? DEFAULT_BAUD, rx: net(s.serial?.rx), tx: net(s.serial?.tx) };
+/** Logic high (V) of the line on `net`: what the first chip there runs on, else `supply`. */
+function highOf(net: string | null, { elements }: Netlist, supply: number): number {
+  const chip = elements.find((e) => e.kind === "logic" && e.pins.includes(net ?? "") && nominalSupply(e));
+  return (chip && nominalSupply(chip)) ?? supply;
 }
 
-/** `to` as the document `s` keeps it; undefined with neither pin connected. */
-export function serialProbes(
-  s: Schematic,
-  nets: Record<string, string[]>,
-  to: SerialNets,
-): SerialProbes | undefined {
-  const old = [s.serial?.rx ?? null, s.serial?.tx ?? null];
-  const ref = (net: string | null) => (net === null ? null : refFor(s, nets, `v:${net}`, old));
-  const [rx, tx] = [ref(to.rx), ref(to.tx)];
-  return rx || tx ? { baud: to.baud, ...(rx ? { rx } : {}), ...(tx ? { tx } : {}) } : undefined;
+/** A port with its lines as they are read and driven: 8 data bits, no parity, 1 stop bit. */
+export interface SerialLine {
+  port: SerialPort;
+  rx: DrivenLine;
+  tx: DrivenLine;
+}
+
+/** The lines of `ports` in the circuit `netlist`; `supply`: the logic high of a net without a chip. */
+export const serialLines = (ports: SerialPort[], netlist: Netlist, supply: number): SerialLine[] =>
+  ports.map((port) => {
+    const line = (net: string | null): DrivenLine => ({
+      baud: port.baud,
+      bits: 8,
+      parity: "none",
+      stop: 1,
+      high: highOf(net, netlist, supply),
+    });
+    return { port, rx: line(port.rx), tx: line(port.tx) };
+  });
+
+/** `netlist` with a transmitter for every terminal whose RX is wired. */
+export function withSerialDrivers(netlist: Netlist, lines: SerialLine[]): Netlist {
+  const drivers = lines.flatMap(({ port, tx }) =>
+    port.tx === null ? [] : serialDriver(port.id, port.tx, tx),
+  );
+  return drivers.length ? { ...netlist, elements: [...netlist.elements, ...drivers] } : netlist;
 }
 
 /** What was received, and how to send. */
@@ -77,30 +86,36 @@ export interface SerialTraffic {
   clear(): void;
 }
 
-/** Reads and feeds the serial pins during a run, whether or not the Serial tab is shown. */
+/**
+ * Reads and feeds every port during a run, whether or not the Serial tab is shown; returns the
+ * traffic of port `shown`.
+ */
 export function useSerialTraffic(
-  serial: SerialNets,
-  high: number,
+  lines: SerialLine[],
+  shown: string,
   buffer: TraceBuffer,
   running: boolean,
   setInput: (element: string, index: number, value: number) => void,
 ): SerialTraffic {
   const [, redraw] = useReducer((x: number) => x + 1, 0);
-  const latest = useRef({ serial, high });
+  const latest = useRef(lines);
   useEffect(() => {
-    latest.current = { serial, high };
+    latest.current = lines;
   });
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => {
-      const { serial: s, high: h } = latest.current;
-      const send = s.tx ? (b: number) => setInput(serialTx(ID), 0, b) : null;
-      if (pumpSerial(serialSession(buffer, ID), frame(s.baud, h), s.rx, buffer, send)) redraw();
+      let changed = false;
+      for (const { port, rx } of latest.current) {
+        const send = port.tx ? (b: number) => setInput(serialTx(port.id), 0, b) : null;
+        changed = pumpSerial(serialSession(buffer, port.id), rx, port.rx, buffer, send) || changed;
+      }
+      if (changed) redraw();
     }, 100);
     return () => clearInterval(timer);
   }, [running, buffer, setInput]);
 
-  const session = serialSession(buffer, ID);
+  const session = serialSession(buffer, shown);
   return {
     text: rxText(session.rx),
     errors: session.errors,

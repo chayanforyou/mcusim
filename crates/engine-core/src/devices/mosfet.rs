@@ -14,7 +14,7 @@
 use crate::device::{Ctx, Device, Node, Slots, Stamper};
 
 use super::junction::{depletion, fetlim, limit, limvds, pn, vcrit, VT_300K};
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 
 /// Permittivity of SiO2, F/m (3.9 ε0).
 const EPS_OX: f64 = 3.9 * 8.854_187_8e-12;
@@ -57,41 +57,41 @@ pub struct MosParams {
 }
 
 const TABLE: [Param; 33] = [
-    p(&["LEVEL"], 1.0),
-    p(&["VTO", "VT0"], 0.0),
-    p(&["KP"], f64::NAN),
-    p(&["GAMMA"], f64::NAN),
-    p(&["PHI"], f64::NAN),
-    p(&["LAMBDA"], 0.0),
-    p(&["RD"], 0.0),
-    p(&["RS"], 0.0),
-    p(&["RSH"], 0.0),
-    p(&["IS"], 1e-14),
-    p(&["CBD"], 0.0),
-    p(&["CBS"], 0.0),
-    p(&["PB"], 0.8),
-    p(&["MJ"], 0.5),
-    p(&["FC"], 0.5),
-    p(&["TOX"], 0.0),
-    p(&["UO", "U0"], 600.0),
-    p(&["NSUB"], 0.0),
-    p(&["LD"], 0.0),
-    p(&["CGSO"], 0.0),
-    p(&["CGDO"], 0.0),
-    p(&["CGBO"], 0.0),
-    p(&["W"], 100e-6),
-    p(&["L"], 100e-6),
+    param(&["LEVEL"], 1.0),
+    param(&["VTO", "VT0"], 0.0),
+    param(&["KP"], f64::NAN),
+    param(&["GAMMA"], f64::NAN),
+    param(&["PHI"], f64::NAN),
+    param(&["LAMBDA"], 0.0),
+    param(&["RD"], 0.0),
+    param(&["RS"], 0.0),
+    param(&["RSH"], 0.0),
+    param(&["IS"], 1e-14),
+    param(&["CBD"], 0.0),
+    param(&["CBS"], 0.0),
+    param(&["PB"], 0.8),
+    param(&["MJ"], 0.5),
+    param(&["FC"], 0.5),
+    param(&["TOX"], 0.0),
+    param(&["UO", "U0"], 600.0),
+    param(&["NSUB"], 0.0),
+    param(&["LD"], 0.0),
+    param(&["CGSO"], 0.0),
+    param(&["CGDO"], 0.0),
+    param(&["CGBO"], 0.0),
+    param(&["W"], 100e-6),
+    param(&["L"], 100e-6),
     // Accepted and ignored: area/perimeter junction terms (need AD/AS/PD/PS,
     // which are 0 by default), temperature, noise, process flags.
-    p(&["CJ"], 0.0),
-    p(&["MJSW"], 0.33),
-    p(&["CJSW"], 0.0),
-    p(&["JS"], 0.0),
-    p(&["NSS"], 0.0),
-    p(&["TPG"], 1.0),
-    p(&["TNOM"], 27.0),
-    p(&["KF"], 0.0),
-    p(&["AF"], 1.0),
+    param(&["CJ"], 0.0),
+    param(&["MJSW"], 0.33),
+    param(&["CJSW"], 0.0),
+    param(&["JS"], 0.0),
+    param(&["NSS"], 0.0),
+    param(&["TPG"], 1.0),
+    param(&["TNOM"], 27.0),
+    param(&["KF"], 0.0),
+    param(&["AF"], 1.0),
 ];
 
 /// Intrinsic carrier concentration of silicon at 300 K, 1/m³ (SPICE value 1.45e10 cm⁻³).
@@ -363,16 +363,21 @@ pub struct Mosfet {
     b: Node,
     /// +1 for N-channel, -1 for P-channel.
     sign: f64,
-    p: MosParams,
+    params: MosParams,
 }
 
 impl Mosfet {
     /// A transistor with terminals `[d, g, s, b]`.
-    pub fn new(id: String, [d, g, s, b]: [Node; 4], p_channel: bool, mut p: MosParams) -> Self {
+    pub fn new(
+        id: String,
+        [d, g, s, b]: [Node; 4],
+        p_channel: bool,
+        mut params: MosParams,
+    ) -> Self {
         let sign = if p_channel { -1.0 } else { 1.0 };
         // SPICE gives VTO with its sign (negative for an enhancement PMOS);
         // the equations work in N-channel polarity.
-        p.vto *= sign;
+        params.vto *= sign;
         Self {
             id,
             d,
@@ -380,14 +385,14 @@ impl Mosfet {
             s,
             b,
             sign,
-            p,
+            params,
         }
     }
 
     fn channel(&self, vgs: f64, vds: f64, vbs: f64) -> Op {
-        match self.p.channel {
-            Channel::Level1 => level1(&self.p, vgs, vds, vbs),
-            Channel::Ekv => ekv(&self.p, vgs, vds, vbs),
+        match self.params.channel {
+            Channel::Level1 => level1(&self.params, vgs, vds, vbs),
+            Channel::Ekv => ekv(&self.params, vgs, vds, vbs),
         }
     }
 }
@@ -409,12 +414,12 @@ fn meyer_charge(
         let c = 2.0 * half + overlap;
         (c, c * v)
     } else {
-        let h = &ctx.states.hist[0];
+        let h = &ctx.states.history[0];
         let c = half + h[cap_slot] + overlap;
         (c, h[slot] + c * (v - v_slot_hist))
     };
     ctx.states.now[cap_slot] = half;
-    let (a0, i) = ctx.ddt(slot, q);
+    let (a0, i) = ctx.derivative(slot, q);
     (i, a0 * c)
 }
 
@@ -433,7 +438,7 @@ impl Device for Mosfet {
     }
 
     fn internal_count(&self) -> usize {
-        usize::from(self.p.rd > 0.0) + usize::from(self.p.rs > 0.0)
+        usize::from(self.params.rd > 0.0) + usize::from(self.params.rs > 0.0)
     }
 
     fn state_count(&self) -> usize {
@@ -444,32 +449,36 @@ impl Device for Mosfet {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let p = &self.p;
-        let ty = self.sign;
+    fn has_junctions(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let params = &self.params;
+        let polarity = self.sign;
         let mut k = 0;
-        let mut inner = |outer: Node, r: f64, s: &mut Stamper<'_>| {
+        let mut inner = |outer: Node, r: f64, stamper: &mut Stamper<'_>| {
             if r > 0.0 {
-                let n = s.internal(at, k);
+                let n = stamper.internal(slots, k);
                 k += 1;
-                s.conductance(outer, n, 1.0 / r);
+                stamper.conductance(outer, n, 1.0 / r);
                 n
             } else {
                 outer
             }
         };
-        let dp = inner(self.d, p.rd, s);
-        let sp = inner(self.s, p.rs, s);
+        let dp = inner(self.d, params.rd, stamper);
+        let sp = inner(self.s, params.rs, stamper);
         let (g, b) = (self.g, self.b);
-        let st = at.state;
+        let first_state = slots.state;
         let vt = VT_300K;
 
         // Limit the iterate as SPICE MOS1 does.
-        let old = |i: usize| ctx.states.now[st + i];
+        let old = |i: usize| ctx.states.now[first_state + i];
         let (vgs_o, vds_o, vbs_o, von_o) = (old(VGS), old(VDS), old(VBS), old(VON));
-        let mut vgs = ty * (ctx.v(g) - ctx.v(sp));
-        let mut vds = ty * (ctx.v(dp) - ctx.v(sp));
-        let mut vbs = ty * (ctx.v(b) - ctx.v(sp));
+        let mut vgs = polarity * (ctx.voltage_at(g) - ctx.voltage_at(sp));
+        let mut vds = polarity * (ctx.voltage_at(dp) - ctx.voltage_at(sp));
+        let mut vbs = polarity * (ctx.voltage_at(b) - ctx.voltage_at(sp));
         let (vgs0, vds0, vbs0) = (vgs, vds, vbs);
         let vgd = vgs - vds;
         if vds_o >= 0.0 {
@@ -480,7 +489,7 @@ impl Device for Mosfet {
             vds = -limvds(-(vgs - vgd), -vds_o);
             vgs = vgd + vds;
         }
-        let vcrit = vcrit(p.is, vt);
+        let vcrit = vcrit(params.is, vt);
         if vds >= 0.0 {
             vbs = limit(vbs, vbs_o, vt, vcrit).0;
         } else {
@@ -508,60 +517,84 @@ impl Device for Mosfet {
                 true,
             )
         };
-        ctx.states.now[st + VGS] = vgs;
-        ctx.states.now[st + VDS] = vds;
-        ctx.states.now[st + VBS] = vbs;
-        ctx.states.now[st + VON] = von;
+        ctx.states.now[first_state + VGS] = vgs;
+        ctx.states.now[first_state + VDS] = vds;
+        ctx.states.now[first_state + VBS] = vbs;
+        ctx.states.now[first_state + VON] = von;
         let terms = [
-            (g, sp, gm, ty * vgs),
-            (dp, sp, gds, ty * vds),
-            (b, sp, gmbs, ty * vbs),
+            (g, sp, gm, polarity * vgs),
+            (dp, sp, gds, polarity * vds),
+            (b, sp, gmbs, polarity * vbs),
         ];
-        s.linear_current(dp, ty * id, &terms);
+        stamper.linear_current(dp, polarity * id, &terms);
         let neg = terms.map(|(a, c, gx, v)| (a, c, -gx, v));
-        s.linear_current(sp, -ty * id, &neg);
+        stamper.linear_current(sp, -polarity * id, &neg);
 
         // Two-terminal nonlinear pieces: (from, to, current, conductance, voltage).
-        let two = |s: &mut Stamper<'_>, a: Node, c: Node, i: f64, gx: f64, v: f64| {
-            s.conductance(a, c, gx);
-            s.current(a, c, ty * i - gx * ty * v);
+        let two = |stamper: &mut Stamper<'_>, a: Node, c: Node, i: f64, gx: f64, v: f64| {
+            stamper.conductance(a, c, gx);
+            stamper.current(a, c, polarity * i - gx * polarity * v);
         };
         // Bulk junctions (bulk is the anode for N-channel).
         let gmin = ctx.gmin;
-        let (cbd, gbd) = pn(vbd, p.is, vt);
-        let (cbs, gbs) = pn(vbs, p.is, vt);
-        two(s, b, dp, cbd + gmin * vbd, gbd + gmin, vbd);
-        two(s, b, sp, cbs + gmin * vbs, gbs + gmin, vbs);
-        let (qbd, cjd) = depletion(vbd, p.cbd, p.pb, p.mj, p.fc);
-        let (qbs, cjs) = depletion(vbs, p.cbs, p.pb, p.mj, p.fc);
-        let (a0, ibd) = ctx.ddt(st + QBD, qbd);
-        two(s, b, dp, ibd, a0 * cjd, vbd);
-        let (a0, ibs) = ctx.ddt(st + QBS, qbs);
-        two(s, b, sp, ibs, a0 * cjs, vbs);
+        let (cbd, gbd) = pn(vbd, params.is, vt);
+        let (cbs, gbs) = pn(vbs, params.is, vt);
+        two(stamper, b, dp, cbd + gmin * vbd, gbd + gmin, vbd);
+        two(stamper, b, sp, cbs + gmin * vbs, gbs + gmin, vbs);
+        let (qbd, cjd) = depletion(vbd, params.cbd, params.pb, params.mj, params.fc);
+        let (qbs, cjs) = depletion(vbs, params.cbs, params.pb, params.mj, params.fc);
+        let (a0, ibd) = ctx.derivative(first_state + QBD, qbd);
+        two(stamper, b, dp, ibd, a0 * cjd, vbd);
+        let (a0, ibs) = ctx.derivative(first_state + QBS, qbs);
+        two(stamper, b, sp, ibs, a0 * cjs, vbs);
 
         // Gate charge (Meyer halves swap with the channel direction).
-        let (cgs, cgd, cgb) = if p.cox > 0.0 {
+        let (cgs, cgd, cgb) = if params.cox > 0.0 {
             if reverse {
-                let (cs, cd, cb) = meyer(vgd, vgs, von, vdsat, p.phi, p.cox);
+                let (cs, cd, cb) = meyer(vgd, vgs, von, vdsat, params.phi, params.cox);
                 (cd, cs, cb)
             } else {
-                meyer(vgs, vgd, von, vdsat, p.phi, p.cox)
+                meyer(vgs, vgd, von, vdsat, params.phi, params.cox)
             }
         } else {
             (0.0, 0.0, 0.0)
         };
-        let h = &ctx.states.hist[0];
+        let h = &ctx.states.history[0];
         let (vgs1, vgd1, vgb1) = (
-            h[st + VGS],
-            h[st + VGS] - h[st + VDS],
-            h[st + VGS] - h[st + VBS],
+            h[first_state + VGS],
+            h[first_state + VGS] - h[first_state + VDS],
+            h[first_state + VGS] - h[first_state + VBS],
         );
-        let (i, gx) = meyer_charge(ctx, st + QGS, st + CAP, cgs, p.cgso, vgs, vgs1);
-        two(s, g, sp, i, gx, vgs);
-        let (i, gx) = meyer_charge(ctx, st + QGD, st + CAP + 1, cgd, p.cgdo, vgd, vgd1);
-        two(s, g, dp, i, gx, vgd);
-        let (i, gx) = meyer_charge(ctx, st + QGB, st + CAP + 2, cgb, p.cgbo, vgb, vgb1);
-        two(s, g, b, i, gx, vgb);
+        let (i, gx) = meyer_charge(
+            ctx,
+            first_state + QGS,
+            first_state + CAP,
+            cgs,
+            params.cgso,
+            vgs,
+            vgs1,
+        );
+        two(stamper, g, sp, i, gx, vgs);
+        let (i, gx) = meyer_charge(
+            ctx,
+            first_state + QGD,
+            first_state + CAP + 1,
+            cgd,
+            params.cgdo,
+            vgd,
+            vgd1,
+        );
+        two(stamper, g, dp, i, gx, vgd);
+        let (i, gx) = meyer_charge(
+            ctx,
+            first_state + QGB,
+            first_state + CAP + 2,
+            cgb,
+            params.cgbo,
+            vgb,
+            vgb1,
+        );
+        two(stamper, g, b, i, gx, vgb);
     }
 }
 

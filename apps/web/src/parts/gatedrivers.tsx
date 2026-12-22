@@ -79,8 +79,8 @@ export const ir2104: PartDef = {
   pinNames: ["VCC", "IN", "SD", "COM", "LO", "VS", "HO", "VB"],
   params: [],
   summary: () => "IR2104",
-  toElements: (p, [vcc, inp, sd, com, lo, vs, ho, vb]): ElementSpec[] => {
-    const id = (s: string) => `${p.id}:${s}`;
+  toElements: (part, [vcc, inp, sd, com, lo, vs, ho, vb]): ElementSpec[] => {
+    const id = (s: string) => `${part.id}:${s}`;
     const d = `V(${id("d")}, ${com})`;
     const enabled = step(`V(${sd}, ${com}) - 1.9`, 0.2);
     const u = uvlo(vcc, com, vb, vs);
@@ -133,16 +133,16 @@ export const ir2110: PartDef = {
   pinNames: ["LO", "COM", "VCC", "VS", "VB", "HO", "VDD", "HIN", "SD", "LIN", "VSS"],
   params: [],
   summary: () => "IR2110",
-  toElements: (p, [lo, com, vcc, vs, vb, ho, vdd, hin, sd, lin, vss]): ElementSpec[] => {
+  toElements: (part, [lo, com, vcc, vs, vb, ho, vdd, hin, sd, lin, vss]): ElementSpec[] => {
     const th = (pin: string) => step(`V(${pin}, ${vss}) - 0.5 * V(${vdd}, ${vss})`, 0.2);
     const run = `(1 - ${th(sd)})`;
     const u = uvlo(vcc, com, vb, vs);
     return [
-      ...pushPull(`${p.id}:ho`, ho, vb, vs, `${th(hin)} * ${run} * ${u.high}`, 7.5),
-      ...pushPull(`${p.id}:lo`, lo, vcc, com, `${th(lin)} * ${run} * ${u.low}`, 7.5),
-      { kind: "resistor", id: `${p.id}:Rq`, a: vcc, b: com, ohms: 15 / 125e-6 },
-      { kind: "resistor", id: `${p.id}:Rqdd`, a: vdd, b: vss, ohms: 15 / 15e-6 },
-      { kind: "resistor", id: `${p.id}:Rqbs`, a: vb, b: vs, ohms: 15 / 125e-6 },
+      ...pushPull(`${part.id}:ho`, ho, vb, vs, `${th(hin)} * ${run} * ${u.high}`, 7.5),
+      ...pushPull(`${part.id}:lo`, lo, vcc, com, `${th(lin)} * ${run} * ${u.low}`, 7.5),
+      { kind: "resistor", id: `${part.id}:Rq`, a: vcc, b: com, ohms: 15 / 125e-6 },
+      { kind: "resistor", id: `${part.id}:Rqdd`, a: vdd, b: vss, ohms: 15 / 15e-6 },
+      { kind: "resistor", id: `${part.id}:Rqbs`, a: vb, b: vs, ohms: 15 / 125e-6 },
     ];
   },
   // LO 0, COM 1, VCC 2, VS 3, VB 4, HO 5, VDD 6, HIN 7, SD 8, LIN 9, VSS 10; inputs only sense.

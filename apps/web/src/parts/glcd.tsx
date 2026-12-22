@@ -28,7 +28,7 @@ import type { PartDef } from "./registry";
 import { supplyPins } from "./supplyPins";
 import { Upright } from "./upright";
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 
 const KS_PINS = [
   "VSS",
@@ -91,7 +91,7 @@ const pinNames = (p?: Part) => (isSt(p) ? ST_PINS : KS_PINS);
 export const glcdLayout = (p?: Part) =>
   displayLayout(
     pinNames(p).map(shortName),
-    [72 * MM, 40 * MM],
+    [72 * UNITS_PER_MM, 40 * UNITS_PER_MM],
     // One grid step of border all round, as the owner asked (TFTs keep the thin bezel).
     { bezel: 18, gap: 18 },
   );
@@ -102,7 +102,7 @@ export const glcd: PartDef = {
   prefix: "GLCD",
   openPins: true,
   pins: KS_PINS.map((_, k): Pt => [20 * k, 0]),
-  pinNames: (p) => pinNames(p),
+  pinNames: (part) => pinNames(part),
   types: GLCD_TYPES,
   params: [
     { key: "vcc", name: "Logic supply", unit: "V", default: 5, positive: true },
@@ -117,33 +117,33 @@ export const glcd: PartDef = {
       ],
     },
   ],
-  summary: (p) => (isSt(p) ? "ST7920" : "KS0108"),
-  toElements: (p, nets, { open }) => {
+  summary: (part) => (isSt(part) ? "ST7920" : "KS0108"),
+  toElements: (part, nets, { open }) => {
     const n = (k: number) => (open.includes(k) ? "" : nets[k]);
-    const id = (s: string) => `${p.id}:${s}`;
-    const st = isSt(p);
+    const id = (s: string) => `${part.id}:${s}`;
+    const st = isSt(part);
     const power = supplyPins(n(1), n(0));
     const out: ElementSpec[] = [
       st
         ? {
             kind: "logic",
-            id: p.id,
+            id: part.id,
             chip: "st7920",
             pins: [n(3), n(4), n(5), n(16)],
-            model: { VCC: p.params.vcc },
+            model: { VCC: part.params.vcc },
             power,
           }
         : {
             kind: "logic",
-            id: p.id,
+            id: part.id,
             chip: "ks0108",
             pins: [n(3), n(4), n(5), ...[6, 7, 8, 9, 10, 11, 12, 13].map(n), n(14), n(15), n(16)],
-            model: { VCC: p.params.vcc, CSHIGH: p.params.cshigh },
+            model: { VCC: part.params.vcc, CSHIGH: part.params.cshigh },
             power,
           },
     ];
     if (n(0) && n(1))
-      out.push({ kind: "resistor", id: id("Rsupply"), a: n(1), b: n(0), ohms: p.params.vcc / 1.5e-3 });
+      out.push({ kind: "resistor", id: id("Rsupply"), a: n(1), b: n(0), ohms: part.params.vcc / 1.5e-3 });
     if (n(0) && n(2)) out.push({ kind: "resistor", id: id("Rcontrast"), a: n(2), b: n(0), ohms: 10e3 });
     if (n(18) && n(19)) {
       out.push(
@@ -159,10 +159,10 @@ export const glcd: PartDef = {
     }
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:BL`]?.[0] ?? 0;
-    const s = dev[`${p.id}:Rsupply`]?.[0] ?? 0;
-    return pinNames(p).map((_, k) => (k === 18 ? i : k === 19 ? -i : k === 1 ? s : k === 0 ? -s : 0));
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:BL`]?.[0] ?? 0;
+    const s = dev[`${part.id}:Rsupply`]?.[0] ?? 0;
+    return pinNames(part).map((_, k) => (k === 18 ? i : k === 19 ? -i : k === 1 ? s : k === 0 ? -s : 0));
   },
 };
 

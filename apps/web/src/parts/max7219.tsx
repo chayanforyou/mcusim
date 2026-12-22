@@ -63,11 +63,11 @@ export const MAX7219_PINS = [
 /** Input pin each output pass-through pin (6–9) joins. */
 const THROUGH = [0, 1, 3, 4];
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 /** Board sizes per chip. */
-const MATRIX_W = 32 * MM;
-const SEG_W = 82 * MM;
-const SEG_H = 15 * MM;
+const MATRIX_W = 32 * UNITS_PER_MM;
+const SEG_W = 82 * UNITS_PER_MM;
+const SEG_H = 15 * UNITS_PER_MM;
 /** Modules' left end before revision 6 (generic layout), right of the input header. */
 const X0 = 60;
 /** Left-hand pin names (the longest is four characters), in a strip left of the modules. */
@@ -116,8 +116,8 @@ function columns(p?: Part) {
 }
 
 /** DOUT's place before revision 6 (part coordinates): FC-16 at x 0, generic the grid step past the modules. */
-export function legacyDout(p: Part): Pt {
-  return fc16Of(p) ? [0, 0] : [Math.ceil((X0 + chipsOf(p) * moduleSize(p)[0]) / 20) * 20, 0];
+export function legacyDout(part: Part): Pt {
+  return fc16Of(part) ? [0, 0] : [Math.ceil((X0 + chipsOf(part) * moduleSize(part)[0]) / 20) * 20, 0];
 }
 
 /** Strip width the header places were set with (revision 6, pin names at 7 units). */
@@ -214,37 +214,43 @@ export const max7219: PartDef = {
       ],
     },
   ],
-  summary: (p) => `${chipsOf(p)} × ${segmentsOf(p) ? "8 digits" : "8×8"}`,
-  toElements: (p, nets, { open }) => {
+  summary: (part) => `${chipsOf(part)} × ${segmentsOf(part) ? "8 digits" : "8×8"}`,
+  toElements: (part, nets, { open }) => {
     const n = (k: number) => (open.includes(k) ? "" : nets[k]);
     // VCC, GND, CS and CLK sit on an internal node; each wired pin of the pair joins it by a 0 V tie.
     const ties: ReturnType<PartDef["toElements"]> = [];
     const node = (k: number) => {
       const ends = [k, 6 + THROUGH.indexOf(k)].filter((q) => n(q));
       for (const q of ends)
-        ties.push({ kind: "voltageSource", id: `${p.id}:T${q}`, pos: n(q), neg: `${p.id}:${k}`, volts: 0 });
-      return ends.length ? `${p.id}:${k}` : "";
+        ties.push({
+          kind: "voltageSource",
+          id: `${part.id}:T${q}`,
+          pos: n(q),
+          neg: `${part.id}:${k}`,
+          volts: 0,
+        });
+      return ends.length ? `${part.id}:${k}` : "";
     };
     const [vcc, gnd, cs, clk] = THROUGH.map(node);
     const out: ReturnType<PartDef["toElements"]> = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: "max7219",
         pins: [n(2), cs, clk, n(5)],
-        model: { MODULES: chipsOf(p), LAYOUT: p.params.layout, VCC: p.params.vcc },
+        model: { MODULES: chipsOf(part), LAYOUT: part.params.layout, VCC: part.params.vcc },
         // VCC and GND both wired: the chip runs from them (off below 4.0 V); else at the setting.
         ...(vcc && gnd ? { power: { vdd: vcc, vss: gnd } } : {}),
       },
       ...ties,
     ];
     if (vcc && gnd)
-      out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: vcc, b: gnd, ohms: p.params.vcc / 8e-3 });
+      out.push({ kind: "resistor", id: `${part.id}:Rsupply`, a: vcc, b: gnd, ohms: part.params.vcc / 8e-3 });
     return out;
   },
-  pinCurrents: (p, dev) =>
+  pinCurrents: (part, dev) =>
     MAX7219_PINS.map((_, k) =>
-      k === 5 ? (dev[`${p.id}:DOUT`]?.[0] ?? 0) : (dev[`${p.id}:T${k}`]?.[0] ?? 0),
+      k === 5 ? (dev[`${part.id}:DOUT`]?.[0] ?? 0) : (dev[`${part.id}:T${k}`]?.[0] ?? 0),
     ),
 };
 

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect } from "vitest";
 import type { TranResult } from "@/engine/protocol";
-import type { ColorPatch, DotScreen } from "@/engine/runner";
+import type { ColorFrame, ColorPatch, DotScreen } from "@/engine/runner";
+import { mergeColor } from "@/lib/screens";
 import { max7219Board, max7219Pins, matrixImage } from "@/parts/max7219";
 import {
   at,
@@ -45,6 +46,71 @@ function matrixFont(): number[][] {
   return [...table.matchAll(/\{([^}]*)\}/g)].map((m) => m[1].split(",").map((v) => Number(v.trim())));
 }
 
+/** First and last lit row of column `x` of an OLED, between rows `from` and `to`; null if dark. */
+function lit(d: DotScreen, x: number, from: number, to: number): [number, number] | null {
+  const rows = Array.from({ length: to - from }, (_, k) => from + k).filter((y) => dot(d, x, y));
+  return rows.length ? [rows[0], rows[rows.length - 1]] : null;
+}
+
+/**
+ * The display test of example `id` on its 240x320 display TFT1: every picture's pixels. No net is
+ * watched, as in the app without probes, so that the pictures come in seconds.
+ */
+function displayTest(id: string) {
+  const b = new Bench(example(id), 1e-5);
+  b.session.setWatched([]);
+  let patch: unknown;
+  let frame: ColorFrame | undefined;
+  /** Run on to the end of the next picture: the display changed, then rested for 0.3 s. */
+  const nextPicture = () => {
+    for (let resting = 0, drew = false; !drew || resting < 6;) {
+      const latest = b.for(0.05).screen("TFT1") as ColorPatch;
+      const changed = latest !== patch;
+      patch = latest;
+      if (changed) frame = mergeColor(frame, latest);
+      drew ||= changed && latest.on && latest.w > 0;
+      resting = changed ? 0 : resting + 1;
+    }
+    expect([frame!.width, frame!.height, frame!.on]).toEqual([240, 320, true]);
+  };
+  const at = (x: number, y: number) => {
+    const [r, g, blue] = frame!.rgba.subarray(4 * (240 * y + x));
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (blue >> 3);
+  };
+  /** How many pixels show each colour. */
+  const counts = () => {
+    const seen = new Map<number, number>();
+    for (let y = 0; y < 320; y++)
+      for (let x = 0; x < 240; x++) seen.set(at(x, y), (seen.get(at(x, y)) ?? 0) + 1);
+    return seen;
+  };
+  const colours = [0xffff, 0xffe0, 0x07ff, 0x07e0, 0xf81f, 0xf800, 0x001f, 0x0000];
+
+  for (const screen of [0xf800, 0x07e0, 0x001f, 0xffff, 0x0000]) {
+    nextPicture();
+    expect(counts()).toEqual(new Map([[screen, 240 * 320]]));
+  }
+  nextPicture();
+  for (const y of [0, 160, 319])
+    for (const x of [0, 29]) expect(colours.map((_, k) => at(30 * k + x, y))).toEqual(colours);
+  nextPicture();
+  expect([...counts().values()]).toEqual(Array(48).fill(40 * 40));
+  expect([at(0, 0), at(239, 319)]).toEqual([31, (30 << 11) | (63 << 5) | 1]);
+  nextPicture(); // the mesh: 12 columns, and 16 rows over them
+  expect([counts().get(0xffe0), counts().get(0x07ff)]).toEqual([16 * 240, 12 * (320 - 16)]);
+  nextPicture(); // the fans, from two corners
+  expect([at(0, 0), at(120, 0), at(239, 280), at(0, 40), at(239, 319)]).toEqual([
+    0x07e0, 0x07e0, 0x07e0, 0xf81f, 0xf81f,
+  ]);
+  nextPicture(); // outlines, one inside the other
+  const nested = colours.slice(0, 7);
+  expect(nested.map((_, k) => at(15 * k, 160))).toEqual(nested);
+  expect(at(120, 160)).toBe(0);
+  nextPicture(); // filled squares, each over the corner of the one before
+  expect(nested.map((_, k) => at(25 * k, 20 + 35 * k))).toEqual(nested);
+  expect(at(200, 20)).toBe(0);
+}
+
 simulates(
   "Microcontrollers",
   {
@@ -57,9 +123,9 @@ simulates(
     },
 
     "avr-serial-echo": () => {
-      const b = new Bench(example("avr-serial-echo"), 1e-5, { keyboard: { net: "rx", baud: 9600 } }).until(
-        20e-3,
-      );
+      const b = new Bench(example("avr-serial-echo"), 1e-5, {
+        keyboard: { net: net(example("avr-serial-echo"), "VT1", "RX"), baud: 9600 },
+      }).until(20e-3);
       expect(b.serial("U1")).toBe("Echo ready\r\n");
       // 10 bits per byte at 9600 baud: about 1 ms each way.
       b.type("Hi!\r").for(15e-3);
@@ -111,9 +177,9 @@ simulates(
     },
 
     "avr-i2c-memory": () => {
-      const b = new Bench(example("avr-i2c-memory"), 1e-5, { keyboard: { net: "rx", baud: 9600 } }).until(
-        20e-3,
-      );
+      const b = new Bench(example("avr-i2c-memory"), 1e-5, {
+        keyboard: { net: net(example("avr-i2c-memory"), "VT1", "RX"), baud: 9600 },
+      }).until(20e-3);
       expect(b.serial("U1")).toBe("Memory: \r\n");
       // Each line ending of the Serial tab, and a terminal's CR.
       let shown = "Memory: \r\n";
@@ -182,6 +248,10 @@ simulates(
         for (const y of [60, 80, 99]) expect(bars.map((_, k) => rgb565(p, 16 * k + x, y))).toEqual(bars);
     },
 
+    "avr-tft-test": () => displayTest("avr-tft-test"),
+
+    "esp32-tft-panel": () => displayTest("esp32-tft-panel"),
+
     "avr-graphic-lcd": () => {
       const b = new Bench(example("avr-graphic-lcd"), 1e-5).until(0.3);
       const d = b.screen("GLCD1") as DotScreen;
@@ -246,6 +316,118 @@ simulates(
       }
     },
 
+    "stc8-pot-dimmer": () => {
+      for (const position of [0.3, 0.7]) {
+        const r = run(edit(example("stc8-pot-dimmer"), { RV1: { position } }), 4e-3, 0.5e-6);
+        // 11.0592 MHz / 12 / 256; duty = (the reading's top 8 bits + 1) / 256.
+        expect(1 / period(rises(r, "pwm", 2.5, 1e-3))).toBeCloseTo(3600, -1);
+        expect(pwmDuty(r, "pwm", 1e-3)).toBeCloseTo((Math.floor(position * 256) + 1) / 256, 2);
+      }
+    },
+
+    "stc8-serial-button": () => {
+      const r = run(example("stc8-serial-button"), 2.2, 2e-3);
+      const up = rises(r, "led", 2.5);
+      // Ticks 18 to 517: the greeting, 18 bytes at 9600 baud, holds up the first 17.
+      expect(up[0]).toBeCloseTo(0.517, 3);
+      expect(period(up)).toBeCloseTo(1, 3);
+      const b = new Bench(example("stc8-serial-button"), 1e-5, {
+        keyboard: { net: net(example("stc8-serial-button"), "VT1", "RX"), baud: 9600, high: 5 },
+      }).until(25e-3);
+      expect(b.serial("U1")).toBe("STC8G1K08A ready\r\n");
+      b.type("ok\r").for(10e-3);
+      expect(b.serial("U1")).toBe("STC8G1K08A ready\r\nok\r");
+      b.press("SW1").for(15e-3);
+      expect(b.serial("U1")).toBe("STC8G1K08A ready\r\nok\rbutton\r\n");
+    },
+
+    "stc8-oled-face": () => {
+      const b = new Bench(example("stc8-oled-face"), 1e-5).until(0.6);
+      const d = () => b.screen("OLED1") as DotScreen;
+      const eye = (x: number) => lit(d(), x, 0, 56)!;
+      const lips = (x: number) => lit(d(), x, 38, 64)!;
+      const tall = (x: number) => eye(x)[1] - eye(x)[0] + 1;
+      /** The columns the left eye covers. */
+      const leftEye = () => {
+        const on = Array.from({ length: 50 }, (_, x) => x).filter((x) => lit(d(), x, 0, 38));
+        return [on[0], on[on.length - 1]];
+      };
+      // A press far shorter than a frame counts too: the chip's INT3 flag keeps it.
+      const nextMood = () => b.press("SW1").for(1e-3).release("SW1").for(0.6);
+
+      // Looking around: eyes of 28 x 36 dots and a smile, first ahead, then to the left.
+      expect(d().on).toBe(true);
+      expect(leftEye()).toEqual([14, 41]);
+      expect([eye(28), eye(100)]).toEqual([
+        [12, 47],
+        [12, 47],
+      ]);
+      expect(lips(64)[1]).toBeGreaterThan(lips(55)[1]);
+      b.for(0.7);
+      expect(leftEye()).toEqual([6, 33]);
+
+      nextMood(); // happy: the cheeks push the eyes into arches
+      for (const x of [28, 100]) expect(eye(x)[1]).toBeLessThan(eye(x - 11)[1]);
+      nextMood(); // angry: the lids fall towards the middle, the mouth bends down
+      expect(eye(36)[0]).toBeGreaterThan(eye(20)[0] + 3);
+      expect(eye(92)[0]).toBeGreaterThan(eye(108)[0] + 3);
+      expect(lips(64)[0]).toBeLessThan(lips(57)[0]);
+      nextMood(); // sad: the lids fall outwards
+      expect(eye(20)[0]).toBeGreaterThan(eye(36)[0] + 3);
+      expect(eye(108)[0]).toBeGreaterThan(eye(92)[0] + 3);
+      nextMood(); // talking: the mouth opens and closes
+      const open = Array.from({ length: 12 }, () => {
+        b.for(0.05);
+        return lips(64)[1] - lips(64)[0];
+      });
+      expect(Math.max(...open) - Math.min(...open)).toBeGreaterThanOrEqual(4);
+      nextMood(); // surprised: taller eyes, a round mouth
+      expect(tall(28)).toBe(44);
+      expect(lit(d(), 56, 38, 64)).toBeNull();
+      nextMood(); // sleepy: heavy lids
+      expect(tall(28)).toBeLessThan(20);
+      nextMood(); // and around again
+      expect(tall(28)).toBe(36);
+    },
+
+    "ch32-knob-servo": () => {
+      for (const position of [0.25, 0.75]) {
+        const s = edit(example("ch32-knob-servo"), { RV1: { position } });
+        const r = run(s, 0.13, 1e-5);
+        const up = rises(r, "sig", 2.5, 0.03);
+        expect(period(up)).toBeCloseTo(20e-3, 6);
+        // 540 µs and 1.8125 µs for each of 1024 ADC steps.
+        const width = falls(r, "sig", 2.5, up[0])[0] - up[0];
+        expect(Math.abs(width - (540 + 1.8125 * 1024 * position) * 1e-6)).toBeLessThan(5e-6);
+      }
+      // The SG90 turns there: 0.54 ms is 0°, 2.4 ms 180°.
+      const b = new Bench(example("ch32-knob-servo"), 1e-5).until(1);
+      expect(Math.abs(b.current("SV1", 4) - (464 / 1860) * 180)).toBeLessThan(2);
+    },
+
+    "stm8-pot-dimmer": () => {
+      for (const position of [0.3, 0.8]) {
+        const r = run(edit(example("stm8-pot-dimmer"), { RV1: { position } }), 8e-3, 0.5e-6);
+        // 1 MHz / 1024 = 976.6 Hz; duty = ADC / 1024 ≈ the wiper position.
+        expect(1 / period(rises(r, "pwm", 2.5, 3e-3))).toBeCloseTo(976.6, 0);
+        expect(pwmDuty(r, "pwm", 3e-3)).toBeCloseTo(position, 2);
+      }
+    },
+
+    "nucleo-toggle-button": () => {
+      const b = new Bench(example("nucleo-toggle-button"), 1e-4).until(0.05);
+      // LED1, and LD2 on the board (its current follows those of the 32 pins).
+      const lit = () => [b.lit("LED1"), b.current("U1", 33) > 1e-3];
+      expect(lit()).toEqual([false, false]);
+      b.press("SW1").for(0.1);
+      expect(lit()).toEqual([true, true]);
+      // Held or released, nothing more happens; the next press turns them off.
+      b.for(0.2).release("SW1").for(0.1);
+      expect(lit()).toEqual([true, true]);
+      b.press("SW1").for(0.05).release("SW1").for(0.05);
+      expect(lit()).toEqual([false, false]);
+    },
+
     "stm32-blink-button": () => {
       for (const [pressed, seconds] of [
         [0, 1],
@@ -266,6 +448,42 @@ simulates(
       }
     },
 
+    "py32-pot-dimmer": () => {
+      for (const position of [0.3, 0.7]) {
+        const r = run(edit(example("py32-pot-dimmer"), { RV1: { position } }), 6e-3, 0.5e-6);
+        // 8 MHz / 4096 = 1953 Hz; duty = ADC / 4096 ≈ the wiper position.
+        expect(1 / period(rises(r, "pwm", 2.5, 1e-3))).toBeCloseTo(1953.1, 0);
+        expect(pwmDuty(r, "pwm", 1e-3)).toBeCloseTo(position, 2);
+      }
+    },
+
+    "py32-serial-button": () => {
+      const r = run(example("py32-serial-button"), 2.2, 2e-3);
+      const up = rises(r, "led", 1.65);
+      // Ticks 18 to 517 ms: the greeting, 17 bytes at 9600 baud, holds up the first ones.
+      expect(period(up)).toBeCloseTo(1, 3);
+      const b = new Bench(example("py32-serial-button"), 1e-5, {
+        keyboard: { net: net(example("py32-serial-button"), "VT1", "RX"), baud: 9600, high: 3.3 },
+      }).until(25e-3);
+      expect(b.serial("U1")).toBe("PY32F002A ready\r\n");
+      b.type("ok\r").for(10e-3);
+      expect(b.serial("U1")).toBe("PY32F002A ready\r\nok\r");
+      b.press("SW1").for(15e-3);
+      expect(b.serial("U1")).toBe("PY32F002A ready\r\nok\rbutton\r\n");
+    },
+
+    "py32-sop8-chaser": () => {
+      const ex = example("py32-sop8-chaser");
+      const r = run(ex, 1.25, 1e-3);
+      const lit = ["PA1", "PA2", "PA3", "PA4"].flatMap((pin, k) =>
+        rises(r, net(ex, "U1", pin), 1.65, 0.05).map((t) => [t, k + 1]),
+      );
+      lit.sort((a, b) => a[0] - b[0]);
+      // PA1 is lit from the start; then PA2, PA3, PA4 and back, 100 ms apart.
+      expect(lit.map(([, k]) => k)).toEqual([2, 3, 4, 3, 2, 1, 2, 3, 4, 3, 2, 1]);
+      for (let i = 1; i < lit.length; i++) expect(lit[i][0] - lit[i - 1][0]).toBeCloseTo(0.1, 3);
+    },
+
     "esp8266-blink-echo": () => {
       const r = run(example("esp8266-blink-echo"), 2.2, 2e-3);
       // CCOUNT: 40 M cycles at 80 MHz per half period; the LED is lit (pin low) first.
@@ -273,7 +491,7 @@ simulates(
       expect(down[0]).toBeCloseTo(0.5, 2);
       expect(period(down)).toBeCloseTo(1, 3);
       const b = new Bench(example("esp8266-blink-echo"), 1e-5, {
-        keyboard: { net: "rx", baud: 115200, high: 3.3 },
+        keyboard: { net: net(example("esp8266-blink-echo"), "VT1", "RX"), baud: 115200, high: 3.3 },
       }).until(5e-3);
       expect(b.serial("U1")).toBe("ESP8266 echo\r\n");
       b.type("ok\r").for(5e-3);

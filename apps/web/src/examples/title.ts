@@ -25,11 +25,11 @@ export const CAPTION_MAX = 90;
 const LINE = 1.25;
 
 /** The box [x0, y0, x1, y1] of everything drawn for `s` (parts with ids and flags, wires, notes). */
-function drawnBounds(s: Schematic): [number, number, number, number] | null {
+function drawnBounds(schematic: Schematic): [number, number, number, number] | null {
   const pts: Pt[] = [
-    ...s.parts.flatMap(drawnCorners),
-    ...s.wires.flatMap((w) => [w.a, w.b]),
-    ...(s.notes ?? []).flatMap(noteBounds),
+    ...schematic.parts.flatMap(drawnCorners),
+    ...schematic.wires.flatMap((wire) => [wire.a, wire.b]),
+    ...(schematic.notes ?? []).flatMap(noteBounds),
   ];
   const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
   return pts.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
@@ -39,9 +39,14 @@ function drawnBounds(s: Schematic): [number, number, number, number] | null {
  * `s` with a title note (and a hint note under it) above the top-left of everything drawn, and
  * the caption lines under it, left-aligned with it.
  */
-export function withTitle(s: Schematic, title: string, hint?: string, caption: string[] = []): Schematic {
-  const box = drawnBounds(s);
-  if (!box) return s;
+export function withTitle(
+  schematic: Schematic,
+  title: string,
+  hint?: string,
+  caption: string[] = [],
+): Schematic {
+  const box = drawnBounds(schematic);
+  if (!box) return schematic;
   const text = (id: string, at: Pt, line: string, size: number, color: NoteColor): Note => ({
     id,
     kind: "text",
@@ -61,11 +66,11 @@ export function withTitle(s: Schematic, title: string, hint?: string, caption: s
       text(`caption${k + 1}`, [at[0], below + k * TITLE.caption * LINE], line, TITLE.caption, "blue"),
     ),
   );
-  return { ...s, notes: [...notes, ...(s.notes ?? [])] };
+  return { ...schematic, notes: [...notes, ...(schematic.notes ?? [])] };
 }
 
 /** `e`, building its schematic with the title (and hint, and caption) on the canvas. */
-export const titled = (e: Example): Example => ({
-  ...e,
-  build: () => withTitle(e.build(), e.title, e.hint, e.caption),
+export const titled = (example: Example): Example => ({
+  ...example,
+  build: () => withTitle(example.build(), example.title, example.hint, example.caption),
 });

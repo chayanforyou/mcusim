@@ -11,18 +11,20 @@ import { Sketch } from "./build";
 const RAIL = 100;
 
 /** A 5 V source `V1` at `at`, its − pin grounded; the caller runs its + pin up to the rail. */
-const source = (s: Sketch, at: Pt) => s.add("V1", "dcVoltage", at, { params: { volts: 5 } }).ground("V1.2");
+const source = (sketch: Sketch, at: Pt) =>
+  sketch.add("V1", "dcVoltage", at, { params: { volts: 5 } }).ground("V1.2");
 
 /**
  * An LED D1 and its series resistor R3 hanging from the rail at x (R3's top is on the rail, for
  * the caller's rail wire to end on), D1's cathode wired down to `[x, y]` (a transistor's
  * collector or a comparator's output, y >= 280).
  */
-function ledFrom(s: Sketch, [x, y]: Pt, ohms: number, model = "Red") {
-  s.add("R3", "resistor", [x, RAIL + 40], { rot: 1, params: { ohms } })
+function ledFrom(sketch: Sketch, [x, y]: Pt, ohms: number, model = "Red") {
+  sketch
+    .add("R3", "resistor", [x, RAIL + 40], { rot: 1, params: { ohms } })
     .add("D1", "led", [x, RAIL + 140], { rot: 1, model })
     .wire("R3.2", "D1.anode");
-  return y > RAIL + 180 ? s.wire("D1.cathode", [x, y]) : s;
+  return y > RAIL + 180 ? sketch.wire("D1.cathode", [x, y]) : sketch;
 }
 
 /**
@@ -30,8 +32,8 @@ function ledFrom(s: Sketch, [x, y]: Pt, ohms: number, model = "Red") {
  * the left of the module up to the rail at x − 60 (a corner of the caller's rail wire), GND to a
  * ground on the right, and OUT down to `[x, y + 60]`, where the caller carries it on.
  */
-function module3(s: Sketch, id: string, kind: PartKind, [x, y]: Pt, params?: Record<string, number>) {
-  return s
+function module3(sketch: Sketch, id: string, kind: PartKind, [x, y]: Pt, params?: Record<string, number>) {
+  return sketch
     .add(id, kind, [x, y], { params })
     .wire(`${id}.1`, [x - 20, y + 40], [x - 60, y + 40], [x - 60, RAIL])
     .wire(`${id}.3`, [x + 20, y + 20], [x + 60, y + 20])
@@ -57,12 +59,16 @@ function dividerMeter(name: string, kind: PartKind, params: Record<string, numbe
 }
 
 /** An LM393 `U1` at `at`, ground on V−, with nets `minus` and `plus` on its inputs; V+ is the caller's. */
-const comparator = (s: Sketch, at: Pt, minus: string, plus: string) =>
-  s.add("U1", "comparator", at, { model: "LM393" }).label("U1.2", minus).label("U1.1", plus).ground("U1.5");
+const comparator = (sketch: Sketch, at: Pt, minus: string, plus: string) =>
+  sketch
+    .add("U1", "comparator", at, { model: "LM393" })
+    .label("U1.2", minus)
+    .label("U1.1", plus)
+    .ground("U1.5");
 
 /** A potentiometer across 5 V at `at`: end 1 grounded, the wiper's net `net` on a flag up; end 2 is the caller's. */
-const setPoint = (s: Sketch, at: Pt, position: number, net = "set") =>
-  s
+const setPoint = (sketch: Sketch, at: Pt, position: number, net = "set") =>
+  sketch
     .add("RV1", "potentiometer", at, { params: { ohms: 10e3, position }, nameSide: "below" })
     .ground("RV1.1")
     .label("RV1.2", net, 3);

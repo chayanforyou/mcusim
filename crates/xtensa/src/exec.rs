@@ -33,7 +33,7 @@ const B4CONSTU: [u32; 16] = [
 
 const ILL: Exc = Exc(Cause::IllegalInstruction, 0);
 
-fn sext(v: u32, bits: u32) -> u32 {
+fn sign_extend(v: u32, bits: u32) -> u32 {
     let s = 32 - bits;
     (((v << s) as i32) >> s) as u32
 }
@@ -108,7 +108,7 @@ impl Cpu {
             }
         }
         // Target of PC-relative branches.
-        let rel = |imm: u32, bits: u32| pc.wrapping_add(4).wrapping_add(sext(imm, bits));
+        let rel = |imm: u32, bits: u32| pc.wrapping_add(4).wrapping_add(sign_extend(imm, bits));
         let mut npc = next;
         let mut jumped = false;
         let mut branch = |cond: bool, target: u32, npc: &mut u32, extra: &mut u32| {
@@ -142,11 +142,14 @@ impl Cpu {
                     5 => self.store(bus, base.wrapping_add(imm8 << 1), 2, self.a[t] & 0xffff)?,
                     6 => self.store(bus, base.wrapping_add(imm8 << 2), 4, self.a[t])?,
                     7 => {} // CACHE: no caches modelled.
-                    9 => self.a[t] = sext(self.load(bus, base.wrapping_add(imm8 << 1), 2)?, 16),
-                    10 => self.a[t] = sext((s as u32) << 8 | imm8, 12),
+                    9 => {
+                        self.a[t] =
+                            sign_extend(self.load(bus, base.wrapping_add(imm8 << 1), 2)?, 16)
+                    }
+                    10 => self.a[t] = sign_extend((s as u32) << 8 | imm8, 12),
                     11 => self.a[t] = self.load_aligned(bus, base.wrapping_add(imm8 << 2), 4)?,
-                    12 => self.a[t] = base.wrapping_add(sext(imm8, 8)),
-                    13 => self.a[t] = base.wrapping_add(sext(imm8, 8) << 8),
+                    12 => self.a[t] = base.wrapping_add(sign_extend(imm8, 8)),
+                    13 => self.a[t] = base.wrapping_add(sign_extend(imm8, 8) << 8),
                     14 => {
                         // S32C1I
                         let addr = base.wrapping_add(imm8 << 2);
@@ -179,7 +182,7 @@ impl Cpu {
                     return Err(ILL);
                 }
                 npc = (pc & !3)
-                    .wrapping_add(sext(insn >> 6, 18) << 2)
+                    .wrapping_add(sign_extend(insn >> 6, 18) << 2)
                     .wrapping_add(4);
                 extra = 2;
                 jumped = true;
@@ -416,7 +419,7 @@ impl Cpu {
                     3 => self.sar = 32 - (a & 3) * 8,
                     4 => self.sar = s as u32 | (t as u32 & 1) << 4,
                     6 | 7 => {} // RER / WER: no external registers.
-                    8 if windowed => self.rotate(self.wb.wrapping_add(sext(t as u32, 4))),
+                    8 if windowed => self.rotate(self.wb.wrapping_add(sign_extend(t as u32, 4))),
                     14 => {
                         let v = if (a as i32) < 0 { !a } else { a };
                         self.a[t] = if v == 0 { 31 } else { v.leading_zeros() - 1 };
@@ -483,7 +486,7 @@ impl Cpu {
             3 => match op2 {
                 0 => self.a[t] = self.rsr((r as u32) << 4 | s as u32, bus),
                 1 => self.wsr((r as u32) << 4 | s as u32, b),
-                2 => self.a[r] = sext(a, t as u32 + 8),
+                2 => self.a[r] = sign_extend(a, t as u32 + 8),
                 3 => {
                     let hi = (1i64 << (t + 7)) - 1;
                     self.a[r] = i64::from(a as i32).clamp(-hi - 1, hi) as u32;

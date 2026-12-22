@@ -26,13 +26,13 @@
 //! an open RST reads high.
 
 use super::{ChipDef, ColorScreen, Io, IoDrive, Logic, PinKind, Screen, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
 const PARAMS: [Param; 4] = [
-    p(&["WIDTH"], 240.0),
-    p(&["HEIGHT"], 320.0),
-    p(&["IFACE"], 0.0),
-    p(&["VCC"], 3.3),
+    param(&["WIDTH"], 240.0),
+    param(&["HEIGHT"], 320.0),
+    param(&["IFACE"], 0.0),
+    param(&["VCC"], 3.3),
 ];
 
 const CS: usize = 0;
@@ -49,27 +49,27 @@ const MIN_SUPPLY: f64 = 2.5;
 
 /// Build a controller with a `WIDTH` × `HEIGHT` panel.
 pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
-    let [w, h, iface, vcc] = read("tft", &PARAMS, given)?;
+    let [width, height, iface, vcc] = read("tft", &PARAMS, given)?;
     let ok = |v: f64| v.fract() == 0.0 && (8.0..=480.0).contains(&v);
-    if !(ok(w) && ok(h) && vcc > 0.0) {
+    if !(ok(width) && ok(height) && vcc > 0.0) {
         return Err("tft: need WIDTH and HEIGHT 8–480 and VCC > 0".into());
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let (w, h) = (w as u16, h as u16);
+    let (width, height) = (width as u16, height as u16);
     Ok(ChipDef {
         pins: ["CS", "SCL", "SDA", "DC"]
             .map(|n| (n.to_owned(), PinKind::In))
             .into_iter()
             .chain([("RST".to_owned(), PinKind::Io)])
             .collect(),
-        logic: Box::new(Tft::new(w, h, iface >= 0.5)),
+        logic: Box::new(Tft::new(width, height, iface >= 0.5)),
         // Datasheet: VIH 0.7 VDDI, VIL 0.3 VDDI.
         timing: Timing {
             vcc,
             vil: 0.3 * vcc,
             vih: 0.7 * vcc,
-            tpd: 10e-9,
-            tr: 5e-9,
+            delay: 10e-9,
+            transition: 5e-9,
             rout: 100.0,
             rin: 1e9,
             rpull: 50e3,
@@ -80,11 +80,11 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
 
 #[derive(Debug)]
 struct Tft {
-    w: u16,
-    h: u16,
+    width: u16,
+    height: u16,
     nine_bit: bool,
     /// Frame memory, RGB565, row by row.
-    mem: Vec<u16>,
+    frame: Vec<u16>,
     shift: u16,
     bits: u8,
     cmd: u8,
@@ -114,10 +114,10 @@ struct Tft {
 impl Tft {
     fn new(w: u16, h: u16, nine_bit: bool) -> Self {
         let mut t = Self {
-            w,
-            h,
+            width: w,
+            height: h,
             nine_bit,
-            mem: vec![0; usize::from(w) * usize::from(h)],
+            frame: vec![0; usize::from(w) * usize::from(h)],
             shift: 0,
             bits: 0,
             cmd: 0,
@@ -145,7 +145,7 @@ impl Tft {
 
     /// Hardware or software reset: registers to defaults, memory kept.
     fn defaults(&mut self) {
-        let (cols, rows) = (self.w - 1, self.h - 1);
+        let (cols, rows) = (self.width - 1, self.height - 1);
         self.cols = (0, cols);
         self.rows = (0, rows);
         self.madctl = 0;
@@ -215,9 +215,9 @@ impl Tft {
     fn put(&mut self, rgb: u16) {
         let mv = self.madctl & 0x20 != 0;
         let (cols, rows) = if mv {
-            (self.h, self.w)
+            (self.height, self.width)
         } else {
-            (self.w, self.h)
+            (self.width, self.height)
         };
         let (c, r) = (self.col, self.row);
         if c < cols && r < rows {
@@ -232,7 +232,7 @@ impl Tft {
                 r
             };
             let (x, y) = if mv { (r, c) } else { (c, r) };
-            self.mem[usize::from(y) * usize::from(self.w) + usize::from(x)] = rgb;
+            self.frame[usize::from(y) * usize::from(self.width) + usize::from(x)] = rgb;
             self.dirty = Some(match self.dirty {
                 None => (x, y, x, y),
                 Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
@@ -249,12 +249,36 @@ impl Tft {
             self.col += 1;
         }
     }
+
+    /// Take a bit at a rising clock edge, with DC at `dc`.
+    fn clock_in(&mut self, bit: bool, dc: bool) {
+        self.shift = self.shift << 1 | u16::from(bit);
+        self.bits += 1;
+        let frame = if self.nine_bit { 9 } else { 8 };
+        if self.bits < frame {
+            return;
+        }
+        self.bits = 0;
+        #[allow(clippy::cast_possible_truncation)]
+        let byte = self.shift as u8;
+        let is_data = if self.nine_bit {
+            self.shift >> 8 & 1 == 1
+        } else {
+            dc
+        };
+        self.shift = 0;
+        if is_data {
+            self.data(byte);
+        } else {
+            self.command(byte);
+        }
+    }
 }
 
 impl Logic for Tft {
     fn eval(&mut self, io: &mut Io<'_>) {
         if !std::mem::replace(&mut self.started, true) {
-            io.forecast = Some((io.t, vec![(io.t, IO_RST, IoDrive::PullUp)]));
+            io.forecast = Some((io.time, vec![(io.time, IO_RST, IoDrive::PullUp)]));
         }
         if !(self.rst_open || io.inputs[RST]) {
             if io.fell(RST) {
@@ -267,28 +291,22 @@ impl Logic for Tft {
             self.shift = 0;
             return;
         }
-        if !io.rose(SCL) {
+        if io.rose(SCL) {
+            self.clock_in(io.inputs[SDA], io.inputs[DC]);
+        }
+    }
+
+    fn burst_inputs(&self) -> Option<(usize, usize)> {
+        Some((SCL, SDA))
+    }
+
+    fn shift_in(&mut self, bits: &[u8], range: std::ops::Range<u32>, inputs: &[bool]) {
+        if inputs[CS] || !(self.rst_open || inputs[RST]) {
             return;
         }
-        self.shift = self.shift << 1 | u16::from(io.inputs[SDA]);
-        self.bits += 1;
-        let frame = if self.nine_bit { 9 } else { 8 };
-        if self.bits < frame {
-            return;
-        }
-        self.bits = 0;
-        #[allow(clippy::cast_possible_truncation)]
-        let byte = self.shift as u8;
-        let is_data = if self.nine_bit {
-            self.shift >> 8 & 1 == 1
-        } else {
-            io.inputs[DC]
-        };
-        self.shift = 0;
-        if is_data {
-            self.data(byte);
-        } else {
-            self.command(byte);
+        for k in range {
+            let bit = bits[k as usize / 8] >> (7 - k % 8) & 1 == 1;
+            self.clock_in(bit, inputs[DC]);
         }
     }
 
@@ -307,7 +325,7 @@ impl Logic for Tft {
     fn reset(&mut self, t: f64) -> f64 {
         *self = Self {
             rst_open: self.rst_open,
-            ..Self::new(self.w, self.h, self.nine_bit)
+            ..Self::new(self.width, self.height, self.nine_bit)
         };
         t
     }
@@ -322,8 +340,8 @@ impl Logic for Tft {
             Some((x0, y0, x1, y1)) => {
                 let mut bytes = Vec::new();
                 for row in y0..=y1 {
-                    let at = usize::from(row) * usize::from(self.w);
-                    for px in &self.mem[at + usize::from(x0)..=at + usize::from(x1)] {
+                    let at = usize::from(row) * usize::from(self.width);
+                    for px in &self.frame[at + usize::from(x0)..=at + usize::from(x1)] {
                         bytes.extend(px.to_be_bytes());
                     }
                 }
@@ -331,8 +349,8 @@ impl Logic for Tft {
             }
         };
         Some(Screen::Color(ColorScreen {
-            width: self.w,
-            height: self.h,
+            width: self.width,
+            height: self.height,
             x,
             y,
             w,
@@ -373,7 +391,7 @@ mod tests {
         let mut prev = [true, false, false, false, true];
         let mut step = |t: &mut Tft, inputs: [bool; 5]| {
             let mut io = Io {
-                t: 0.0,
+                time: 0.0,
                 inputs: &inputs,
                 prev: &prev,
                 analog: &[],
@@ -382,6 +400,7 @@ mod tests {
                 switches: &mut [],
                 wake: None,
                 forecast: None,
+                bursts: None,
             };
             t.eval(&mut io);
             prev = inputs;
@@ -428,7 +447,7 @@ mod tests {
         let mut frames = [cmd(0x11, &[]), cmd(0x3A, &[0x55]), cmd(0x29, &[])].concat();
         frames.extend(window_fill(0, 10, 20, 0xF800));
         send(&mut t, &frames);
-        assert_eq!(t.mem[20 * 240 + 10], 0xF800);
+        assert_eq!(t.frame[20 * 240 + 10], 0xF800);
         let Some(Screen::Color(s)) = t.screen() else {
             panic!("a colour screen")
         };
@@ -446,8 +465,8 @@ mod tests {
         // MY|MV (90°): logical column 5, row 0 → memory x 239, y 5.
         frames.extend(window_fill(0xA0, 5, 0, 0x0002));
         send(&mut t, &frames);
-        assert_eq!(t.mem[319 * 240 + 239], 0x0001);
-        assert_eq!(t.mem[5 * 240 + 239], 0x0002);
+        assert_eq!(t.frame[319 * 240 + 239], 0x0001);
+        assert_eq!(t.frame[5 * 240 + 239], 0x0002);
         // 18-bit: 3 bytes per pixel, top bits of each.
         let mut frames = cmd(0x3A, &[0x66]);
         frames.extend(cmd(0x36, &[0]));
@@ -455,7 +474,7 @@ mod tests {
         frames.extend(cmd(0x2B, &[0, 0, 0, 0]));
         frames.extend(cmd(0x2C, &[0xFC, 0x00, 0xFC]));
         send(&mut t, &frames);
-        assert_eq!(t.mem[0], 0xF81F);
+        assert_eq!(t.frame[0], 0xF81F);
     }
 
     #[test]
@@ -466,12 +485,12 @@ mod tests {
         frames.extend(cmd(0x2B, &[0, 4, 0, 5]));
         frames.extend(cmd(0x2C, &[0, 1, 0, 2, 0, 3, 0, 4, 0, 5]));
         send(&mut t, &frames);
-        assert_eq!(&t.mem[4 * 16 + 2..4 * 16 + 4], &[5, 2]);
-        assert_eq!(&t.mem[5 * 16 + 2..5 * 16 + 4], &[3, 4]);
+        assert_eq!(&t.frame[4 * 16 + 2..4 * 16 + 4], &[5, 2]);
+        assert_eq!(&t.frame[5 * 16 + 2..5 * 16 + 4], &[3, 4]);
         assert!(t.on && !t.sleeping);
         send(&mut t, &cmd(0x01, &[]));
         assert!(!t.on && t.sleeping);
-        assert_eq!(t.mem[4 * 16 + 3], 2, "memory kept");
+        assert_eq!(t.frame[4 * 16 + 3], 2, "memory kept");
     }
 
     #[test]

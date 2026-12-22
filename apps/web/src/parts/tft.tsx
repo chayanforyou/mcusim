@@ -5,6 +5,12 @@
  * (0.1" = 20) above the header, in a thin bezel (`displayLayout`). The interface is 4-wire
  * (DC pin) or 3-wire with 9-bit frames (DC unused).
  *
+ * The bare 2.8" ST7789 panel of MTK feature phones (`fpc`) has no board: its
+ * pins are the 14 contacts of its flat cable, pinout from the owner. It is
+ * 3-wire only (contact 4, DC, is a second data line in its 2-lane mode, not
+ * modelled), needs IOVCC, VCI and GND, and has the backlight's LEDs on LED+
+ * and LED-, which need a series resistor. TE is not modelled (it stays open).
+ *
  * Header orders (pin 1 first) as LCD wiki MSP2807 (14-pin) and MSP1803 (8-pin).
  *
  * Without VCC and GND the module is off; its regulator makes the logic supply,
@@ -13,7 +19,8 @@
  * Assumed: viewing-area sizes from common modules; a 150 Ω supply
  * load between VCC and GND; LED is a 10 kΩ input and the backlight is on
  * above 1 V on it (an open LED pin leaves it dark, as on the real boards);
- * an open RST is pulled high and an open CS low, as with the pins tied.
+ * an open RST is pulled high and an open CS low, as with the pins tied. The
+ * bare panel: a 330 Ω load on VCI (10 mA) and one white LED per LED- contact.
  */
 import { useEffect, useRef } from "react";
 import type { Pt } from "@/editor/geometry";
@@ -26,7 +33,7 @@ import type { PartDef } from "./registry";
 import { supplyPins } from "./supplyPins";
 import { Upright } from "./upright";
 
-const MM = 20 / 2.54;
+const UNITS_PER_MM = 20 / 2.54;
 
 const PINS_14 = [
   "VCC",
@@ -46,8 +53,37 @@ const PINS_14 = [
 ];
 const PINS_8 = ["VCC", "GND", "CS", "RESET", "A0 (DC)", "SDA", "SCK", "LED"];
 
-/** Module types: `part.model`. `view`: the viewing area in mm. */
-export const TFT_TYPES = [
+const PINS_FPC = [
+  "NC",
+  "GND",
+  "CS",
+  "DC",
+  "SCK",
+  "SDA",
+  "RESET",
+  "TE",
+  "IOVCC",
+  "VCI",
+  "LED+",
+  "LED-",
+  "LED-",
+  "LED-",
+];
+
+interface TftType {
+  name: string;
+  title: string;
+  chip: string;
+  w: number;
+  h: number;
+  /** Viewing area (mm). */
+  view: [number, number];
+  /** A bare panel with a flat cable. */
+  fpc?: boolean;
+}
+
+/** Module types: `part.model`. */
+export const TFT_TYPES: TftType[] = [
   {
     name: "st7789-28",
     title: 'ST7789 2.8" 240×320',
@@ -88,10 +124,26 @@ export const TFT_TYPES = [
     h: 160,
     view: [28, 35],
   },
+  {
+    name: "st7789-fpc",
+    title: 'ST7789 2.8" 240×320, bare 14-pin panel',
+    chip: "st7789",
+    w: 240,
+    h: 320,
+    view: [43.2, 57.6],
+    fpc: true,
+  },
 ];
 
 export const tftType = (p?: Part) => TFT_TYPES.find((t) => t.name === p?.model) ?? TFT_TYPES[0];
-const pinNames = (p?: Part) => (tftType(p).chip === "st7735" ? PINS_8 : PINS_14);
+const isFpc = (p?: Part) => tftType(p).fpc === true;
+const pinNames = (p?: Part) => (isFpc(p) ? PINS_FPC : tftType(p).chip === "st7735" ? PINS_8 : PINS_14);
+/** The pin whose current lights the backlight. */
+export const backlightPin = (p?: Part) => index(p, "LED", "LED+");
+
+/** The bare panel's backlight: its cathode contacts and the LED behind each (as `glcd.tsx`'s). */
+const cathodes = PINS_FPC.flatMap((n, k) => (n === "LED-" ? [k] : []));
+const WHITE_LED = { IS: 1.21e-21, N: 2.5, RS: 12, CJO: 20e-12 };
 
 /** Header pins along the top edge, pin 1 at the origin. */
 export const tftPins = (p?: Part): Pt[] => pinNames(p).map((_, k): Pt => [20 * k, 0]);
@@ -104,10 +156,11 @@ export const tftPins = (p?: Part): Pt[] => pinNames(p).map((_, k): Pt => [20 * k
  */
 export function tftLayout(p?: Part) {
   const [w, h] = tftType(p).view;
-  return displayLayout(pinNames(p).map(shortName), [w * MM, h * MM]);
+  return displayLayout(pinNames(p).map(shortName), [w * UNITS_PER_MM, h * UNITS_PER_MM]);
 }
 
-const index = (p: Part, ...names: string[]) => pinNames(p).findIndex((n) => names.includes(n));
+const index = (part: Part | undefined, ...names: string[]) =>
+  pinNames(part).findIndex((n) => names.includes(n));
 
 export const tft: PartDef = {
   kind: "tft",
@@ -115,7 +168,7 @@ export const tft: PartDef = {
   prefix: "TFT",
   openPins: true,
   pins: tftPins,
-  pinNames: (p) => pinNames(p),
+  pinNames: (part) => pinNames(part),
   types: TFT_TYPES.map(({ name, title }) => ({ name, title })),
   params: [
     {
@@ -123,6 +176,7 @@ export const tft: PartDef = {
       name: "Interface",
       unit: "",
       default: 0,
+      types: TFT_TYPES.filter((t) => !t.fpc).map((t) => t.name),
       choices: [
         { value: 0, label: "4-wire SPI (DC pin)" },
         { value: 1, label: "3-wire SPI (9-bit, no DC)" },
@@ -135,38 +189,61 @@ export const tft: PartDef = {
     // specific board).
     { key: "vcc", name: "Logic level", unit: "V", default: 3.3, positive: true },
   ],
-  summary: (p) => tftType(p).title,
-  toElements: (p, nets, { open }) => {
-    const t = tftType(p);
+  summary: (part) => tftType(part).title,
+  toElements: (part, nets, { open }) => {
+    const t = tftType(part);
     const pin = (...names: string[]) => {
-      const k = index(p, ...names);
+      const k = index(part, ...names);
       return open.includes(k) ? "" : nets[k];
     };
-    const [vcc, gnd, led] = [pin("VCC"), pin("GND"), pin("LED")];
+    const fpc = isFpc(part);
+    const [vcc, gnd, led] = [pin("VCC", "VCI"), pin("GND"), pin("LED")];
+    // Without either supply the bare panel is off.
+    const supply = fpc && !pin("IOVCC") ? "" : vcc;
+    const iface = fpc ? 1 : part.params.iface;
     const out: ElementSpec[] = [
       {
         kind: "logic",
-        id: p.id,
+        id: part.id,
         chip: t.chip,
         pins: [
           pin("CS") || "0",
           pin("SCK"),
           pin("SDI (MOSI)", "SDA"),
-          p.params.iface >= 0.5 ? "" : pin("DC", "A0 (DC)"),
+          iface >= 0.5 ? "" : pin("DC", "A0 (DC)"),
           pin("RESET"),
         ],
-        model: { WIDTH: t.w, HEIGHT: t.h, IFACE: p.params.iface, VCC: p.params.vcc },
-        power: supplyPins(vcc, gnd),
+        model: { WIDTH: t.w, HEIGHT: t.h, IFACE: iface, VCC: part.params.vcc },
+        power: supplyPins(supply, gnd),
       },
     ];
-    if (vcc && gnd) out.push({ kind: "resistor", id: `${p.id}:Rsupply`, a: vcc, b: gnd, ohms: 150 });
-    if (led) out.push({ kind: "resistor", id: `${p.id}:Rled`, a: led, b: gnd || "0", ohms: 10e3 });
+    if (vcc && gnd)
+      out.push({ kind: "resistor", id: `${part.id}:Rsupply`, a: vcc, b: gnd, ohms: fpc ? 330 : 150 });
+    if (led) out.push({ kind: "resistor", id: `${part.id}:Rled`, a: led, b: gnd || "0", ohms: 10e3 });
+    const anode = pin("LED+");
+    for (const k of fpc && anode ? cathodes : [])
+      if (!open.includes(k))
+        out.push({
+          kind: "diode",
+          id: `${part.id}:BL${k}`,
+          anode,
+          cathode: nets[k],
+          model: WHITE_LED,
+        });
     return out;
   },
-  pinCurrents: (p, dev) => {
-    const i = dev[`${p.id}:Rsupply`]?.[0] ?? 0;
-    const led = dev[`${p.id}:Rled`]?.[0] ?? 0;
-    return pinNames(p).map((n) => (n === "VCC" ? i : n === "GND" ? -i - led : n === "LED" ? led : 0));
+  pinCurrents: (part, dev) => {
+    const i = dev[`${part.id}:Rsupply`]?.[0] ?? 0;
+    if (isFpc(part)) {
+      const lamps = cathodes.map((k) => dev[`${part.id}:BL${k}`]?.[0] ?? 0);
+      return PINS_FPC.map((n, k) => {
+        if (n === "LED+") return lamps.reduce((a, b) => a + b, 0);
+        if (n === "LED-") return -lamps[cathodes.indexOf(k)];
+        return n === "VCI" ? i : n === "GND" ? -i : 0;
+      });
+    }
+    const led = dev[`${part.id}:Rled`]?.[0] ?? 0;
+    return pinNames(part).map((n) => (n === "VCC" ? i : n === "GND" ? -i - led : n === "LED" ? led : 0));
   },
 };
 
@@ -189,7 +266,7 @@ export function TftArt({
     if (!ctx || !frame) return;
     ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height), 0, 0);
   }, [frame, frame?.version]);
-  // Backlight on above 1 V on LED (0.1 mA into 10 kΩ); without it the panel is nearly black.
+  // Backlight on above 1 V on LED (0.1 mA into 10 kΩ, or through the bare panel's LEDs); without it the panel is nearly black.
   const lit = ledCurrent > 0.1e-3;
   const showing = frame?.on ?? false;
   const [x0, y0, x1, y1] = board;

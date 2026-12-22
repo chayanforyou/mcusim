@@ -18,7 +18,7 @@
 use crate::device::{Ctx, Device, Node, Slots, Stamper};
 
 use super::basic::capacitor;
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 use super::smooth::{saturate, sigmoid, softplus};
 
 /// Integrator node capacitance; the other internal values scale from it.
@@ -39,9 +39,15 @@ fn rail_split(i: f64) -> (f64, f64, f64) {
 
 /// Return output current `i` (into `out`, linearised by `partials`) through
 /// the rails instead of ground: `sink` leaves at `vee`, `i − sink` at `vcc`.
-fn rail_return(s: &mut Stamper<'_>, i: f64, partials: &[(Node, f64, f64)], vcc: Node, vee: Node) {
+fn rail_return<const N: usize>(
+    s: &mut Stamper<'_>,
+    i: f64,
+    partials: [(Node, f64, f64); N],
+    vcc: Node,
+    vee: Node,
+) {
     let (sink, source, d) = rail_split(i);
-    let scaled = |k: f64| -> Vec<_> { partials.iter().map(|&(n, g, v)| (n, k * g, v)).collect() };
+    let scaled = |k: f64| partials.map(|(n, g, v)| (n, k * g, v));
     s.flow(Node::GROUND, vee, sink, &scaled(d));
     s.flow(vcc, Node::GROUND, source, &scaled(d - 1.0));
 }
@@ -68,14 +74,14 @@ pub struct OpAmpParams {
 }
 
 const OPAMP: [Param; 8] = [
-    p(&["AOL"], 1e5),
-    p(&["GBW"], 1e6),
-    p(&["SR"], 0.5e6),
-    p(&["ROUT"], 75.0),
-    p(&["RIN"], 2e6),
-    p(&["VOS"], 0.0),
-    p(&["VDROP"], 1.5),
-    p(&["IQ"], 1.7e-3),
+    param(&["AOL"], 1e5),
+    param(&["GBW"], 1e6),
+    param(&["SR"], 0.5e6),
+    param(&["ROUT"], 75.0),
+    param(&["RIN"], 2e6),
+    param(&["VOS"], 0.0),
+    param(&["VDROP"], 1.5),
+    param(&["IQ"], 1.7e-3),
 ];
 
 impl OpAmpParams {
@@ -122,13 +128,13 @@ fn clamp_current(v: f64, hi: f64, lo: f64) -> (f64, [f64; 3]) {
 pub struct OpAmp {
     id: String,
     pins: [Node; 5],
-    p: OpAmpParams,
+    params: OpAmpParams,
 }
 
 impl OpAmp {
     /// An op-amp on pins `[in+, in-, out, v+, v-]`.
-    pub fn new(id: String, pins: [Node; 5], p: OpAmpParams) -> Self {
-        Self { id, pins, p }
+    pub fn new(id: String, pins: [Node; 5], params: OpAmpParams) -> Self {
+        Self { id, pins, params }
     }
 }
 
@@ -153,51 +159,58 @@ impl Device for OpAmp {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let p = &self.p;
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let params = &self.params;
         let [inp, inn, out, vcc, vee] = self.pins;
-        let n1 = s.internal(at, 0);
-        s.conductance(inp, inn, 1.0 / p.rin);
-        s.current(vcc, vee, p.iq);
+        let stage_node = stamper.internal(slots, 0);
+        stamper.conductance(inp, inn, 1.0 / params.rin);
+        stamper.current(vcc, vee, params.iq);
 
         // Integrator: gm·vd (saturating at SR·C) into R ∥ C with the pole at GBW/AOL.
-        let r = p.aol / (2.0 * std::f64::consts::PI * p.gbw * C_INT);
-        let gm = p.aol / r;
-        let imax = p.sr * C_INT;
-        let vd = ctx.v(inp) - ctx.v(inn);
-        let (i_in, slope) = saturate(gm * (vd + p.vos), imax);
-        s.conductance(n1, Node::GROUND, 1.0 / r);
-        capacitor(s, ctx, n1, Node::GROUND, C_INT, at.state);
-        s.flow(
+        let r = params.aol / (2.0 * std::f64::consts::PI * params.gbw * C_INT);
+        let gm = params.aol / r;
+        let imax = params.sr * C_INT;
+        let vd = ctx.voltage_at(inp) - ctx.voltage_at(inn);
+        let (i_in, slope) = saturate(gm * (vd + params.vos), imax);
+        stamper.conductance(stage_node, Node::GROUND, 1.0 / r);
+        capacitor(stamper, ctx, stage_node, Node::GROUND, C_INT, slots.state);
+        stamper.flow(
             Node::GROUND,
-            n1,
+            stage_node,
             i_in,
             &[
-                (inp, gm * slope, ctx.v(inp)),
-                (inn, -gm * slope, ctx.v(inn)),
+                (inp, gm * slope, ctx.voltage_at(inp)),
+                (inn, -gm * slope, ctx.voltage_at(inn)),
             ],
         );
 
         // Keep the integrator within the output swing.
-        let (v1, vp, vn) = (ctx.v(n1), ctx.v(vcc), ctx.v(vee));
-        let (hi, lo) = (vp - p.vdrop, vn + p.vdrop);
+        let (v1, vp, vn) = (
+            ctx.voltage_at(stage_node),
+            ctx.voltage_at(vcc),
+            ctx.voltage_at(vee),
+        );
+        let (hi, lo) = (vp - params.vdrop, vn + params.vdrop);
         let (i, [d_v, d_hi, d_lo]) = clamp_current(v1, hi.max(lo), lo.min(hi));
-        s.flow(
-            n1,
+        stamper.flow(
+            stage_node,
             Node::GROUND,
             i,
-            &[(n1, d_v, v1), (vcc, d_hi, vp), (vee, d_lo, vn)],
+            &[(stage_node, d_v, v1), (vcc, d_hi, vp), (vee, d_lo, vn)],
         );
 
         // Output: Thevenin source V(n1) behind ROUT, returning through the rails.
-        let g = 1.0 / p.rout;
-        s.add(out.0, out.0, g);
-        s.add(out.0, n1.0, -g);
-        let i_out = g * (ctx.v(out) - ctx.v(n1));
+        let g = 1.0 / params.rout;
+        stamper.add(out.0, out.0, g);
+        stamper.add(out.0, stage_node.0, -g);
+        let i_out = g * (ctx.voltage_at(out) - ctx.voltage_at(stage_node));
         rail_return(
-            s,
+            stamper,
             i_out,
-            &[(out, g, ctx.v(out)), (n1, -g, ctx.v(n1))],
+            [
+                (out, g, ctx.voltage_at(out)),
+                (stage_node, -g, ctx.voltage_at(stage_node)),
+            ],
             vcc,
             vee,
         );
@@ -223,13 +236,13 @@ pub struct ComparatorParams {
 }
 
 const COMPARATOR: [Param; 7] = [
-    p(&["TD"], 100e-9),
-    p(&["VW"], 1e-3),
-    p(&["VOS"], 0.0),
-    p(&["ROUT"], 50.0),
-    p(&["OC"], 0.0),
-    p(&["RON"], 20.0),
-    p(&["IQ"], 0.4e-3),
+    param(&["TD"], 100e-9),
+    param(&["VW"], 1e-3),
+    param(&["VOS"], 0.0),
+    param(&["ROUT"], 50.0),
+    param(&["OC"], 0.0),
+    param(&["RON"], 20.0),
+    param(&["IQ"], 0.4e-3),
 ];
 
 impl ComparatorParams {
@@ -257,13 +270,13 @@ impl ComparatorParams {
 pub struct Comparator {
     id: String,
     pins: [Node; 5],
-    p: ComparatorParams,
+    params: ComparatorParams,
 }
 
 impl Comparator {
     /// A comparator on pins `[in+, in-, out, v+, v-]`.
-    pub fn new(id: String, pins: [Node; 5], p: ComparatorParams) -> Self {
-        Self { id, pins, p }
+    pub fn new(id: String, pins: [Node; 5], params: ComparatorParams) -> Self {
+        Self { id, pins, params }
     }
 }
 
@@ -288,34 +301,43 @@ impl Device for Comparator {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let p = &self.p;
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let params = &self.params;
         let [inp, inn, out, vcc, vee] = self.pins;
-        let x = s.internal(at, 0);
-        s.current(vcc, vee, p.iq);
+        let x = stamper.internal(slots, 0);
+        stamper.current(vcc, vee, params.iq);
 
         // State x relaxes towards step(vd) with time constant TD (1 S, TD farads).
-        let (target, slope) = sigmoid((ctx.v(inp) - ctx.v(inn) + p.vos) / p.vw);
-        let k = slope / p.vw;
-        s.conductance(x, Node::GROUND, 1.0);
-        capacitor(s, ctx, x, Node::GROUND, p.td, at.state);
-        s.flow(
+        let (target, slope) =
+            sigmoid((ctx.voltage_at(inp) - ctx.voltage_at(inn) + params.vos) / params.vw);
+        let k = slope / params.vw;
+        stamper.conductance(x, Node::GROUND, 1.0);
+        capacitor(stamper, ctx, x, Node::GROUND, params.td, slots.state);
+        stamper.flow(
             Node::GROUND,
             x,
             target,
-            &[(inp, k, ctx.v(inp)), (inn, -k, ctx.v(inn))],
+            &[
+                (inp, k, ctx.voltage_at(inp)),
+                (inn, -k, ctx.voltage_at(inn)),
+            ],
         );
 
-        let (q, vo, vp, vn) = (ctx.v(x), ctx.v(out), ctx.v(vcc), ctx.v(vee));
-        if p.open_collector {
+        let (q, vo, vp, vn) = (
+            ctx.voltage_at(x),
+            ctx.voltage_at(out),
+            ctx.voltage_at(vcc),
+            ctx.voltage_at(vee),
+        );
+        if params.open_collector {
             // Transistor from out to v- conducts while the output is low.
-            let g = (1.0 - q) / p.ron;
+            let g = (1.0 - q) / params.ron;
             let i = g * (vo - vn);
-            let partials = [(out, g, vo), (vee, -g, vn), (x, -(vo - vn) / p.ron, q)];
-            s.flow(out, vee, i, &partials);
+            let partials = [(out, g, vo), (vee, -g, vn), (x, -(vo - vn) / params.ron, q)];
+            stamper.flow(out, vee, i, &partials);
         } else {
             // Output pulled to v- + q·(v+ − v-) through ROUT.
-            let g = 1.0 / p.rout;
+            let g = 1.0 / params.rout;
             let i = g * (vo - vn - q * (vp - vn));
             let partials = [
                 (out, g, vo),
@@ -323,8 +345,8 @@ impl Device for Comparator {
                 (vee, -g * (1.0 - q), vn),
                 (x, -g * (vp - vn), q),
             ];
-            s.flow(out, Node::GROUND, i, &partials);
-            rail_return(s, i, &partials, vcc, vee);
+            stamper.flow(out, Node::GROUND, i, &partials);
+            rail_return(stamper, i, partials, vcc, vee);
         }
     }
 }

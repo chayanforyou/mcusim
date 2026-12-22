@@ -57,11 +57,11 @@ impl Device for Crystal {
         6
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let (n1, n2) = (s.internal(at, 0), s.internal(at, 1));
-        s.conductance(self.a, n1, 1.0 / self.rm);
-        inductor(s, ctx, n1, n2, self.lm, at.branch, at.state);
-        capacitor(s, ctx, n2, self.b, self.cm, at.state + 2);
-        capacitor(s, ctx, self.a, self.b, self.c0, at.state + 4);
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        let (n1, n2) = (stamper.internal(at, 0), stamper.internal(at, 1));
+        stamper.conductance(self.a, n1, 1.0 / self.rm);
+        inductor(stamper, ctx, n1, n2, self.lm, at.branch, at.state);
+        capacitor(stamper, ctx, n2, self.b, self.cm, at.state + 2);
+        capacitor(stamper, ctx, self.a, self.b, self.c0, at.state + 4);
     }
 }

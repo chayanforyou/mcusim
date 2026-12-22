@@ -276,26 +276,28 @@ impl Uart {
         if let Some((start, bit)) = self.rx {
             let at = start + bit * u64::from(2 * self.rx_sample + 1) / 2;
             if at <= now {
-                let n = self.data_bits() + u32::from(self.parity());
+                let frame_bits = self.data_bits() + u32::from(self.parity());
                 if self.rx_sample == 0 {
                     if rx_pin {
                         self.rx = None;
                     }
-                } else if self.rx_sample <= n {
+                } else if self.rx_sample <= frame_bits {
                     self.rx_bits |= u32::from(rx_pin) << (self.rx_sample - 1);
                 } else {
                     if !rx_pin {
                         self.latched |= FRM_ERR;
                     }
-                    let d = self.data_bits();
+                    let data_bits = self.data_bits();
                     if self.parity() {
                         let odd = self.conf0 & 1 != 0;
-                        let p = self.rx_bits >> d & 1 != 0;
-                        if ((self.rx_bits & ((1 << d) - 1)).count_ones() & 1 != 0) ^ odd != p {
+                        let parity_bit = self.rx_bits >> data_bits & 1 != 0;
+                        if ((self.rx_bits & ((1 << data_bits) - 1)).count_ones() & 1 != 0) ^ odd
+                            != parity_bit
+                        {
                             self.latched |= PARITY_ERR;
                         }
                     }
-                    self.receive((self.rx_bits & ((1 << d) - 1)) as u8, now, cpu_div);
+                    self.receive((self.rx_bits & ((1 << data_bits) - 1)) as u8, now, cpu_div);
                     self.rx = None;
                 }
                 self.rx_sample += 1;

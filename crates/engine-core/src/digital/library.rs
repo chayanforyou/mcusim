@@ -15,7 +15,7 @@
 //! Flip-flops and counters power up at 0.
 
 use super::{Io, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
 /// A chip ready to simulate.
 #[derive(Debug)]
@@ -90,23 +90,23 @@ enum Family {
 
 /// Parameters every chip takes. `NaN` = family default.
 const COMMON: [Param; 8] = [
-    p(&["VCC"], 5.0),
-    p(&["VIL"], f64::NAN),
-    p(&["VIH"], f64::NAN),
-    p(&["TPD"], f64::NAN),
-    p(&["TR"], f64::NAN),
-    p(&["ROUT"], f64::NAN),
-    p(&["RIN"], 1e9),
-    p(&["RON"], 100.0),
+    param(&["VCC"], 5.0),
+    param(&["VIL"], f64::NAN),
+    param(&["VIH"], f64::NAN),
+    param(&["TPD"], f64::NAN),
+    param(&["TR"], f64::NAN),
+    param(&["ROUT"], f64::NAN),
+    param(&["RIN"], 1e9),
+    param(&["RON"], 100.0),
 ];
 
 /// Parameters only some chips take (checked per chip).
 const EXTRA: [Param; 5] = [
-    p(&["INPUTS"], 2.0),
-    p(&["BITS"], 8.0),
-    p(&["VREF"], f64::NAN),
-    p(&["FREQ"], 1e3),
-    p(&["DUTY"], 0.5),
+    param(&["INPUTS"], 2.0),
+    param(&["BITS"], 8.0),
+    param(&["VREF"], f64::NAN),
+    param(&["FREQ"], 1e3),
+    param(&["DUTY"], 0.5),
 ];
 
 /// Build chip `name` (case-insensitive, `CD`/`74HCT` prefixes accepted).
@@ -157,8 +157,8 @@ pub fn build(name: &str, given: &ModelParams) -> Result<ChipDef, String> {
         vcc,
         vil: or(vil, dvil),
         vih: or(vih, dvih),
-        tpd: if key == "clock" { 0.0 } else { or(tpd, dtpd) },
-        tr: or(tr, dtr),
+        delay: if key == "clock" { 0.0 } else { or(tpd, dtpd) },
+        transition: or(tr, dtr),
         rout: or(rout, drout),
         rin,
         rpull: 35e3,
@@ -167,8 +167,8 @@ pub fn build(name: &str, given: &ModelParams) -> Result<ChipDef, String> {
     let t = &timing;
     if !(t.vcc > 0.0
         && t.vil < t.vih
-        && t.tpd >= 0.0
-        && t.tr >= 0.0
+        && t.delay >= 0.0
+        && t.transition >= 0.0
         && t.rout > 0.0
         && t.rin > 0.0
         && t.ron > 0.0)
@@ -220,7 +220,7 @@ pub fn build(name: &str, given: &ModelParams) -> Result<ChipDef, String> {
                 return Err(format!("{name}: need FREQ > 0 and 0 < DUTY < 1"));
             }
             (
-                vec![out("CLK")],
+                vec![output_pin("CLK")],
                 Box::new(Clock {
                     period: 1.0 / freq,
                     duty,
@@ -231,14 +231,14 @@ pub fn build(name: &str, given: &ModelParams) -> Result<ChipDef, String> {
         "adc" => {
             let n = count(bits, 1.0, 16.0, "BITS")?;
             positive_ref(name, vref)?;
-            let mut pins = vec![("VIN".to_owned(), PinKind::AnalogIn), inp("CLK")];
-            pins.extend((0..n).map(|k| out(&format!("D{k}"))));
+            let mut pins = vec![("VIN".to_owned(), PinKind::AnalogIn), input_pin("CLK")];
+            pins.extend((0..n).map(|k| output_pin(&format!("D{k}"))));
             (pins, Box::new(Adc { bits: n, vref }))
         }
         "dac" => {
             let n = count(bits, 1.0, 16.0, "BITS")?;
             positive_ref(name, vref)?;
-            let mut pins: Vec<_> = (0..n).map(|k| inp(&format!("D{k}"))).collect();
+            let mut pins: Vec<_> = (0..n).map(|k| input_pin(&format!("D{k}"))).collect();
             pins.push(("OUT".to_owned(), PinKind::AnalogOut));
             (pins, Box::new(Dac { bits: n, vref }))
         }
@@ -259,11 +259,11 @@ fn positive_ref(name: &str, vref: f64) -> Result<(), String> {
     }
 }
 
-fn inp(name: &str) -> (String, PinKind) {
+fn input_pin(name: &str) -> (String, PinKind) {
     (name.to_owned(), PinKind::In)
 }
 
-fn out(name: &str) -> (String, PinKind) {
+fn output_pin(name: &str) -> (String, PinKind) {
     (name.to_owned(), PinKind::Out)
 }
 
@@ -317,9 +317,9 @@ impl Logic for Gates {
 /// One gate: inputs `A`, `B`, ... and output `Y`.
 fn gate(op: Op, width: usize) -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
     let mut pins: Vec<_> = (0..width)
-        .map(|k| inp(&char::from(b'A' + k as u8).to_string()))
+        .map(|k| input_pin(&char::from(b'A' + k as u8).to_string()))
         .collect();
-    pins.push(out("Y"));
+    pins.push(output_pin("Y"));
     (pins, Box::new(Gates { op, width }))
 }
 
@@ -327,8 +327,8 @@ fn gate(op: Op, width: usize) -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
 fn gates(op: Op, width: usize, units: usize) -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
     let mut pins = Vec::new();
     for u in 1..=units {
-        pins.extend((0..width).map(|k| inp(&format!("{u}{}", char::from(b'A' + k as u8)))));
-        pins.push(out(&format!("{u}Y")));
+        pins.extend((0..width).map(|k| input_pin(&format!("{u}{}", char::from(b'A' + k as u8)))));
+        pins.push(output_pin(&format!("{u}Y")));
     }
     (pins, Box::new(Gates { op, width }))
 }
@@ -348,7 +348,7 @@ enum FlipFlop {
 #[derive(Debug)]
 struct FlipFlops {
     kind: FlipFlop,
-    q: Vec<bool>,
+    outputs: Vec<bool>,
 }
 
 impl Logic for FlipFlops {
@@ -358,7 +358,7 @@ impl Logic for FlipFlops {
             FlipFlop::Jk => 3,
             FlipFlop::D74 | FlipFlop::D4013 => 4,
         };
-        for (u, q) in self.q.iter_mut().enumerate() {
+        for (u, q) in self.outputs.iter_mut().enumerate() {
             let i = |k: usize| io.inputs[u * w + k];
             let rose = |k: usize| io.rose(u * w + k);
             // Asynchronous set / reset: (set, reset).
@@ -420,15 +420,19 @@ fn flip_flops(kind: FlipFlop, units: usize) -> (Vec<(String, PinKind)>, Box<dyn 
     };
     let mut pins = Vec::new();
     for u in 1..=units {
-        pins.extend(names.iter().map(|n| inp(&format!("{}{n}", prefix(u)))));
-        pins.push(out(&format!("{}Q", prefix(u))));
-        pins.push(out(&format!("{}~Q", prefix(u))));
+        pins.extend(
+            names
+                .iter()
+                .map(|n| input_pin(&format!("{}{n}", prefix(u)))),
+        );
+        pins.push(output_pin(&format!("{}Q", prefix(u))));
+        pins.push(output_pin(&format!("{}~Q", prefix(u))));
     }
     (
         pins,
         Box::new(FlipFlops {
             kind,
-            q: vec![false; units],
+            outputs: vec![false; units],
         }),
     )
 }
@@ -448,40 +452,40 @@ impl Logic for Decoder {
 }
 
 fn decoder() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins: Vec<_> = ["A0", "A1", "A2", "~E1", "~E2", "E3"].map(inp).into();
-    pins.extend((0..8).map(|k| out(&format!("~Y{k}"))));
+    let mut pins: Vec<_> = ["A0", "A1", "A2", "~E1", "~E2", "E3"].map(input_pin).into();
+    pins.extend((0..8).map(|k| output_pin(&format!("~Y{k}"))));
     (pins, Box::new(Decoder))
 }
 
 /// 74HC161: ~CLR (async), CLK, D0..D3, ENP, ENT, ~LOAD → Q0..Q3, RCO.
 #[derive(Debug, Default)]
 struct Counter161 {
-    q: u32,
+    count: u32,
 }
 
 impl Logic for Counter161 {
     fn eval(&mut self, io: &mut Io<'_>) {
         let (clr, load, enp, ent) = (!io.inputs[0], !io.inputs[8], io.inputs[6], io.inputs[7]);
         if clr {
-            self.q = 0;
+            self.count = 0;
         } else if io.rose(1) {
             if load {
-                self.q = io.word(2, 4);
+                self.count = io.word(2, 4);
             } else if enp && ent {
-                self.q = (self.q + 1) & 15;
+                self.count = (self.count + 1) & 15;
             }
         }
-        io.set_word(0, 4, self.q);
-        io.outputs[4] = Some(ent && self.q == 15);
+        io.set_word(0, 4, self.count);
+        io.outputs[4] = Some(ent && self.count == 15);
     }
 }
 
 fn counter161() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins = vec![inp("~CLR"), inp("CLK")];
-    pins.extend((0..4).map(|k| inp(&format!("D{k}"))));
-    pins.extend(["ENP", "ENT", "~LOAD"].map(inp));
-    pins.extend((0..4).map(|k| out(&format!("Q{k}"))));
-    pins.push(out("RCO"));
+    let mut pins = vec![input_pin("~CLR"), input_pin("CLK")];
+    pins.extend((0..4).map(|k| input_pin(&format!("D{k}"))));
+    pins.extend(["ENP", "ENT", "~LOAD"].map(input_pin));
+    pins.extend((0..4).map(|k| output_pin(&format!("Q{k}"))));
+    pins.push(output_pin("RCO"));
     (pins, Box::<Counter161>::default())
 }
 
@@ -513,58 +517,60 @@ impl Logic for Shift595 {
 }
 
 fn shift595() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins: Vec<_> = ["SER", "SRCLK", "~SRCLR", "RCLK", "~OE"].map(inp).into();
-    pins.extend(["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH", "QH'"].map(out));
+    let mut pins: Vec<_> = ["SER", "SRCLK", "~SRCLR", "RCLK", "~OE"]
+        .map(input_pin)
+        .into();
+    pins.extend(["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH", "QH'"].map(output_pin));
     (pins, Box::<Shift595>::default())
 }
 
 /// CD4017: CLK, INH (clock inhibit), RST → Q0..Q9 (one-hot), CO.
 #[derive(Debug, Default)]
 struct Decade4017 {
-    n: usize,
+    count: usize,
 }
 
 impl Logic for Decade4017 {
     fn eval(&mut self, io: &mut Io<'_>) {
         if io.inputs[2] {
-            self.n = 0;
+            self.count = 0;
         } else if io.rose(0) && !io.inputs[1] {
-            self.n = (self.n + 1) % 10;
+            self.count = (self.count + 1) % 10;
         }
         for (k, o) in io.outputs[..10].iter_mut().enumerate() {
-            *o = Some(k == self.n);
+            *o = Some(k == self.count);
         }
-        io.outputs[10] = Some(self.n < 5);
+        io.outputs[10] = Some(self.count < 5);
     }
 }
 
 fn decade4017() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins: Vec<_> = ["CLK", "INH", "RST"].map(inp).into();
-    pins.extend((0..10).map(|k| out(&format!("Q{k}"))));
-    pins.push(out("CO"));
+    let mut pins: Vec<_> = ["CLK", "INH", "RST"].map(input_pin).into();
+    pins.extend((0..10).map(|k| output_pin(&format!("Q{k}"))));
+    pins.push(output_pin("CO"));
     (pins, Box::<Decade4017>::default())
 }
 
 /// CD4040: CLK (falling edge), RST → Q1..Q12.
 #[derive(Debug, Default)]
 struct Ripple4040 {
-    n: u32,
+    count: u32,
 }
 
 impl Logic for Ripple4040 {
     fn eval(&mut self, io: &mut Io<'_>) {
         if io.inputs[1] {
-            self.n = 0;
+            self.count = 0;
         } else if io.fell(0) {
-            self.n = (self.n + 1) & 0xfff;
+            self.count = (self.count + 1) & 0xfff;
         }
-        io.set_word(0, 12, self.n);
+        io.set_word(0, 12, self.count);
     }
 }
 
 fn ripple4040() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins = vec![inp("CLK"), inp("RST")];
-    pins.extend((1..=12).map(|k| out(&format!("Q{k}"))));
+    let mut pins = vec![input_pin("CLK"), input_pin("RST")];
+    pins.extend((1..=12).map(|k| output_pin(&format!("Q{k}"))));
     (pins, Box::<Ripple4040>::default())
 }
 
@@ -597,8 +603,10 @@ impl Logic for Bcd4511 {
 }
 
 fn bcd4511() -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
-    let mut pins: Vec<_> = ["A", "B", "C", "D", "~LT", "~BI", "LE"].map(inp).into();
-    pins.extend(["a", "b", "c", "d", "e", "f", "g"].map(out));
+    let mut pins: Vec<_> = ["A", "B", "C", "D", "~LT", "~BI", "LE"]
+        .map(input_pin)
+        .into();
+    pins.extend(["a", "b", "c", "d", "e", "f", "g"].map(output_pin));
     (pins, Box::<Bcd4511>::default())
 }
 
@@ -624,7 +632,7 @@ fn switches(units: usize) -> (Vec<(String, PinKind)>, Box<dyn Logic>) {
         let ctrl = if units == 1 { "CTRL" } else { "C" };
         pins.push((format!("{prefix}A"), PinKind::Switch(u)));
         pins.push((format!("{prefix}B"), PinKind::Switch(u)));
-        pins.push(inp(&format!("{prefix}{ctrl}")));
+        pins.push(input_pin(&format!("{prefix}{ctrl}")));
     }
     (pins, Box::new(Switches))
 }
@@ -652,7 +660,7 @@ impl Clock {
 impl Logic for Clock {
     fn eval(&mut self, io: &mut Io<'_>) {
         let slack = 1e-9 * self.period;
-        while self.edge_time(self.edge) <= io.t + slack {
+        while self.edge_time(self.edge) <= io.time + slack {
             self.edge += 1;
         }
         // The last edge taken was `edge - 1`: rising if even.
@@ -702,7 +710,7 @@ mod tests {
     /// Evaluate `chip` on inputs `now` after `before`; returns the outputs.
     fn eval(chip: &mut ChipDef, before: &[bool], now: &[bool], outs: &mut [Option<bool>]) {
         let mut io = Io {
-            t: 0.0,
+            time: 0.0,
             inputs: now,
             prev: before,
             analog: &[],
@@ -711,6 +719,7 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         chip.logic.eval(&mut io);
     }
@@ -748,7 +757,7 @@ mod tests {
         let hct = build("74HCT04", &ModelParams::new()).unwrap();
         assert_eq!((hct.timing.vil, hct.timing.vih), (0.8, 2.0));
         let cd = build("CD4011", &ModelParams::from([("VCC".into(), 10.0)])).unwrap();
-        assert_eq!((cd.timing.vih, cd.timing.tpd), (7.0, 60e-9));
+        assert_eq!((cd.timing.vih, cd.timing.delay), (7.0, 60e-9));
     }
 
     #[test]
@@ -846,7 +855,7 @@ mod tests {
         .unwrap();
         let mut outs = [None];
         let mut io = Io {
-            t: 0.0,
+            time: 0.0,
             inputs: &[],
             prev: &[],
             analog: &[],
@@ -855,10 +864,11 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         c.logic.eval(&mut io);
         assert_eq!((io.outputs[0], io.wake), (Some(true), Some(0.25e-3)));
-        io.t = 0.25e-3;
+        io.time = 0.25e-3;
         c.logic.eval(&mut io);
         assert_eq!((io.outputs[0], io.wake), (Some(false), Some(1e-3)));
     }
@@ -868,7 +878,7 @@ mod tests {
         let mut adc = build("adc", &ModelParams::from([("BITS".into(), 4.0)])).unwrap();
         let mut outs = [None; 4];
         let mut io = Io {
-            t: 0.0,
+            time: 0.0,
             inputs: &[true],
             prev: &[false],
             analog: &[2.0],
@@ -877,6 +887,7 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         adc.logic.eval(&mut io);
         // 2 V of 5 V on 4 bits: floor(6.4) = 6.
@@ -889,7 +900,7 @@ mod tests {
         .unwrap();
         let mut v = [0.0];
         let mut io = Io {
-            t: 0.0,
+            time: 0.0,
             inputs: &[true, false, true, false],
             prev: &[false; 4],
             analog: &[],
@@ -898,6 +909,7 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         dac.logic.eval(&mut io);
         assert!((v[0] - 1.0).abs() < 1e-12, "5/16 of 3.2 V");

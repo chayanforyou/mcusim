@@ -12,13 +12,15 @@ test.beforeEach(async ({ page }) => {
   await openDivider(page);
 });
 
-test("runs the divider and edits a value", async ({ page }) => {
+test("runs the divider, and again with a value edited", async ({ page }) => {
   await page.getByRole("button", { name: "Run" }).click();
   await expect(page.getByText("4 V", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Stop" }).click();
   await page.locator('[data-part="R2"]').click();
   const field = page.getByLabel("Resistance");
   await field.fill("10k");
   await field.press("Enter");
+  await page.getByRole("button", { name: "Run" }).click();
   await expect(page.getByText("6 V", { exact: true }).first()).toBeVisible();
 });
 

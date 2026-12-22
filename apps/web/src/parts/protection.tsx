@@ -43,16 +43,16 @@ export const fuse: PartDef = {
     { key: "amps", name: "Rated current", unit: "A", default: 1, positive: true },
     { key: "ohms", name: "Cold resistance", unit: "Ω", default: 0.05, positive: true },
   ],
-  summary: (p) => formatSI(p.params.amps, "A"),
-  toElements: (p: Part, [a, b]): ElementSpec[] => {
-    const [s, m, x, h] = ["s", "m", "x", "h"].map((n) => `${p.id}:${n}`);
+  summary: (part) => formatSI(part.params.amps, "A"),
+  toElements: (part: Part, [a, b]): ElementSpec[] => {
+    const [s, m, x, h] = ["s", "m", "x", "h"].map((n) => `${part.id}:${n}`);
     return [
-      { kind: "voltageSource", id: `${p.id}:I`, pos: a, neg: s, volts: 0 },
-      { kind: "cccs", id: `${p.id}:F`, pos: b, neg: m, control: `${p.id}:I`, gain: 1 },
-      { kind: "resistor", id: `${p.id}:Rsh`, a: m, b, ohms: RSH },
+      { kind: "voltageSource", id: `${part.id}:I`, pos: a, neg: s, volts: 0 },
+      { kind: "cccs", id: `${part.id}:F`, pos: b, neg: m, control: `${part.id}:I`, gain: 1 },
+      { kind: "resistor", id: `${part.id}:Rsh`, a: m, b, ohms: RSH },
       {
         kind: "relay",
-        id: p.id,
+        id: part.id,
         coil1: m,
         coil2: b,
         com: s,
@@ -61,21 +61,21 @@ export const fuse: PartDef = {
         model: {
           RCOIL,
           LCOIL: 1e-6,
-          ION: SHARE * p.params.amps,
+          ION: SHARE * part.params.amps,
           IOFF: 0,
-          RON: p.params.ohms,
+          RON: part.params.ohms,
           ROFF: 1e9,
         },
       },
-      { kind: "voltageSource", id: `${p.id}:Vh`, pos: x, neg: s, volts: FLAG * 1e3 },
-      { kind: "resistor", id: `${p.id}:Rh`, a: x, b: h, ohms: 1e3 },
+      { kind: "voltageSource", id: `${part.id}:Vh`, pos: x, neg: s, volts: FLAG * 1e3 },
+      { kind: "resistor", id: `${part.id}:Rh`, a: x, b: h, ohms: 1e3 },
     ];
   },
   currentElement: "I",
   // Pin currents from the sensing source; a third value, 1 once blown, is for the symbol.
-  pinCurrents: (p, dev) => {
-    const sense = dev[`${p.id}:I`];
-    const relay = dev[p.id];
+  pinCurrents: (part, dev) => {
+    const sense = dev[`${part.id}:I`];
+    const relay = dev[part.id];
     if (!sense || !relay) return undefined;
     return [sense[0], -sense[0], Math.abs(relay[4] ?? 0) > FLAG / 2 ? 1 : 0];
   },

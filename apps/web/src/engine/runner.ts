@@ -16,6 +16,8 @@ export interface SessionLike {
   nodes(): string[];
   devices(): string[];
   setProbes(ids: string[]): void;
+  /** Nets whose waveforms are read; until the first call, all (see `Watched`). */
+  setWatched?(nets: string[]): void;
   current(): Float64Array;
   advance(until: number, maxPoints: number): Float64Array;
   deviceCurrents(): Float64Array;
@@ -118,9 +120,8 @@ export interface Clock {
   schedule(fn: () => void, ms: number): () => void;
 }
 
-/** Real time between ticks, and the CPU time one tick may use. */
+/** Real time between ticks. A tick that is behind works through all of it. */
 const TICK_MS = 16;
-const BUDGET_MS = 10;
 /** Longest real-time gap one tick catches up on (after a stall or a hidden tab). */
 const MAX_GAP_MS = 100;
 /** Points per wasm call: small enough that one call stays well inside the budget. */
@@ -137,13 +138,13 @@ export class RealtimeRunner {
 
   constructor(
     private session: SessionLike,
-    opts: { speed: number; probes: string[] },
+    opts: { speed: number; probes: string[]; nets?: string[] },
     private emit: (c: Chunk) => void,
     private fail: (message: string) => void,
     private clock: Clock,
   ) {
     this.speed = opts.speed;
-    this.setProbes(opts.probes);
+    this.watch(opts.probes, opts.nets);
     this.clamps = new ClampWatch(JSON.parse(session.inputBridges?.() ?? "[]") as InputBridge[]);
   }
 
@@ -186,11 +187,15 @@ export class RealtimeRunner {
     this.guarded(() => this.advanceBy(TICK_MS / 1000, this.clock.now()));
   }
 
-  /** Probed devices; unknown ids are dropped (they were not simulated). */
-  setProbes(ids: string[]) {
+  /**
+   * Probed devices (unknown ids are dropped: they were not simulated), and the nets whose
+   * waveforms are read (all when absent).
+   */
+  watch(ids: string[], nets?: string[]) {
     const known = new Set(this.session.devices());
     this.probes = ids.filter((id) => known.has(id));
     this.session.setProbes(this.probes);
+    if (nets) this.session.setWatched?.(nets);
   }
 
   private columns() {
@@ -264,7 +269,7 @@ export class RealtimeRunner {
     this.target = max ? Infinity : this.target + this.speed * gap;
 
     const parts: Float64Array[] = [];
-    while (this.session.time() < this.target && this.clock.now() - now < BUDGET_MS) {
+    while (this.session.time() < this.target && this.clock.now() - now < TICK_MS) {
       const rows = this.session.advance(this.target, POINTS_PER_CALL);
       if (rows.length === 0) break;
       parts.push(rows);

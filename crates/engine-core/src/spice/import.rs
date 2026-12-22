@@ -114,18 +114,18 @@ pub fn import(text: &str) -> Library {
                 if let Some(def) = open.take() {
                     warnings.push(format!(
                         "line {}: .subckt inside '{}' is treated as global",
-                        line.no, def.name
+                        line.number, def.name
                     ));
                     defs.push(def);
                 }
                 match RawSubckt::parse(&line) {
                     Ok(def) => open = Some(def),
-                    Err(e) => warnings.push(format!("line {}: {e}", line.no)),
+                    Err(e) => warnings.push(format!("line {}: {e}", line.number)),
                 }
             }
             ".ends" => match open.take() {
                 Some(def) => defs.push(def),
-                None => warnings.push(format!("line {}: .ends without .subckt", line.no)),
+                None => warnings.push(format!("line {}: .ends without .subckt", line.number)),
             },
             _ => match &mut open {
                 Some(def) => def.body.push(line),
@@ -165,7 +165,7 @@ pub fn import(text: &str) -> Library {
             Ok(mut e) => lib.elements.append(&mut e),
             Err(e) => im
                 .warnings
-                .push(format!("line {}: {e}; element left out", line.no)),
+                .push(format!("line {}: {e}; element left out", line.number)),
         }
     }
     lib.warnings = im.warnings;
@@ -175,7 +175,7 @@ pub fn import(text: &str) -> Library {
 /// One logical line: continuations joined, comments removed.
 #[derive(Debug, Clone)]
 struct Line {
-    no: usize,
+    number: usize,
     text: String,
 }
 
@@ -200,7 +200,7 @@ fn logical_lines(text: &str) -> Vec<Line> {
         }
         if !code.is_empty() {
             out.push(Line {
-                no,
+                number: no,
                 text: code.to_owned(),
             });
         }
@@ -386,7 +386,7 @@ impl Importer<'_> {
                     scope.params.insert(k, value);
                     Ok(())
                 }),
-                ".model" => self.model(&t, line.no, scope).map(|m| {
+                ".model" => self.model(&t, line.number, scope).map(|m| {
                     if let Some(m) = m {
                         scope.models.insert(m.name.clone(), m);
                     }
@@ -403,7 +403,7 @@ impl Importer<'_> {
                 _ => Ok(()),
             };
             if let Err(e) = result {
-                self.warnings.push(format!("line {}: {e}", line.no));
+                self.warnings.push(format!("line {}: {e}", line.number));
             }
         }
     }
@@ -506,7 +506,7 @@ impl Importer<'_> {
                 if e.starts_with("line ") {
                     e
                 } else {
-                    format!("line {}: {e}", line.no)
+                    format!("line {}: {e}", line.number)
                 }
             })?;
             elements.append(&mut e);
@@ -525,9 +525,9 @@ impl Importer<'_> {
         scope: &Scope<'_>,
         depth: usize,
     ) -> Result<Vec<ElementSpec>, String> {
-        let t = tokens(&line.text);
+        let tokens_of_line = tokens(&line.text);
         // Only separators (`,`, `()`): nothing to read, like a blank line.
-        let Some(first) = t.first() else {
+        let Some(first) = tokens_of_line.first() else {
             return Ok(Vec::new());
         };
         let id = first.to_ascii_lowercase();
@@ -535,23 +535,30 @@ impl Importer<'_> {
         // For messages from the closures below (`id` itself moves into the element).
         let tag = id.clone();
         let node = |k: usize| {
-            t.get(k)
+            tokens_of_line
+                .get(k)
                 .map(|n| n.to_ascii_lowercase())
                 .ok_or_else(|| format!("{tag}: missing node {k}"))
         };
-        let positional: Vec<&String> = t.iter().filter(|x| !x.contains('=')).collect();
+        let positional: Vec<&String> = tokens_of_line.iter().filter(|x| !x.contains('=')).collect();
         let value_at = |k: usize| -> Result<f64, String> {
-            let tok = t.get(k).ok_or_else(|| format!("{tag}: missing value"))?;
+            let token = tokens_of_line
+                .get(k)
+                .ok_or_else(|| format!("{tag}: missing value"))?;
             // `R1 a b R=1k` style.
-            let v = key_value(tok).map_or(tok.as_str(), |(_, v)| v);
-            scope.value(v)
+            let value = key_value(token).map_or(token.as_str(), |(_, value)| value);
+            scope.value(value)
         };
         let mut warn_rest = |from: usize, what: &str| {
-            let extra: Vec<&str> = t.iter().skip(from).map(String::as_str).collect();
+            let extra: Vec<&str> = tokens_of_line
+                .iter()
+                .skip(from)
+                .map(String::as_str)
+                .collect();
             if !extra.is_empty() {
                 self.warnings.push(format!(
                     "line {}: {tag}: ignored {what} {}",
-                    line.no,
+                    line.number,
                     extra.join(" ")
                 ));
             }
@@ -578,9 +585,9 @@ impl Importer<'_> {
                 })
             }
             'd' => {
-                let model = self.model_of(scope, t.get(3), &[ModelKind::D], &id)?;
+                let model = self.model_of(scope, tokens_of_line.get(3), &[ModelKind::D], &id)?;
                 let mut params = model.params.clone();
-                if let Some(area) = area(&t, 4, scope)? {
+                if let Some(area) = area(&tokens_of_line, 4, scope)? {
                     scale(
                         &mut params,
                         &[
@@ -606,13 +613,19 @@ impl Importer<'_> {
                     && scope.model(positional[5]).is_some();
                 let at = if four { 5 } else { 4 };
                 if four {
-                    self.warnings
-                        .push(format!("line {}: {id}: substrate node ignored", line.no));
+                    self.warnings.push(format!(
+                        "line {}: {id}: substrate node ignored",
+                        line.number
+                    ));
                 }
-                let model =
-                    self.model_of(scope, t.get(at), &[ModelKind::Npn, ModelKind::Pnp], &id)?;
+                let model = self.model_of(
+                    scope,
+                    tokens_of_line.get(at),
+                    &[ModelKind::Npn, ModelKind::Pnp],
+                    &id,
+                )?;
                 let mut params = model.params.clone();
-                if let Some(area) = area(&t, at + 1, scope)? {
+                if let Some(area) = area(&tokens_of_line, at + 1, scope)? {
                     let up: &[(&[&str], f64)] = &[
                         (&["IS"], 1e-16),
                         (&["ISE"], 0.0),
@@ -640,23 +653,27 @@ impl Importer<'_> {
                 })
             }
             'm' => {
-                let model =
-                    self.model_of(scope, t.get(5), &[ModelKind::Nmos, ModelKind::Pmos], &id)?;
+                let model = self.model_of(
+                    scope,
+                    tokens_of_line.get(5),
+                    &[ModelKind::Nmos, ModelKind::Pmos],
+                    &id,
+                )?;
                 let mut params = model.params.clone();
                 let mut mult = 1.0;
-                for tok in t.iter().skip(6) {
-                    let Some((k, v)) = key_value(tok) else {
+                for token in tokens_of_line.iter().skip(6) {
+                    let Some((k, value)) = key_value(token) else {
                         continue;
                     };
                     match k.as_str() {
                         "w" | "l" => {
-                            params.insert(k.to_ascii_uppercase(), scope.value(v)?);
+                            params.insert(k.to_ascii_uppercase(), scope.value(value)?);
                         }
-                        "m" => mult = scope.value(v)?,
+                        "m" => mult = scope.value(value)?,
                         _ => self.warnings.push(format!(
                             "line {}: {id}: ignored {}",
-                            line.no,
-                            tok.to_ascii_uppercase()
+                            line.number,
+                            token.to_ascii_uppercase()
                         )),
                     }
                 }
@@ -675,10 +692,14 @@ impl Importer<'_> {
                 })
             }
             'j' => {
-                let model =
-                    self.model_of(scope, t.get(4), &[ModelKind::Njf, ModelKind::Pjf], &id)?;
+                let model = self.model_of(
+                    scope,
+                    tokens_of_line.get(4),
+                    &[ModelKind::Njf, ModelKind::Pjf],
+                    &id,
+                )?;
                 let mut params = model.params.clone();
-                if let Some(area) = area(&t, 5, scope)? {
+                if let Some(area) = area(&tokens_of_line, 5, scope)? {
                     scale(
                         &mut params,
                         &[
@@ -702,7 +723,7 @@ impl Importer<'_> {
             }
             'v' | 'i' => {
                 let (pos, neg) = (node(1)?, node(2)?);
-                let source = self.source(&t[3..], scope, line.no, &id)?;
+                let source = self.source(&tokens_of_line[3..], scope, line.number, &id)?;
                 one(if letter == 'v' {
                     ElementSpec::VoltageSource {
                         id,
@@ -725,7 +746,10 @@ impl Importer<'_> {
                     let expr = substitute(&expr, &|n| scope.param(n));
                     return one(behavioral(letter == 'e', id, pos, neg, expr));
                 }
-                if t.iter().any(|x| x.eq_ignore_ascii_case("poly")) {
+                if tokens_of_line
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case("poly"))
+                {
                     return Err(format!("{id}: POLY sources are not supported"));
                 }
                 let gain = value_at(5)?;
@@ -751,7 +775,10 @@ impl Importer<'_> {
                 })
             }
             'f' | 'h' => {
-                if t.iter().any(|x| x.eq_ignore_ascii_case("poly")) {
+                if tokens_of_line
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case("poly"))
+                {
                     return Err(format!("{id}: POLY sources are not supported"));
                 }
                 let (pos, neg, control, gain) = (node(1)?, node(2)?, node(3)?, value_at(4)?);
@@ -814,7 +841,7 @@ impl Importer<'_> {
                 Ok(out)
             }
             'x' => {
-                let names: Vec<&String> = t[1..]
+                let names: Vec<&String> = tokens_of_line[1..]
                     .iter()
                     .take_while(|x| !x.contains('=') && !x.eq_ignore_ascii_case("params:"))
                     .collect();
@@ -827,9 +854,9 @@ impl Importer<'_> {
                     .get(&sub)
                     .ok_or_else(|| format!("{id}: unknown subcircuit '{sub}'"))?;
                 let mut given = HashMap::new();
-                for tok in &t[1 + names.len()..] {
-                    if let Some((k, v)) = key_value(tok) {
-                        given.insert(k, scope.value(v)?);
+                for token in &tokens_of_line[1 + names.len()..] {
+                    if let Some((k, value)) = key_value(token) {
+                        given.insert(k, scope.value(value)?);
                     }
                 }
                 let global = scope_root(scope);
@@ -868,34 +895,35 @@ impl Importer<'_> {
     /// `AC` values are skipped (no AC analysis yet).
     fn source(
         &mut self,
-        t: &[String],
+        tokens_of_line: &[String],
         scope: &Scope<'_>,
-        no: usize,
+        line_number: usize,
         id: &str,
     ) -> Result<Source, String> {
         let mut dc = None;
         let mut wave = None;
-        let mut k = 0;
+        let mut next = 0;
         let numbers = |from: usize| -> Vec<f64> {
-            t[from..]
+            tokens_of_line[from..]
                 .iter()
                 .map_while(|x| scope.value(x).ok())
                 .collect()
         };
-        while k < t.len() {
-            let word = t[k].to_ascii_lowercase();
+        while next < tokens_of_line.len() {
+            let word = tokens_of_line[next].to_ascii_lowercase();
             match word.as_str() {
                 "dc" => {
-                    dc = Some(scope.value(t.get(k + 1).ok_or("DC needs a value")?)?);
-                    k += 2;
+                    dc =
+                        Some(scope.value(tokens_of_line.get(next + 1).ok_or("DC needs a value")?)?);
+                    next += 2;
                 }
                 "ac" => {
-                    k += 1 + numbers(k + 1).len().min(2);
+                    next += 1 + numbers(next + 1).len().min(2);
                 }
                 "sin" | "pulse" | "pwl" => {
-                    let v = numbers(k + 1);
-                    k += 1 + v.len();
-                    let at = |i: usize, default: f64| v.get(i).copied().unwrap_or(default);
+                    let values = numbers(next + 1);
+                    next += 1 + values.len();
+                    let at = |i: usize, default: f64| values.get(i).copied().unwrap_or(default);
                     wave = Some(match word.as_str() {
                         "sin" => Waveform::Sine {
                             offset: at(0, 0.0),
@@ -915,25 +943,26 @@ impl Importer<'_> {
                             period: at(6, 0.0),
                         },
                         _ => Waveform::Pwl {
-                            points: v.chunks_exact(2).map(|p| (p[0], p[1])).collect(),
+                            points: values.chunks_exact(2).map(|p| (p[0], p[1])).collect(),
                         },
                     });
                 }
                 "exp" | "sffm" | "am" | "trrandom" | "trnoise" => {
                     self.warnings.push(format!(
-                        "line {no}: {id}: {} waveform is not supported; DC value used",
+                        "line {line_number}: {id}: {} waveform is not supported; DC value used",
                         word.to_ascii_uppercase()
                     ));
-                    k += 1 + numbers(k + 1).len();
+                    next += 1 + numbers(next + 1).len();
                 }
                 _ => {
-                    match scope.value(&t[k]) {
-                        Ok(v) if dc.is_none() => dc = Some(v),
-                        _ => self
-                            .warnings
-                            .push(format!("line {no}: {id}: ignored '{}'", t[k])),
+                    match scope.value(&tokens_of_line[next]) {
+                        Ok(values) if dc.is_none() => dc = Some(values),
+                        _ => self.warnings.push(format!(
+                            "line {line_number}: {id}: ignored '{}'",
+                            tokens_of_line[next]
+                        )),
                     }
-                    k += 1;
+                    next += 1;
                 }
             }
         }

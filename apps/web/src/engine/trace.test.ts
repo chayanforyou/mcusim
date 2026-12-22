@@ -5,6 +5,20 @@ import { TraceBuffer } from "./trace";
 const rows = (...r: number[][]) => new Float64Array(r.flat());
 
 describe("TraceBuffer", () => {
+  it("reads columns through a reader as through value and time, also once the ring has turned", () => {
+    const buffer = new TraceBuffer(7);
+    for (let k = 0; k < 20; k++) {
+      buffer.append(["t", "v:a"], new Float64Array([k, k * k]));
+      const [value, time, none] = [buffer.reader("v:a"), buffer.reader(), buffer.reader("v:x")];
+      for (let i = 0; i < buffer.length; i++) {
+        expect([time(i), value(i)]).toEqual([buffer.time(i), buffer.value("v:a", i)]);
+        expect(none(i)).toBeNaN();
+      }
+      expect(buffer.indexAfter(k)).toBe(buffer.length);
+      expect(buffer.indexAfter(k - 1)).toBe(buffer.length - 1);
+    }
+  });
+
   it("keeps the newest samples when full", () => {
     const b = new TraceBuffer(3);
     b.append(["t", "v:a"], rows([0, 10], [1, 11], [2, 12], [3, 13]));

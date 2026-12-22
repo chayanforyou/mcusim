@@ -3,21 +3,21 @@
  * wires, ground symbols and net labels. Pins are named "id.pin", where `pin`
  * is the pin's name ("U1.out", "D1.anode") or its 1-based number ("R1.2").
  */
-import { add, eq, GRID, onSegmentInterior, route, rotate, type Pt, type Rot } from "@/editor/geometry";
+import {
+  addPoints,
+  samePoint,
+  GRID,
+  onSegmentInterior,
+  route,
+  rotate,
+  type Pt,
+  type Rot,
+} from "@/editor/geometry";
 import { orient } from "@/editor/orient";
 import { pinPositions } from "@/editor/netlist";
 import { textBoxes } from "@/editor/probes";
 import type { Box } from "@/parts/outline";
-import type {
-  NameSide,
-  Note,
-  NoteColor,
-  Part,
-  Schematic,
-  SerialProbes,
-  SimSettings,
-  Wire,
-} from "@/editor/model";
+import type { NameSide, Note, NoteColor, Part, Schematic, SimSettings, Wire } from "@/editor/model";
 import { defaultParams, pinNamesOf, pinOffsets, type PartKind } from "@/parts/registry";
 import { bodyCorners } from "@/parts/symbols";
 
@@ -38,14 +38,14 @@ const MAX_DROP = 18 * GRID;
 const overlap = (a: Box, b: Box) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 /** The room a part takes: its body and pins, a symbol's drawing reaching a grid step beside them. */
-function partBox(p: Part): Box {
-  const pts = [...pinPositions(p), ...bodyCorners(p)];
+function partBox(part: Part): Box {
+  const pts = [...pinPositions(part), ...bodyCorners(part)];
   const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
   return [Math.min(...xs) - GRID, Math.min(...ys), Math.max(...xs) + GRID, Math.max(...ys) + GRID];
 }
 
 /** Whether `q` is on the wire from `a` to `b`, ends included. */
-const onWire = (q: Pt, a: Pt, b: Pt) => eq(q, a) || eq(q, b) || onSegmentInterior(q, a, b);
+const onWire = (q: Pt, a: Pt, b: Pt) => samePoint(q, a) || samePoint(q, b) || onSegmentInterior(q, a, b);
 
 /** A point on the grid, or a pin reference ("R1.2", "U1.out"). */
 export type At = Pt | string;
@@ -57,7 +57,6 @@ export class Sketch {
   private sim?: SimSettings;
   private probeRefs: string[] = [];
   private logicRefs: string[] = [];
-  private serialPins?: SerialProbes;
   private grounds = 0;
   private labels = 0;
 
@@ -87,13 +86,13 @@ export class Sketch {
   /** The part a pin reference names, where the pin is, and its index. */
   private find(ref: string): [Part, Pt, number] {
     const dot = ref.indexOf(".");
-    const part = this.parts.find((p) => p.id === ref.slice(0, dot));
+    const part = this.parts.find((part) => part.id === ref.slice(0, dot));
     if (!part || dot < 0) throw new Error(`no part for pin ${ref}`);
     const name = ref.slice(dot + 1);
     const k = /^\d+$/.test(name) ? Number(name) - 1 : (pinNamesOf(part)?.indexOf(name) ?? -1);
     const off = pinOffsets(part)[k];
     if (!off) throw new Error(`${part.id} has no pin ${name}`);
-    return [part, add(part.at, orient(part, off)), k];
+    return [part, addPoints(part.at, orient(part, off)), k];
   }
 
   private point = (at: At): Pt => (typeof at === "string" ? this.pin(at) : at);
@@ -103,7 +102,7 @@ export class Sketch {
     const pts = points.map(this.point);
     for (let k = 1; k < pts.length; k++) {
       for (const [a, b] of route(pts[k - 1], pts[k])) {
-        if (!eq(a, b)) this.wires.push({ id: `w${this.wires.length + 1}`, a, b });
+        if (!samePoint(a, b)) this.wires.push({ id: `w${this.wires.length + 1}`, a, b });
       }
     }
     return this;
@@ -127,11 +126,11 @@ export class Sketch {
 
   /** A net label (or a ground for "0") on each pin of `id`; "" leaves the pin open. */
   nets(id: string, nets: string[]): this {
-    const part = this.parts.find((p) => p.id === id)!;
+    const part = this.parts.find((part) => part.id === id)!;
     pinOffsets(part).forEach((off, k) => {
       const net = nets[k];
       if (!net) return;
-      const at = add(part.at, orient(part, off));
+      const at = addPoints(part.at, orient(part, off));
       this.parts.push(
         net === "0"
           ? { id: `G_${id}_${k}`, kind: "ground", at, rot: 0, params: {} }
@@ -191,32 +190,28 @@ export class Sketch {
     return this;
   }
 
-  /** Connect the Serial tab: its RX to net `rx` (the chip's TX), its TX to net `tx` (the chip's RX). */
-  serial(baud: number, rx: string, tx?: string): this {
-    this.serialPins = { baud, rx, ...(tx ? { tx } : {}) };
-    return this;
-  }
-
   /**
    * Labels put on a wire stand off it on a wire one grid step long, so the flag touches neither
    * the wire nor the parts on it; so do probed ones on a bare pin, whose marker needs the room.
    * One already at the free end of a wire stays, as does one with no room.
    */
   private standOff(): void {
-    const probed = new Set([...this.probeRefs, ...this.logicRefs, this.serialPins?.rx, this.serialPins?.tx]);
-    for (const p of this.parts) {
-      if (p.kind !== "label") continue;
-      const step = rotate([GRID, 0], p.rot);
-      const back: Pt = [p.at[0] - step[0], p.at[1] - step[1]];
-      const to = add(p.at, step);
-      const on = this.wires.filter((w) => onWire(p.at, w.a, w.b));
+    const probed = new Set([...this.probeRefs, ...this.logicRefs]);
+    for (const part of this.parts) {
+      if (part.kind !== "label") continue;
+      const step = rotate([GRID, 0], part.rot);
+      const back: Pt = [part.at[0] - step[0], part.at[1] - step[1]];
+      const to = addPoints(part.at, step);
+      const on = this.wires.filter((wire) => onWire(part.at, wire.a, wire.b));
       const atEnd = on.length === 1 && onWire(back, on[0].a, on[0].b) && !onWire(to, on[0].a, on[0].b);
       const taken =
-        this.wires.some((w) => onWire(to, w.a, w.b)) ||
-        this.parts.some((q) => pinOffsets(q).some((o) => eq(add(q.at, orient(q, o)), to)));
-      if (atEnd || taken || (!on.length && !probed.has(p.text ?? ""))) continue;
-      this.wires.push({ id: `w${this.wires.length + 1}`, a: p.at, b: to });
-      p.at = to;
+        this.wires.some((wire) => onWire(to, wire.a, wire.b)) ||
+        this.parts.some((part) =>
+          pinOffsets(part).some((o) => samePoint(addPoints(part.at, orient(part, o)), to)),
+        );
+      if (atEnd || taken || (!on.length && !probed.has(part.text ?? ""))) continue;
+      this.wires.push({ id: `w${this.wires.length + 1}`, a: part.at, b: to });
+      part.at = to;
     }
   }
 
@@ -225,16 +220,16 @@ export class Sketch {
    * stand in one row, where nothing is in the way and the wire stays short (`MAX_DROP`).
    */
   private levelGrounds(): void {
-    const grounds = this.parts.filter((p) => p.kind === "ground");
+    const grounds = this.parts.filter((part) => part.kind === "ground");
     const foot = Math.max(...grounds.map((g) => g.at[1]));
     const boxes = [
       ...textBoxes({ version: 1, name: "", parts: this.parts, wires: [], notes: this.notes }),
-      ...this.parts.filter((p) => p.kind !== "label").map(partBox),
+      ...this.parts.filter((part) => part.kind !== "label").map(partBox),
     ];
     for (const g of grounds) {
       const [x, y] = g.at;
       // One at the end of a wire from the side (an LED lamp's) ends that wire: it stays.
-      const sideways = this.wires.some((w) => w.a[1] === w.b[1] && onWire(g.at, w.a, w.b));
+      const sideways = this.wires.some((wire) => wire.a[1] === wire.b[1] && onWire(g.at, wire.a, wire.b));
       if (sideways || y === foot || foot - y > MAX_DROP) continue;
       const path: Box = [x - GRID / 2, y + 1, x + GRID / 2, foot + GRID];
       const blocked =
@@ -264,7 +259,6 @@ export class Sketch {
       ...(this.sim ? { sim: this.sim } : {}),
       ...(this.probeRefs.length ? { probes: this.probeRefs } : {}),
       ...(this.logicRefs.length ? { logic: this.logicRefs } : {}),
-      ...(this.serialPins ? { serial: this.serialPins } : {}),
     };
   }
 }

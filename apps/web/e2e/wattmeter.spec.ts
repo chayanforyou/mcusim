@@ -14,8 +14,10 @@ test("a wattmeter reads real power, apparent power and power factor", async ({ p
   const reading = page.getByTestId("reading-WM2");
   // Settles once the inductor's start-up transient has died away (τ = 3.2 ms).
   await expect(reading).toHaveText(/^2\.(5|49|50|51) W$/, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Stop" }).click();
   await page.locator('[data-part="WM2"]').click();
   await page.getByLabel("Shows").selectOption({ label: "Power factor" });
+  await page.getByRole("button", { name: "Run" }).click();
   await expect(reading).toHaveText(/^0\.70[6-8]$/, { timeout: 20_000 });
   await page.screenshot({ path: testInfo.outputPath("wattmeter.png") });
 });

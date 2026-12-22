@@ -10,9 +10,13 @@
 //! Assumed: linear tuning; no jitter, no temperature drift.
 
 use super::{ChipDef, Io, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const PARAMS: [Param; 3] = [p(&["FMIN"], 100.0), p(&["FMAX"], 10e3), p(&["VCC"], 5.0)];
+const PARAMS: [Param; 3] = [
+    param(&["FMIN"], 100.0),
+    param(&["FMAX"], 10e3),
+    param(&["VCC"], 5.0),
+];
 
 /// A VCO.
 pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
@@ -37,8 +41,8 @@ pub fn build(given: &ModelParams) -> Result<ChipDef, String> {
             vcc,
             vil: 0.3 * vcc,
             vih: 0.7 * vcc,
-            tpd: 0.0,
-            tr: 20e-9,
+            delay: 0.0,
+            transition: 20e-9,
             rout: 100.0,
             rin: 1e9,
             rpull: 50e3,
@@ -70,7 +74,7 @@ impl Vco {
 
 impl Logic for Vco {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         if io.inputs[0] {
             (self.next, self.high) = (None, false);
             io.outputs[0] = Some(false);

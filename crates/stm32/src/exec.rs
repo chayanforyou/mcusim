@@ -4,7 +4,7 @@
 //! pipeline refill of 2 cycles; they are approximate.
 
 use crate::alu::{
-    add_with_carry, decode_imm_shift, expand_imm_c, reg_shift, sext, shift_c, signed_sat,
+    add_with_carry, decode_imm_shift, expand_imm_c, reg_shift, shift_c, sign_extend, signed_sat,
     unsigned_sat, Shift,
 };
 use crate::bus::Bus;
@@ -71,7 +71,7 @@ impl Cpu {
                     }
                     _ => {
                         if self.cond(cond) {
-                            let target = self.reg(15).wrapping_add(sext(op & 0xff, 8) << 1);
+                            let target = self.reg(15).wrapping_add(sign_extend(op & 0xff, 8) << 1);
                             self.branch(target);
                         }
                         Ok(())
@@ -79,7 +79,7 @@ impl Cpu {
                 }
             }
             0b11_1000 | 0b11_1001 => {
-                let target = self.reg(15).wrapping_add(sext(op & 0x7ff, 11) << 1);
+                let target = self.reg(15).wrapping_add(sign_extend(op & 0x7ff, 11) << 1);
                 self.branch(target);
                 Ok(())
             }
@@ -267,7 +267,7 @@ impl Cpu {
         };
         if load {
             let v = self.read(b, addr, size)?;
-            self.r[t as usize] = if signed { sext(v, size * 8) } else { v };
+            self.r[t as usize] = if signed { sign_extend(v, size * 8) } else { v };
             self.extra += 1;
             Ok(())
         } else {
@@ -296,8 +296,8 @@ impl Cpu {
             0b0010 => {
                 let m = self.r[(op >> 3 & 7) as usize];
                 self.r[(op & 7) as usize] = match op >> 6 & 3 {
-                    0 => sext(m, 16),
-                    1 => sext(m, 8),
+                    0 => sign_extend(m, 16),
+                    1 => sign_extend(m, 8),
                     2 => m & 0xffff,
                     _ => m & 0xff,
                 };
@@ -325,7 +325,7 @@ impl Cpu {
                 self.r[(op & 7) as usize] = match op >> 6 & 3 {
                     0 => m.swap_bytes(),
                     1 => rev16(m),
-                    3 => sext(u32::from((m as u16).swap_bytes()), 16),
+                    3 => sign_extend(u32::from((m as u16).swap_bytes()), 16),
                     _ => return Err(UNDEF),
                 };
             }
@@ -441,7 +441,7 @@ impl Cpu {
                 } else if op2 & 0x20 == 0 {
                     let imm12 = (h1 >> 10 & 1) << 11 | (h2 >> 12 & 7) << 8 | h2 & 0xff;
                     let (x, c) = expand_imm_c(imm12, self.c);
-                    self.dp(h1 >> 5 & 15, h1 & 0x10 != 0, h1 & 15, h2 >> 8 & 15, x, c)
+                    self.data_processing(h1 >> 5 & 15, h1 & 0x10 != 0, h1 & 15, h2 >> 8 & 15, x, c)
                 } else {
                     self.t32_plain_imm(h1, h2)
                 }
@@ -499,22 +499,22 @@ impl Cpu {
         Ok(())
     }
 
-    fn t32_dual<B: Bus>(&mut self, b: &mut B, h1: u32, h2: u32) -> R {
+    fn t32_dual<B: Bus>(&mut self, bus: &mut B, h1: u32, h2: u32) -> R {
         let op1 = h1 >> 7 & 3;
         let op2 = h1 >> 4 & 3;
-        let n = h1 & 15;
-        let t = h2 >> 12;
-        let rd = h2 >> 8 & 15;
+        let base_reg = h1 & 15;
+        let reg1 = h2 >> 12;
+        let reg2 = h2 >> 8 & 15;
         let imm8 = (h2 & 0xff) * 4;
         match (op1, op2) {
             (0, 0) => {
-                let addr = self.reg(n).wrapping_add(imm8);
-                self.strex(b, addr, 4, t, rd)
+                let addr = self.reg(base_reg).wrapping_add(imm8);
+                self.strex(bus, addr, 4, reg1, reg2)
             }
             (0, 1) => {
-                let addr = self.reg(n).wrapping_add(imm8);
-                let v = self.read_aligned(b, addr)?;
-                self.r[t as usize] = v;
+                let addr = self.reg(base_reg).wrapping_add(imm8);
+                let v = self.read_aligned(bus, addr)?;
+                self.r[reg1 as usize] = v;
                 self.exclusive = true;
                 self.extra += 1;
                 Ok(())
@@ -525,27 +525,27 @@ impl Cpu {
                     5 => 2,
                     _ => return Err(UNDEF),
                 };
-                self.strex(b, self.reg(n), size, t, h2 & 15)
+                self.strex(bus, self.reg(base_reg), size, reg1, h2 & 15)
             }
             (1, 1) => {
-                let m = h2 & 15;
+                let index_reg = h2 & 15;
                 match h2 >> 4 & 15 {
                     0 | 1 => {
                         let half = h2 & 0x10 != 0;
                         let addr = if half {
-                            self.reg(n).wrapping_add(self.reg(m) << 1)
+                            self.reg(base_reg).wrapping_add(self.reg(index_reg) << 1)
                         } else {
-                            self.reg(n).wrapping_add(self.reg(m))
+                            self.reg(base_reg).wrapping_add(self.reg(index_reg))
                         };
-                        let off = self.read(b, addr, if half { 2 } else { 1 })?;
+                        let off = self.read(bus, addr, if half { 2 } else { 1 })?;
                         let target = self.reg(15).wrapping_add(off * 2);
                         self.branch(target);
                         self.extra += 1;
                         Ok(())
                     }
                     k @ (4 | 5) => {
-                        let v = self.read(b, self.reg(n), if k == 4 { 1 } else { 2 })?;
-                        self.r[t as usize] = v;
+                        let v = self.read(bus, self.reg(base_reg), if k == 4 { 1 } else { 2 })?;
+                        self.r[reg1 as usize] = v;
                         self.exclusive = true;
                         self.extra += 1;
                         Ok(())
@@ -554,33 +554,33 @@ impl Cpu {
                 }
             }
             _ => {
-                let p = h1 & 0x100 != 0;
-                let u = h1 & 0x80 != 0;
-                let w = h1 & 0x20 != 0;
+                let pre_indexed = h1 & 0x100 != 0;
+                let add_offset = h1 & 0x80 != 0;
+                let write_back = h1 & 0x20 != 0;
                 let load = op2 & 1 != 0;
-                let base = if n == 15 {
+                let base = if base_reg == 15 {
                     self.reg(15) & !3
                 } else {
-                    self.reg(n)
+                    self.reg(base_reg)
                 };
-                let off = if u {
+                let off = if add_offset {
                     base.wrapping_add(imm8)
                 } else {
                     base.wrapping_sub(imm8)
                 };
-                let addr = if p { off } else { base };
+                let addr = if pre_indexed { off } else { base };
                 if load {
-                    let a = self.read_aligned(b, addr)?;
-                    let c = self.read_aligned(b, addr.wrapping_add(4))?;
-                    self.set(t, a);
-                    self.set(rd, c);
+                    let a = self.read_aligned(bus, addr)?;
+                    let c = self.read_aligned(bus, addr.wrapping_add(4))?;
+                    self.set(reg1, a);
+                    self.set(reg2, c);
                 } else {
-                    let (a, c) = (self.reg(t), self.reg(rd));
-                    self.write_aligned(b, addr, a)?;
-                    self.write_aligned(b, addr.wrapping_add(4), c)?;
+                    let (a, c) = (self.reg(reg1), self.reg(reg2));
+                    self.write_aligned(bus, addr, a)?;
+                    self.write_aligned(bus, addr.wrapping_add(4), c)?;
                 }
-                if w {
-                    self.set(n, off);
+                if write_back {
+                    self.set(base_reg, off);
                 }
                 self.extra += 1;
                 Ok(())
@@ -611,7 +611,7 @@ impl Cpu {
         let (x, c) = shift_c(self.reg(h2 & 15), ty, amount, self.c);
         if op == 6 {
             // PKHBT / PKHTB.
-            if !self.m4 {
+            if !self.is_m4 {
                 return Err(UNDEF);
             }
             let r = if h2 & 0x20 != 0 {
@@ -622,12 +622,12 @@ impl Cpu {
             self.set(d, r);
             return Ok(());
         }
-        self.dp(op, h1 & 0x10 != 0, n, d, x, c)
+        self.data_processing(op, h1 & 0x10 != 0, n, d, x, c)
     }
 
     /// Data processing with a modified immediate or a shifted register:
     /// `x` is the second operand and `c` the shifter's carry out.
-    fn dp(&mut self, op: u32, s: bool, n: u32, d: u32, x: u32, c: bool) -> R {
+    fn data_processing(&mut self, op: u32, s: bool, n: u32, d: u32, x: u32, c: bool) -> R {
         let test = d == 15 && s;
         let logic = |cpu: &mut Self, r: u32| {
             if !test {
@@ -689,7 +689,7 @@ impl Cpu {
                 let signed = k < 24;
                 if k & 2 != 0 && lsb == 0 {
                     // SSAT16 / USAT16.
-                    if !self.m4 {
+                    if !self.is_m4 {
                         return Err(UNDEF);
                     }
                     let bits = if signed { low5 + 1 } else { low5 };
@@ -725,9 +725,9 @@ impl Cpu {
                 if lsb + width > 32 {
                     return Err(UNDEF);
                 }
-                let field = (u64::from(rn) >> lsb) as u32 & mask(width);
+                let field = (u64::from(rn) >> lsb) as u32 & low_bits(width);
                 let r = if h1 >> 4 & 31 == 20 {
-                    sext(field, width)
+                    sign_extend(field, width)
                 } else {
                     field
                 };
@@ -736,7 +736,7 @@ impl Cpu {
             22 => {
                 let msb = low5;
                 if msb >= lsb {
-                    let m = mask(msb - lsb + 1) << lsb;
+                    let m = low_bits(msb - lsb + 1) << lsb;
                     let src = if n == 15 { 0 } else { rn << lsb };
                     let v = self.reg(d) & !m | src & m;
                     self.set(d, v);
@@ -757,7 +757,7 @@ impl Cpu {
             if h1 >> 7 & 7 != 7 {
                 let imm = s << 20 | j2 << 19 | j1 << 18 | (h1 & 63) << 12 | imm11 << 1;
                 if self.cond(h1 >> 6 & 15) {
-                    let target = self.reg(15).wrapping_add(sext(imm, 21));
+                    let target = self.reg(15).wrapping_add(sign_extend(imm, 21));
                     self.branch(target);
                 }
                 return Ok(());
@@ -792,7 +792,7 @@ impl Cpu {
         let i1 = !(j1 ^ s) & 1;
         let i2 = !(j2 ^ s) & 1;
         let imm = s << 24 | i1 << 23 | i2 << 22 | (h1 & 0x3ff) << 12 | imm11 << 1;
-        let target = self.reg(15).wrapping_add(sext(imm, 25));
+        let target = self.reg(15).wrapping_add(sign_extend(imm, 25));
         if op1 & 5 == 5 {
             self.r[14] = self.pc.wrapping_add(4) | 1;
         }
@@ -861,7 +861,7 @@ impl Cpu {
             return Ok(());
         }
         let v = self.read(b, addr, size)?;
-        let v = if signed { sext(v, size * 8) } else { v };
+        let v = if signed { sign_extend(v, size * 8) } else { v };
         if let Some(off) = wb {
             self.set(n, off);
         }
@@ -877,13 +877,13 @@ impl Cpu {
     fn t32_dp_reg(&mut self, h1: u32, h2: u32) -> R {
         let op1 = h1 >> 4 & 15;
         let op2 = h2 >> 4 & 15;
-        let n = h1 & 15;
-        let d = h2 >> 8 & 15;
-        let m = h2 & 15;
-        let (rn, rm) = (self.reg(n), self.reg(m));
+        let reg_n = h1 & 15;
+        let dest = h2 >> 8 & 15;
+        let reg_m = h2 & 15;
+        let (rn, rm) = (self.reg(reg_n), self.reg(reg_m));
         if op1 < 8 && op2 == 0 {
             let (r, c) = shift_c(rn, reg_shift(op1 >> 1), rm & 0xff, self.c);
-            self.set(d, r);
+            self.set(dest, r);
             if op1 & 1 != 0 {
                 self.set_nz(r);
                 self.c = c;
@@ -892,14 +892,14 @@ impl Cpu {
         }
         if op1 < 8 && op2 & 8 != 0 {
             let x = rm.rotate_right((h2 >> 4 & 3) * 8);
-            let acc = if n == 15 { 0 } else { rn };
+            let acc = if reg_n == 15 { 0 } else { rn };
             let r = match op1 {
-                0 => acc.wrapping_add(sext(x, 16)),
+                0 => acc.wrapping_add(sign_extend(x, 16)),
                 1 => acc.wrapping_add(x & 0xffff),
-                2 | 3 if self.m4 => {
+                2 | 3 if self.is_m4 => {
                     let ext = |v: u32| {
                         if op1 == 2 {
-                            sext(v & 0xff, 8)
+                            sign_extend(v & 0xff, 8)
                         } else {
                             v & 0xff
                         }
@@ -908,25 +908,25 @@ impl Cpu {
                     let hi = (acc >> 16).wrapping_add(ext(x >> 16)) & 0xffff;
                     hi << 16 | lo
                 }
-                4 => acc.wrapping_add(sext(x & 0xff, 8)),
+                4 => acc.wrapping_add(sign_extend(x & 0xff, 8)),
                 5 => acc.wrapping_add(x & 0xff),
                 _ => return Err(UNDEF),
             };
-            self.set(d, r);
+            self.set(dest, r);
             return Ok(());
         }
         if op1 & 8 != 0 && op2 & 8 == 0 {
-            if !self.m4 {
+            if !self.is_m4 {
                 return Err(UNDEF);
             }
             let r = self.parallel(op1 & 7, op2 & 7, rn, rm)?;
-            self.set(d, r);
+            self.set(dest, r);
             return Ok(());
         }
         if op1 & 12 == 8 && op2 & 12 == 8 {
             let r = match (op1 & 3, op2 & 3) {
                 (0, k) => {
-                    if !self.m4 {
+                    if !self.is_m4 {
                         return Err(UNDEF);
                     }
                     let (a, b) = (i64::from(rm as i32), i64::from(rn as i32));
@@ -944,8 +944,8 @@ impl Cpu {
                 (1, 0) => rm.swap_bytes(),
                 (1, 1) => rev16(rm),
                 (1, 2) => rm.reverse_bits(),
-                (1, 3) => sext(u32::from((rm as u16).swap_bytes()), 16),
-                (2, 0) if self.m4 => {
+                (1, 3) => sign_extend(u32::from((rm as u16).swap_bytes()), 16),
+                (2, 0) if self.is_m4 => {
                     let mut r = 0;
                     for k in 0..4 {
                         let src = if self.ge >> k & 1 != 0 { rn } else { rm };
@@ -956,7 +956,7 @@ impl Cpu {
                 (3, 0) => rm.leading_zeros(),
                 _ => return Err(UNDEF),
             };
-            self.set(d, r);
+            self.set(dest, r);
             return Ok(());
         }
         Err(UNDEF)
@@ -992,9 +992,9 @@ impl Cpu {
             }
         };
         let get = |v: u32, k: u32| -> i64 {
-            let raw = v >> (k * bits) & mask(bits);
+            let raw = v >> (k * bits) & low_bits(bits);
             if signed {
-                i64::from(sext(raw, bits) as i32)
+                i64::from(sign_extend(raw, bits) as i32)
             } else {
                 i64::from(raw)
             }
@@ -1028,7 +1028,7 @@ impl Cpu {
                 }
                 _ => (sum >> 1) as u32,
             };
-            out |= (v & mask(bits)) << (k * bits);
+            out |= (v & low_bits(bits)) << (k * bits);
         }
         if form == 0 {
             self.ge = ge;
@@ -1039,22 +1039,26 @@ impl Cpu {
     fn t32_mul(&mut self, h1: u32, h2: u32) -> R {
         let op1 = h1 >> 4 & 7;
         let op2 = h2 >> 4 & 3;
-        let a = h2 >> 12;
-        let d = h2 >> 8 & 15;
+        let acc_reg = h2 >> 12;
+        let dest = h2 >> 8 & 15;
         let (rn, rm) = (self.reg(h1 & 15), self.reg(h2 & 15));
-        let ra = if a == 15 { 0 } else { self.reg(a) };
+        let ra = if acc_reg == 15 { 0 } else { self.reg(acc_reg) };
         let half =
             |v: u32, top: bool| -> i64 { i64::from(if top { (v >> 16) as i16 } else { v as i16 }) };
         let acc_q = |cpu: &mut Self, p: i64| -> u32 {
-            let r = p + if a == 15 { 0 } else { i64::from(ra as i32) };
-            if r != i64::from(r as i32) {
+            let result = p + if acc_reg == 15 {
+                0
+            } else {
+                i64::from(ra as i32)
+            };
+            if result != i64::from(result as i32) {
                 cpu.q = true;
             }
-            r as u32
+            result as u32
         };
-        let r = match (op1, op2) {
+        let result = match (op1, op2) {
             (0, 0) => {
-                if a != 15 {
+                if acc_reg != 15 {
                     self.extra += 1;
                 }
                 rn.wrapping_mul(rm).wrapping_add(ra)
@@ -1063,7 +1067,7 @@ impl Cpu {
                 self.extra += 1;
                 ra.wrapping_sub(rn.wrapping_mul(rm))
             }
-            _ if !self.m4 => return Err(UNDEF),
+            _ if !self.is_m4 => return Err(UNDEF),
             (1, _) => {
                 let p = half(rn, op2 & 2 != 0) * half(rm, op2 & 1 != 0);
                 acc_q(self, p)
@@ -1085,15 +1089,15 @@ impl Cpu {
             (5, _) | (6, _) => {
                 let p = i64::from(rn as i32) * i64::from(rm as i32);
                 let base = i64::from(ra as i32) << 32;
-                let mut r = if op1 == 5 {
+                let mut result = if op1 == 5 {
                     base.wrapping_add(p)
                 } else {
                     base.wrapping_sub(p)
                 };
                 if op2 & 1 != 0 {
-                    r = r.wrapping_add(0x8000_0000);
+                    result = result.wrapping_add(0x8000_0000);
                 }
-                (r >> 32) as u32
+                (result >> 32) as u32
             }
             (7, 0) => {
                 let sad: u32 = (0..4)
@@ -1106,18 +1110,18 @@ impl Cpu {
             }
             _ => return Err(UNDEF),
         };
-        self.set(d, r);
+        self.set(dest, result);
         Ok(())
     }
 
     fn t32_long_mul(&mut self, h1: u32, h2: u32) -> R {
         let op1 = h1 >> 4 & 7;
         let op2 = h2 >> 4 & 15;
-        let lo = h2 >> 12;
-        let hi = h2 >> 8 & 15;
+        let low_reg = h2 >> 12;
+        let high_reg = h2 >> 8 & 15;
         let (rn, rm) = (self.reg(h1 & 15), self.reg(h2 & 15));
-        let acc = u64::from(self.reg(hi)) << 32 | u64::from(self.reg(lo));
-        let r: u64 = match (op1, op2) {
+        let acc = u64::from(self.reg(high_reg)) << 32 | u64::from(self.reg(low_reg));
+        let result: u64 = match (op1, op2) {
             (1, 15) | (3, 15) => {
                 // SDIV / UDIV: the destination is RdHi's field.
                 let q = if rm == 0 {
@@ -1130,7 +1134,7 @@ impl Cpu {
                 } else {
                     rn / rm
                 };
-                self.set(hi, q);
+                self.set(high_reg, q);
                 self.extra += 1 + (32 - q.leading_zeros()) / 4;
                 return Ok(());
             }
@@ -1138,7 +1142,7 @@ impl Cpu {
             (2, 0) => u64::from(rn) * u64::from(rm),
             (4, 0) => acc.wrapping_add((i64::from(rn as i32) * i64::from(rm as i32)) as u64),
             (6, 0) => acc.wrapping_add(u64::from(rn) * u64::from(rm)),
-            _ if !self.m4 => return Err(UNDEF),
+            _ if !self.is_m4 => return Err(UNDEF),
             (4, 8..=11) => {
                 let a = i64::from(if op2 & 2 != 0 {
                     (rn >> 16) as i16
@@ -1164,12 +1168,14 @@ impl Cpu {
                 acc.wrapping_add(p as u64)
             }
             (6, 6) => {
-                u64::from(rn) * u64::from(rm) + u64::from(self.reg(lo)) + u64::from(self.reg(hi))
+                u64::from(rn) * u64::from(rm)
+                    + u64::from(self.reg(low_reg))
+                    + u64::from(self.reg(high_reg))
             }
             _ => return Err(UNDEF),
         };
-        self.set(lo, r as u32);
-        self.set(hi, (r >> 32) as u32);
+        self.set(low_reg, result as u32);
+        self.set(high_reg, (result >> 32) as u32);
         self.extra += 3;
         Ok(())
     }
@@ -1179,7 +1185,7 @@ fn rev16(v: u32) -> u32 {
     (v & 0xff00_ff00) >> 8 | (v & 0x00ff_00ff) << 8
 }
 
-fn mask(bits: u32) -> u32 {
+fn low_bits(bits: u32) -> u32 {
     if bits >= 32 {
         u32::MAX
     } else {

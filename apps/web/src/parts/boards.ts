@@ -1,6 +1,6 @@
 /**
  * Microcontroller boards (Arduino-compatible ATmega328P boards, STM32 Blue
- * Pill and Black Pill, ESP8266 NodeMCU, D1 mini, ESP-01 and ESP-01S, ESP32
+ * Pill, Black Pill and Nucleo-F446RE, ESP8266 NodeMCU, D1 mini, ESP-01 and ESP-01S, ESP32
  * DevKit): header pins at
  * their real positions.
  *
@@ -20,6 +20,8 @@ import { PIN } from "./outline";
  * not modelled (`VIN`, `RESET`, `NC`).
  */
 export type Signal = string;
+/** A header pin's printed name and what it carries. */
+type Named = [name: string, signal: Signal];
 
 export interface BoardPin {
   name: string;
@@ -59,11 +61,11 @@ const GRID = 20;
  * (the outlines are not all on it, so a lead's outside part is 20–30 units).
  */
 function leadsOut(
-  b: Board,
-  exit: (pad: Pt) => Exit = ([, y]) => (y < b.origin[1] - b.height / 10 ? "up" : "down"),
+  board: Board,
+  exit: (pad: Pt) => Exit = ([, y]) => (y < board.origin[1] - board.height / 10 ? "up" : "down"),
 ): Board {
-  const [ox, oy] = b.origin;
-  const [x0, y0, x1, y1] = [-ox, oy - b.height / 5, b.width / 5 - ox, oy];
+  const [ox, oy] = board.origin;
+  const [x0, y0, x1, y1] = [-ox, oy - board.height / 5, board.width / 5 - ox, oy];
   const out = (edge: number, dir: 1 | -1) =>
     (dir > 0 ? Math.ceil : Math.floor)((edge + dir * PIN.lead) / GRID) * GRID;
   const end = ([x, y]: Pt, e: Exit): Pt | null => {
@@ -81,8 +83,8 @@ function leadsOut(
     }
   };
   return {
-    ...b,
-    pins: b.pins.map((q) => {
+    ...board,
+    pins: board.pins.map((q) => {
       const at = end(q.at, exit(q.at));
       return at ? { ...q, at, pad: q.at } : q;
     }),
@@ -93,7 +95,7 @@ function leadsOut(
 // Header order checked against Arduino's A000066 full pinout.
 // 2.7" × 2.1". The 10-pin header (SCL…D8) really starts 0.06" off the grid
 // (D8 at 1.74", 0.16" from D7); it is drawn at 1.70" so pins stay on the grid.
-const uno = mils(280, 200);
+const unoPoint = mils(280, 200);
 const UNO_TOP = 2000;
 const UNO_BOTTOM = 100;
 export const UNO: Board = leadsOut({
@@ -103,20 +105,24 @@ export const UNO: Board = leadsOut({
   height: 2100,
   // The first 24 pins keep the order of earlier versions of the part.
   pins: [
-    ...range(8).map((k) => ({ name: `D${k}`, signal: `D${k}`, at: uno(2600 - 100 * k, UNO_TOP) })),
-    ...range(6).map((k) => ({ name: `D${k + 8}`, signal: `D${k + 8}`, at: uno(1700 - 100 * k, UNO_TOP) })),
-    ...range(6).map((k) => ({ name: `A${k}`, signal: `A${k}`, at: uno(1900 + 100 * k, UNO_BOTTOM) })),
-    { name: "AREF", signal: "AREF", at: uno(1000, UNO_TOP) },
-    { name: "5V", signal: "VCC", at: uno(1400, UNO_BOTTOM) },
-    { name: "GND", signal: "GND", at: uno(1100, UNO_TOP) },
-    { name: "GND", signal: "GND", at: uno(1500, UNO_BOTTOM) },
-    { name: "IOREF", signal: "VCC", at: uno(1100, UNO_BOTTOM) },
-    { name: "RESET", signal: "RESET", at: uno(1200, UNO_BOTTOM) },
-    { name: "3.3V", signal: "3V3", at: uno(1300, UNO_BOTTOM) },
-    { name: "VIN", signal: "VIN", at: uno(1700, UNO_BOTTOM) },
-    { name: "GND", signal: "GND", at: uno(1600, UNO_BOTTOM) },
-    { name: "SCL", signal: "A5", at: uno(800, UNO_TOP) },
-    { name: "SDA", signal: "A4", at: uno(900, UNO_TOP) },
+    ...range(8).map((k) => ({ name: `D${k}`, signal: `D${k}`, at: unoPoint(2600 - 100 * k, UNO_TOP) })),
+    ...range(6).map((k) => ({
+      name: `D${k + 8}`,
+      signal: `D${k + 8}`,
+      at: unoPoint(1700 - 100 * k, UNO_TOP),
+    })),
+    ...range(6).map((k) => ({ name: `A${k}`, signal: `A${k}`, at: unoPoint(1900 + 100 * k, UNO_BOTTOM) })),
+    { name: "AREF", signal: "AREF", at: unoPoint(1000, UNO_TOP) },
+    { name: "5V", signal: "VCC", at: unoPoint(1400, UNO_BOTTOM) },
+    { name: "GND", signal: "GND", at: unoPoint(1100, UNO_TOP) },
+    { name: "GND", signal: "GND", at: unoPoint(1500, UNO_BOTTOM) },
+    { name: "IOREF", signal: "VCC", at: unoPoint(1100, UNO_BOTTOM) },
+    { name: "RESET", signal: "RESET", at: unoPoint(1200, UNO_BOTTOM) },
+    { name: "3.3V", signal: "3V3", at: unoPoint(1300, UNO_BOTTOM) },
+    { name: "VIN", signal: "VIN", at: unoPoint(1700, UNO_BOTTOM) },
+    { name: "GND", signal: "GND", at: unoPoint(1600, UNO_BOTTOM) },
+    { name: "SCL", signal: "A5", at: unoPoint(800, UNO_TOP) },
+    { name: "SDA", signal: "A4", at: unoPoint(900, UNO_TOP) },
   ],
 });
 
@@ -361,15 +367,150 @@ export const BLACK_PILL = pillBoard("STM32F401CC", PILL_TOP_ROW, [
   "5V",
 ]);
 
-/** STM32 engine pins in order: PA0–15, PB0–15 (no PB11 on the F401), PC13–15. */
+// ---------------------------------------------------------------- Nucleo-64
+/**
+ * NUCLEO-F446RE (ST's MB1136), after UM1724 Rev 17 figure 3; signals from
+ * its table 19. By the owner's choice only the target part with its four
+ * ARDUINO connectors: neither the ST-LINK part above the break-off slots
+ * nor the ST morpho headers at the sides (so the pins found there alone,
+ * such as PC13 or PC2, have no terminal), which makes it 2.16" × 2.26". The
+ * right-hand connectors are moved onto the 0.1" grid of the others (D8–D15
+ * by 0.04"). As shipped, D0 and D1 go to the ST-LINK's serial port (solder
+ * bridges SB13, SB14) and not to the connector (SB62, SB63 open); here they
+ * are on the connector.
+ */
+const nucleo = mils(226, 238);
+/** Height (mils from the bottom edge) of connector row `k`, 0 to 18. */
+const nucleoRow = (k: number) => 1990 - 100 * k;
+/** The left connectors, from row 4: CN6 (power), a gap, CN8 (analog). */
+const NUCLEO_LEFT: (Named | null)[] = [
+  ["NC", "NC"],
+  ["IOREF", "3V3"],
+  ["RESET", "RESET"],
+  ["3V3", "3V3"],
+  ["5V", "5V"],
+  ["GND", "GND"],
+  ["GND", "GND"],
+  ["VIN", "VIN"],
+  null,
+  ["A0", "PA0"],
+  ["A1", "PA1"],
+  ["A2", "PA4"],
+  ["A3", "PB0"],
+  ["A4", "PC1"],
+  ["A5", "PC0"],
+];
+/** The right connectors, from row 0: CN5, a gap, CN9. */
+const NUCLEO_RIGHT: (Named | null)[] = [
+  ["D15", "PB8"],
+  ["D14", "PB9"],
+  ["AREF", "NC"],
+  ["GND", "GND"],
+  ["D13", "PA5"],
+  ["D12", "PA6"],
+  ["D11", "PA7"],
+  ["D10", "PB6"],
+  ["D9", "PC7"],
+  ["D8", "PA9"],
+  null,
+  ["D7", "PA8"],
+  ["D6", "PB10"],
+  ["D5", "PB4"],
+  ["D4", "PB5"],
+  ["D3", "PB3"],
+  ["D2", "PA10"],
+  ["D1", "PA2"],
+  ["D0", "PA3"],
+];
+export const NUCLEO_F446: Board = leadsOut(
+  {
+    chip: "STM32F446RE",
+    origin: [226, 238],
+    width: 2160,
+    height: 2260,
+    pins: (
+      [
+        [NUCLEO_LEFT, 130, 4],
+        [NUCLEO_RIGHT, 2030, 0],
+      ] as const
+    ).flatMap(([list, x, row]) =>
+      list.flatMap((q, k) => (q ? [{ name: q[0], signal: q[1], at: nucleo(x, nucleoRow(row + k)) }] : [])),
+    ),
+  },
+  ([x]) => (x < 0 ? "left" : "right"),
+);
+
+// ---------------------------------------------------------------- CH32V003 EVT
+/**
+ * WCH's CH32V003F4P6 evaluation board (CH32V003F4P6-R0-1v1): USB at the
+ * top, headers P1 and P2 (2 × 7) at the sides, the free LEDs' header P4
+ * above P2. Pins read off the board's photo and its schematic (openwch
+ * GitHub, SCHPCB). Not to scale: the headers' rows are drawn 0.2" apart and
+ * their inner columns half a row lower, so that every pin gets its own
+ * lead. The board carries PA1 and PA2 to the 24 MHz crystal and leaves R5
+ * and R4, which would join them to P1, empty; here P1 has them. NRST is
+ * PD7, the chip's reset input as it leaves the factory.
+ */
+const evtPoint = mils(200, 230);
+/** Rows of a header from the top: outer (even) and inner pins, "name" or "name=signal". */
+const evtHeader = (outer: number, inner: number, pins: string) =>
+  pins.split(" ").map((pin, k) => {
+    const [name, signal = name] = pin.split("=");
+    return { name, signal, at: evtPoint(k % 2 ? inner : outer, 1650 - 100 * k) };
+  });
+export const CH32V003_EVT: Board = leadsOut(
+  {
+    chip: "CH32V003F4P6",
+    origin: [200, 230],
+    width: 2000,
+    height: 2350,
+    pins: [
+      ...evtHeader(250, 350, "VCC=3V3 VCC=3V3 PD4 PD5 PD6 NRST=RESET PA1 PA2 PD0 PC0 GND GND GND GND"),
+      // P2's odd pins are the inner ones, on the left.
+      ...evtHeader(1750, 1650, "VCC=3V3 VCC=3V3 GND GND PD1 PD3 PC7 PD2 PC5 PC6 PC3 PC4 PC1 PC2"),
+      { name: "LED1", signal: "LED1", at: evtPoint(1650, 1750) },
+      { name: "LED2", signal: "LED2", at: evtPoint(1750, 1850) },
+    ],
+  },
+  ([x]) => (x < 0 ? "left" : "right"),
+);
+
+/**
+ * PY32F002A engine pins: the TSSOP-20 port pins in package order (pins 2–19;
+ * pin 5 is PB6, pin 10 PF2), as the `stm32` crate lists them.
+ */
+export const PY32F002A_PIN_NAMES =
+  "PA13 PA14 PB3 PB6 PA6 PA5 PF0 PF1 PF2 PA0 PA1 PA2 PA3 PA4 PA7 PB0 PB2 PB1".split(" ");
+
+/** PY32F002AL15S (SOP-8) engine pins: the first pad of package pins 2–7. */
+export const PY32F002AL15S_PIN_NAMES = "PA4 PA3 PA14 PA13 PA2 PA1".split(" ");
+
+/**
+ * CH32V003 engine pins, by package: the port pins in package order, as the
+ * `stm32` crate lists them. PD7 is not among them (it is NRST); two pins of
+ * the SOP-8 carry several port pins at once.
+ */
+const CH32V003_PIN_NAMES: Record<string, string[]> = {
+  CH32V003F4P6: "PD4 PD5 PD6 PA1 PA2 PD0 PC0 PC1 PC2 PC3 PC4 PC5 PC6 PC7 PD1 PD2 PD3".split(" "),
+  CH32V003A4M6: "PC1 PC2 PC3 PC4 PC6 PC7 PD1 PD4 PD5 PD6 PA1 PA2 PC0".split(" "),
+  CH32V003J4M6: "PD6/PA1 PA2 PC1 PC2 PC4 PD4/PD5/PD1".split(" "),
+};
+
+/** STM32 engine pins in order: PA0–15, PB0–15 (no PB11 on the F4s), PC13–15 (F446RE: PC0–15, PD2, PH0, PH1); the PY32s' and CH32s' own lists. */
 export function stm32PinNames(chip: string): string[] {
+  const ch32 = CH32V003_PIN_NAMES[chip.toUpperCase()];
+  if (ch32) return ch32;
+  if (/^PY32F002AL15S/i.test(chip)) return PY32F002AL15S_PIN_NAMES;
+  if (/^PY32/i.test(chip)) return PY32F002A_PIN_NAMES;
   const f4 = chip.toUpperCase().startsWith("STM32F4");
   return [
     ...range(16).map((k) => `PA${k}`),
     ...range(16)
       .filter((k) => !f4 || k !== 11)
       .map((k) => `PB${k}`),
-    ...[13, 14, 15].map((k) => `PC${k}`),
+    ...(/^STM32F446/i.test(chip)
+      ? [...range(16).map((k) => `PC${k}`), "PD2", "PH0", "PH1"]
+      : [13, 14, 15].map((k) => `PC${k}`)),
   ];
 }
 
@@ -379,7 +520,6 @@ export function stm32PinNames(chip: string): string[] {
 // NODEMCU_DEVKIT_V1.0_PINMAP and the wemos.cc D1 mini v4.0.0 pin diagram. Signals: `GPIOn` reach the chip, A0
 // its ADC input (through the board's divider, see registry.ts); EN, RST,
 // VIN and the flash pins (NC) are not modelled.
-type Named = [name: string, signal: Signal];
 function espBoard(
   origin: Pt,
   width: number,

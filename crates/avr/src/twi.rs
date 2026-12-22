@@ -132,7 +132,7 @@ impl Twi {
         }
     }
 
-    fn half(d: &[u8]) -> u64 {
+    fn half_period(d: &[u8]) -> u64 {
         let ps = 1u64 << (2 * (d[TWSR] & 3));
         8 + u64::from(d[TWBR]) * ps
     }
@@ -179,7 +179,7 @@ impl Twi {
     /// Plan the master action the CPU asked for by clearing TWINT.
     fn command(&mut self, d: &mut [u8], pins: u32, cycle: u64) {
         let c = d[TWCR];
-        let h = Self::half(d);
+        let h = Self::half_period(d);
         self.micro.clear();
         self.next = cycle;
         if c & TWSTO != 0 && self.master {
@@ -339,7 +339,7 @@ impl Twi {
                 d[TWSR] = 0xF8 | (d[TWSR] & 3);
                 if then_start {
                     self.next = at;
-                    self.plan_start(Self::half(d));
+                    self.plan_start(Self::half_period(d));
                 }
             }
         }
@@ -498,7 +498,7 @@ impl Twi {
                     if address && v & (TWSTA | TWSTO) == 0 {
                         self.micro.clear();
                         self.next = cycle;
-                        self.plan_byte(d, Self::half(d), true);
+                        self.plan_byte(d, Self::half_period(d), true);
                     } else {
                         self.command(d, pins, cycle);
                     }

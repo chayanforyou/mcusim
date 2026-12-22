@@ -12,8 +12,8 @@ use esp8266::{Drive, PinEvent};
 fn measure(events: &[PinEvent], pin: usize, from: f64, to: f64) -> (f64, f64) {
     let ev: Vec<(f64, bool)> = events
         .iter()
-        .filter(|e| e.pin == pin && (from..to).contains(&e.t))
-        .map(|e| (e.t, e.drive == Drive::High))
+        .filter(|e| e.pin == pin && (from..to).contains(&e.time))
+        .map(|e| (e.time, e.drive == Drive::High))
         .collect();
     let rises: Vec<usize> = (1..ev.len()).filter(|&k| ev[k].1 && !ev[k - 1].1).collect();
     let (a, b) = (rises[0], *rises.last().unwrap());

@@ -8,22 +8,19 @@
  * - all net labels with the same text.
  * Wires that merely cross are not connected.
  */
-import type { ImportedLibrary, Netlist } from "@/engine/protocol";
+import type { ElementSpec, ImportedLibrary, Netlist } from "@/engine/protocol";
 import { resolveModel } from "@/parts/models";
 import { modelOverrides, PARTS, pinOffsets } from "@/parts/registry";
-import { add, key, onSegmentInterior, type Pt } from "./geometry";
+import { addPoints, pointKey, onSegmentInterior, type Pt } from "./geometry";
+import { GROUND_NET, isGroundName, labelSupply, namedVolts } from "./labelNames";
 import { orient } from "./orient";
 import type { Part, Schematic, Wire } from "./model";
-import { pinOf } from "./pinRef";
 
-export const GROUND_NET = "gnd";
-
-/** True if the engine treats a node of this name as ground (`is_ground` in engine-core's netlist.rs). */
-export const isGroundName = (name: string) => name === "0" || name.toLowerCase() === GROUND_NET;
+export { GROUND_NET, isGroundName };
 
 /** World positions of a part's pins. */
-export function pinPositions(p: Part): Pt[] {
-  return pinOffsets(p).map((off) => add(p.at, orient(p, off)));
+export function pinPositions(part: Part): Pt[] {
+  return pinOffsets(part).map((off) => addPoints(part.at, orient(part, off)));
 }
 
 export interface Connectivity {
@@ -37,6 +34,8 @@ export interface Connectivity {
   /** Per part, whether each pin touches nothing else (no wire, no other pin): drawn with an end ring. */
   loose: Record<string, boolean[]>;
   warnings: string[];
+  /** Volts by the id of each net label that supplies its net ("5V", "VCC": see `labelNames.ts`). */
+  supplies: Record<string, number>;
 }
 
 class UnionFind {
@@ -88,40 +87,40 @@ function* pointsOnWires(wires: readonly Wire[], points: Map<string, Pt>): Genera
   }
   for (const index of [rows, cols]) for (const line of index.values()) line.sort((p, q) => p[0] - q[0]);
 
-  for (const w of wires) {
-    const [[ax, ay], [bx, by]] = [w.a, w.b];
+  for (const wire of wires) {
+    const [[ax, ay], [bx, by]] = [wire.a, wire.b];
     if (ay === by && ax !== bx) {
-      for (const k of inOpenInterval(rows.get(ay), Math.min(ax, bx), Math.max(ax, bx))) yield [k, w];
+      for (const k of inOpenInterval(rows.get(ay), Math.min(ax, bx), Math.max(ax, bx))) yield [k, wire];
     } else if (ax === bx && ay !== by) {
-      for (const k of inOpenInterval(cols.get(ax), Math.min(ay, by), Math.max(ay, by))) yield [k, w];
+      for (const k of inOpenInterval(cols.get(ax), Math.min(ay, by), Math.max(ay, by))) yield [k, wire];
     } else if (ax !== bx) {
-      for (const [k, p] of points) if (onSegmentInterior(p, w.a, w.b)) yield [k, w];
+      for (const [k, p] of points) if (onSegmentInterior(p, wire.a, wire.b)) yield [k, wire];
     }
   }
 }
 
 /** `lib` is the document's imported SPICE library (models and subcircuits), if any. */
-export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): Connectivity {
+export function connectivity(schematic: Schematic, lib: ImportedLibrary | null = null): Connectivity {
   const uf = new UnionFind();
   const degree = new Map<string, number>();
   const points = new Map<string, Pt>();
   const touch = (p: Pt, n = 1) => {
-    const k = key(p);
+    const k = pointKey(p);
     points.set(k, p);
     degree.set(k, (degree.get(k) ?? 0) + n);
     uf.find(k);
   };
 
-  const pins = new Map(s.parts.map((p) => [p.id, pinPositions(p)]));
+  const pins = new Map(schematic.parts.map((part) => [part.id, pinPositions(part)]));
   for (const pts of pins.values()) pts.forEach((p) => touch(p));
-  for (const w of s.wires) {
-    touch(w.a);
-    touch(w.b);
-    uf.union(key(w.a), key(w.b));
+  for (const wire of schematic.wires) {
+    touch(wire.a);
+    touch(wire.b);
+    uf.union(pointKey(wire.a), pointKey(wire.b));
   }
   // T-junctions: any known point on a wire's interior joins that wire.
-  for (const [k, w] of pointsOnWires(s.wires, points)) {
-    uf.union(k, key(w.a));
+  for (const [k, w] of pointsOnWires(schematic.wires, points)) {
+    uf.union(k, pointKey(w.a));
     degree.set(k, (degree.get(k) ?? 0) + 2);
   }
 
@@ -129,25 +128,25 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
   const GROUND = "\u0000gnd";
   const named = new Map<string, Set<string>>();
   // A part may have no pins yet (a subcircuit before it has ports): skip it.
-  const firstPin = (p: Part) => pins.get(p.id)?.[0];
+  const firstPin = (part: Part) => pins.get(part.id)?.[0];
   let hasGround = false;
-  for (const p of s.parts) {
-    const def = PARTS[p.kind];
-    const pin = firstPin(p);
+  for (const part of schematic.parts) {
+    const def = PARTS[part.kind];
+    const pin = firstPin(part);
     if (!pin) continue;
-    const k = key(pin);
-    const text = def.netLabel ? p.text?.trim() : undefined;
+    const k = pointKey(pin);
+    const text = def.netLabel ? part.text?.trim() : undefined;
     if (def.ground || (text && isGroundName(text))) {
       uf.union(k, GROUND);
       hasGround = true;
     }
     if (text) uf.union(k, `\u0000label:${text}`);
   }
-  for (const p of s.parts) {
-    const text = p.text?.trim();
-    const pin = firstPin(p);
-    if (PARTS[p.kind].netLabel && text && pin) {
-      const root = uf.find(key(pin));
+  for (const part of schematic.parts) {
+    const text = part.text?.trim();
+    const pin = firstPin(part);
+    if (PARTS[part.kind].netLabel && text && pin) {
+      const root = uf.find(pointKey(pin));
       named.set(root, (named.get(root) ?? new Set()).add(text));
     }
   }
@@ -178,51 +177,57 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
 
   // Name nets in part order so automatic names are stable while editing.
   const nets: Record<string, string[]> = {};
-  const elements = [];
+  const elements: ElementSpec[] = [];
   const pinCount = new Map<string, number>();
-  for (const p of s.parts) {
-    const ks = pins.get(p.id)!.map(key);
+  for (const part of schematic.parts) {
+    const ks = pins.get(part.id)!.map(pointKey);
     ks.forEach((k) => {
       const r = uf.find(k);
       pinCount.set(r, (pinCount.get(r) ?? 0) + 1);
     });
-    nets[p.id] = ks.map((k) => nameOf(uf.find(k)));
+    nets[part.id] = ks.map((k) => nameOf(uf.find(k)));
   }
   // A part with an open pin is reported and left out: it would leave a
-  // floating node. Parts whose pins may stay open (unused IC pins) are kept; one of those pins
-  // that a serial probe reads or sends on is in use, as if wired.
-  const serialPins = new Set(
-    [s.serial?.rx, s.serial?.tx].flatMap((ref) => {
-      const at = ref && pinOf(s.parts, ref);
-      return at ? [`${at.part.id}.${at.pin}`] : [];
-    }),
-  );
-  const wired = new Set(s.wires.map((w) => uf.find(key(w.a))));
-  for (const p of s.parts) {
-    const def = PARTS[p.kind];
-    const open = pins.get(p.id)!.flatMap((pt, i) => {
-      const r = uf.find(key(pt));
+  // floating node. Parts whose pins may stay open (unused IC pins) are kept.
+  const wired = new Set(schematic.wires.map((wire) => uf.find(pointKey(wire.a))));
+  for (const part of schematic.parts) {
+    const def = PARTS[part.kind];
+    const open = pins.get(part.id)!.flatMap((pt, i) => {
+      const r = uf.find(pointKey(pt));
       return pinCount.get(r) === 1 && !wired.has(r) && !named.has(r) ? [i + 1] : [];
     });
     if (def.ground || def.netLabel || def.openPins || open.length === 0) {
       try {
         let model = {};
         if (def.family) {
-          const m = resolveModel(def.family, p.model, modelOverrides(p), lib);
-          if (!m) throw new Error(`model "${p.model}" not found (import its SPICE library)`);
+          const m = resolveModel(def.family, part.model, modelOverrides(part), lib);
+          if (!m) throw new Error(`model "${part.model}" not found (import its SPICE library)`);
           model = m.params;
         }
-        const unconnected = open.map((n) => n - 1).filter((k) => !serialPins.has(`${p.id}.${k}`));
-        elements.push(...def.toElements(p, nets[p.id], { model, lib, open: unconnected }));
+        const unconnected = open.map((n) => n - 1);
+        elements.push(...def.toElements(part, nets[part.id], { model, lib, open: unconnected }));
       } catch (e) {
-        warnings.push(`${p.id}: ${e instanceof Error ? e.message : String(e)} (left out of the simulation)`);
+        warnings.push(
+          `${part.id}: ${e instanceof Error ? e.message : String(e)} (left out of the simulation)`,
+        );
       }
       continue;
     }
     const which = open.length === 1 ? `pin ${open[0]} is` : `pins ${open.join(", ")} are`;
-    warnings.push(`${p.id} ${which} not connected (left out of the simulation)`);
+    warnings.push(`${part.id} ${which} not connected (left out of the simulation)`);
   }
-  const grounded = s.parts.some((p) => PARTS[p.kind].grounded);
+  // Labels that supply their net. One with a voltage in its name goes before a "VCC" there.
+  const supplies: Record<string, number> = {};
+  const labels = schematic.parts.filter((part) => PARTS[part.kind].netLabel && firstPin(part));
+  const volts = (part: Part) => namedVolts(part.text?.trim() ?? "");
+  for (const part of [...labels.filter(volts), ...labels.filter((part) => !volts(part))]) {
+    const [net] = nets[part.id];
+    const supply = labelSupply(part.text?.trim() ?? "", net, elements);
+    if (supply === null) continue;
+    supplies[part.id] = supply;
+    elements.push({ kind: "voltageSource", id: part.id, pos: net, neg: "0", volts: supply });
+  }
+  const grounded = schematic.parts.some((part) => PARTS[part.kind].grounded || part.id in supplies);
   if (elements.length > 0 && !hasGround && !grounded) warnings.push("No ground: add a ground symbol");
 
   const netAt = new Map<string, string>();
@@ -230,8 +235,8 @@ export function connectivity(s: Schematic, lib: ImportedLibrary | null = null): 
   const junctions = [...degree].filter(([, d]) => d >= 3).map(([k]) => points.get(k)!);
 
   const loose = Object.fromEntries(
-    [...pins].map(([id, pts]) => [id, pts.map((pt) => degree.get(key(pt)) === 1)]),
+    [...pins].map(([id, pts]) => [id, pts.map((pt) => degree.get(pointKey(pt)) === 1)]),
   );
 
-  return { netlist: { elements }, nets, netAt, junctions, loose, warnings };
+  return { netlist: { elements }, nets, netAt, junctions, loose, warnings, supplies };
 }

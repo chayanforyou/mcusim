@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EXAMPLES } from "@/examples";
 import { DIVIDER } from "./fixtures";
-import { eq, type Pt } from "./geometry";
+import { samePoint, type Pt } from "./geometry";
 import type { Schematic } from "./model";
 import { connectivity } from "./netlist";
 import { apply } from "./ops";
@@ -88,7 +88,7 @@ describe("reshapeRun", () => {
     const off = reshapeRun(DIVIDER, TOP, point(2), [-20, -40])!.schematic;
     expect(nets(off).R1[0]).not.toBe(nets(off).V1[0]);
     const run = runAt(off, [180, 80])!;
-    const end = run.points.findIndex((p) => eq(p, [180, 80]));
+    const end = run.points.findIndex((p) => samePoint(p, [180, 80]));
     const on = reshapeRun(off, run, point(end), [20, 40])!.schematic;
     expect(nets(on)).toEqual(nets(DIVIDER));
   });

@@ -5,20 +5,25 @@ import type { TraceBuffer } from "@/engine/trace";
 import { buzzerTone, type BuzzerInput } from "@/lib/buzzerTone";
 import { ToneBank } from "@/lib/toneBank";
 import { buzzerType } from "@/parts/indicators";
-import { col } from "./useMeters";
+import { voltageColumn } from "./useMeters";
 
 const REFRESH_MS = 40;
 
 /** Where each buzzer's current is read, by part id: the voltage across its resistance. */
 export function buzzerInputs(parts: Part[], nets: Record<string, string[]>): Record<string, BuzzerInput> {
   const out: Record<string, BuzzerInput> = {};
-  for (const p of parts) {
-    if (p.kind !== "buzzer" || !nets[p.id]) continue;
-    const { name, ohms, on } = buzzerType(p);
-    const [plus, minus] = nets[p.id].map(col);
-    const inner = col(`${p.id}:n`);
+  for (const part of parts) {
+    if (part.kind !== "buzzer" || !nets[part.id]) continue;
+    const { name, ohms, on } = buzzerType(part);
+    const [plus, minus] = nets[part.id].map(voltageColumn);
+    const inner = voltageColumn(`${part.id}:n`);
     const active = name === "active";
-    out[p.id] = { active, ohms, on, across: active ? { pos: inner, neg: minus } : { pos: plus, neg: inner } };
+    out[part.id] = {
+      active,
+      ohms,
+      on,
+      across: active ? { pos: inner, neg: minus } : { pos: plus, neg: inner },
+    };
   }
   return out;
 }

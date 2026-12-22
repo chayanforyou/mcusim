@@ -86,6 +86,53 @@ fn switch_and_potentiometer_set_the_operating_point() {
 }
 
 #[test]
+fn a_switch_flipped_mid_run_is_seen_at_once() {
+    // A logic input on a switch: a long step after the flip would let a
+    // crossing be placed (by interpolation) well after the switch moved,
+    // and a microcontroller reacting from there would set its outputs in
+    // the past (a serial frame read wrong).
+    let c = Circuit::compile(&net(vec![
+        dc("V1", "vcc", 3.3),
+        r("R1", "vcc", "in", 40e3),
+        switch("S1", "in", "0", false),
+    ]))
+    .unwrap();
+    let (slot, _) = c.inputs_of("S1").unwrap();
+    let mut tr = Transient::new(&c, &params(f64::INFINITY, 2.5e-3)).unwrap();
+    tr.advance(&c, 0.5, usize::MAX, &[], |_, _, _| true)
+        .unwrap();
+    let t0 = tr.time();
+    tr.set_device_input(&c, slot, 1.0);
+    tr.advance(&c, 1.0, 1, &[], |_, _, _| true).unwrap();
+    assert!(tr.time() - t0 < 1e-8, "first step {}", tr.time() - t0);
+    assert!(node(&c, tr.solution(), "in") < 0.01);
+}
+
+#[test]
+fn a_switch_flipped_late_in_a_run_does_not_stall_it() {
+    // The jump at the flip must not enter the voltage prediction: no step
+    // would then be short enough, down to one too short to move the time,
+    // which is coarser the later it is.
+    let c = Circuit::compile(&net(vec![
+        dc("V1", "vcc", 5.0),
+        r("R1", "vcc", "in", 4.2e3),
+        switch("S1", "in", "0", false),
+    ]))
+    .unwrap();
+    let (slot, _) = c.inputs_of("S1").unwrap();
+    let mut tr = Transient::new(&c, &params(f64::INFINITY, 1e-5)).unwrap();
+    tr.advance(&c, 5.0, usize::MAX, &[], |_, _, _| true)
+        .unwrap();
+    for closed in [1.0, 0.0, 1.0] {
+        let t0 = tr.time();
+        tr.set_device_input(&c, slot, closed);
+        tr.advance(&c, t0 + 1e-3, 2000, &[], |_, _, _| true)
+            .unwrap();
+        assert!(tr.time() >= t0 + 1e-3, "stuck {:e} s on", tr.time() - t0);
+    }
+}
+
+#[test]
 fn closing_a_switch_mid_run_charges_the_capacitor() {
     // 1 kΩ · 1 µF = 1 ms. Switch closes at 2 ms.
     let c = Circuit::compile(&net(vec![

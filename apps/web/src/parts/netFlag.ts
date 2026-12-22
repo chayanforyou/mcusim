@@ -8,7 +8,7 @@
  * Text extents are estimates (`GLYPH`: 0.6 em advance per character, 0.75 em ascent,
  * 0.25 em descent, as in the designator tests), not measured from a rendered page.
  */
-import { add, GRID, rotate, type Pt } from "@/editor/geometry";
+import { addPoints, GRID, rotate, type Pt } from "@/editor/geometry";
 import type { Part } from "@/editor/model";
 import type { Box } from "./outline";
 
@@ -48,7 +48,7 @@ export interface FlagText {
  * and where its name (`part.text`, "?" when empty) goes.
  */
 export function netFlag(part: Pick<Part, "at" | "rot" | "text">) {
-  const place = (q: Pt) => add(part.at, rotate(q, part.rot));
+  const place = (q: Pt) => addPoints(part.at, rotate(q, part.rot));
   const vertical = part.rot % 2 === 1;
   const at = place([FLAG_LENGTH + FLAG_GAP, 0]);
   const width = [...(part.text || "?")].length * GLYPH.advance * FLAG_FONT;

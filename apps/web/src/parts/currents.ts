@@ -14,10 +14,10 @@ import type { Part } from "@/editor/model";
  */
 export const elementPins =
   (pins: number, links: [string, ...number[]][]) =>
-  (p: Part, dev: Record<string, number[]>): number[] => {
+  (part: Part, dev: Record<string, number[]>): number[] => {
     const out = new Array<number>(pins).fill(0);
     for (const [suffix, ...ends] of links) {
-      const i = dev[suffix ? `${p.id}:${suffix}` : p.id];
+      const i = dev[suffix ? `${part.id}:${suffix}` : part.id];
       if (!i) continue;
       ends.forEach((pin, k) => {
         if (pin >= 0) out[pin] += i[k] ?? 0;

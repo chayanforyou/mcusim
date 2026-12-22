@@ -113,7 +113,7 @@ fn decoder_matches_xc16_objdump() {
         checked += 1;
         let mine = decode(w, 0).ok().map(|mut i| {
             if matches!(i.form, Form::BraU | Form::BraCond | Form::Rel) {
-                i.target = (pc as i64 + 2 + 2 * i.lit as i64) as u32 & 0x7F_FFFE;
+                i.target = (pc as i64 + 2 + 2 * i.literal as i64) as u32 & 0x7F_FFFE;
             }
             norm(&i.text(pc))
         });

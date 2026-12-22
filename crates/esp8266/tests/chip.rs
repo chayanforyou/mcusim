@@ -16,7 +16,7 @@ fn edges(events: &[PinEvent], pin: usize, drive: Drive) -> Vec<f64> {
     events
         .iter()
         .filter(|e| e.pin == pin && e.drive == drive)
-        .map(|e| e.t)
+        .map(|e| e.time)
         .collect()
 }
 
@@ -84,7 +84,7 @@ fn run(file: &str) {
         events
             .iter()
             .rev()
-            .find(|e| e.pin == 13 && e.t <= t)
+            .find(|e| e.pin == 13 && e.time <= t)
             .is_some_and(|e| e.drive == Drive::High)
     };
     let byte = sck.iter().fold(0u8, |b, &t| b << 1 | u8::from(mosi_at(t)));

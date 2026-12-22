@@ -21,7 +21,7 @@
 //! signal levels that do not depend on the supply; no torque, load or overshoot; the servo moves at constant speed.
 
 use super::{ChipDef, Io, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
 /// Angle output scale (V per degree).
 pub const VOLTS_PER_DEGREE: f64 = 0.01;
@@ -31,17 +31,17 @@ const SERVO_MIN_SUPPLY: f64 = 3.5;
 const FRAME: f64 = 2e-3;
 
 const SERVO: [Param; 5] = [
-    p(&["PMIN"], 544e-6),
-    p(&["PMAX"], 2400e-6),
-    p(&["RATE"], 600.0),
-    p(&["START"], 90.0),
-    p(&["VCC"], 5.0),
+    param(&["PMIN"], 544e-6),
+    param(&["PMAX"], 2400e-6),
+    param(&["RATE"], 600.0),
+    param(&["START"], 90.0),
+    param(&["VCC"], 5.0),
 ];
 
 const STEPPER: [Param; 3] = [
-    p(&["STEPS"], 4096.0),
-    p(&["MAXRATE"], 1000.0),
-    p(&["VCC"], 5.0),
+    param(&["STEPS"], 4096.0),
+    param(&["MAXRATE"], 1000.0),
+    param(&["VCC"], 5.0),
 ];
 
 fn timing(vcc: f64) -> Timing {
@@ -49,8 +49,8 @@ fn timing(vcc: f64) -> Timing {
         vcc,
         vil: 0.3 * vcc,
         vih: 0.6 * vcc,
-        tpd: 0.0,
-        tr: 1e-6,
+        delay: 0.0,
+        transition: 1e-6,
         rout: 1.0,
         rin: 1e6,
         rpull: 1e9,
@@ -75,7 +75,7 @@ pub fn servo(given: &ModelParams) -> Result<ChipDef, String> {
             rate,
             angle: start,
             target: start,
-            at: 0.0,
+            updated_at: 0.0,
             rose: None,
         }),
         timing: timing(vcc),
@@ -90,22 +90,22 @@ struct Servo {
     angle: f64,
     target: f64,
     /// Time `angle` was last updated.
-    at: f64,
+    updated_at: f64,
     rose: Option<f64>,
 }
 
 impl Servo {
     /// Move towards the target over the time since the last update.
     fn turn(&mut self, t: f64) {
-        let step = self.rate * (t - self.at).max(0.0);
+        let step = self.rate * (t - self.updated_at).max(0.0);
         self.angle += (self.target - self.angle).clamp(-step, step);
-        self.at = t;
+        self.updated_at = t;
     }
 }
 
 impl Logic for Servo {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         self.turn(t);
         if io.rose(0) {
             self.rose = Some(t);
@@ -191,10 +191,10 @@ impl Logic for Stepper {
             let d = (target - self.position.rem_euclid(8) + 3).rem_euclid(8) - 3;
             if (-2..=2).contains(&d)
                 && d != 0
-                && io.t - self.last >= self.min_gap * d.unsigned_abs() as f64
+                && io.time - self.last >= self.min_gap * d.unsigned_abs() as f64
             {
                 self.position += d;
-                self.last = io.t;
+                self.last = io.time;
             }
         }
         #[allow(clippy::cast_precision_loss)]
@@ -210,7 +210,7 @@ mod tests {
     fn eval(l: &mut dyn Logic, t: f64, inputs: &[bool], prev: &[bool]) -> f64 {
         let mut out = [0.0];
         let mut io = Io {
-            t,
+            time: t,
             inputs,
             prev,
             analog: &[],
@@ -219,6 +219,7 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         l.eval(&mut io);
         out[0] / VOLTS_PER_DEGREE

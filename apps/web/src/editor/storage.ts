@@ -17,7 +17,6 @@ import {
   type Schematic,
   type ScopeChannel,
   type ScopeSettings,
-  type SerialProbes,
   type SimSettings,
   type Wire,
 } from "./model";
@@ -25,7 +24,7 @@ import { dropInstruments, isLegacyKind, legacyInstrument, type LegacyInstrument 
 import { parseNote } from "./notes";
 import { fixPinouts } from "./pinoutFix";
 
-const DB = "mcusim";
+const DB_NAME = "mcusim";
 const STORE = "documents";
 const AUTOSAVE = "autosave";
 
@@ -65,7 +64,7 @@ const freshId = (v: unknown, seen: Set<string>): v is string =>
 export const GEOMETRY = 11;
 
 /** `s` as it is written to a file, the autosave or a share link. */
-export const withGeometry = (s: Schematic): Schematic => ({ ...s, geometry: GEOMETRY });
+export const withGeometry = (schematic: Schematic): Schematic => ({ ...schematic, geometry: GEOMETRY });
 
 /** Parse and validate a schematic from JSON text (or an already parsed value). */
 export function parseSchematic(input: string | unknown): Schematic {
@@ -97,8 +96,8 @@ export function parseSchematic(input: string | unknown): Schematic {
     const params = { ...(p.params ?? {}) };
     // A parameter added after the file was saved takes its default, or the
     // old behaviour's value where the default would change the part.
-    for (const d of PARTS[p.kind as PartKind].params)
-      params[d.key] ??= d.before?.find((b) => geometry < b.revision)?.value ?? d.default;
+    for (const param of PARTS[p.kind as PartKind].params)
+      params[param.key] ??= param.before?.find((b) => geometry < b.revision)?.value ?? param.default;
     for (const [k, value] of Object.entries(params)) {
       if (!isNum(value)) throw new Error(`${where}: parameter ${k} must be a number`);
     }
@@ -145,7 +144,6 @@ export function parseSchematic(input: string | unknown): Schematic {
   const sim = parseSim(v.sim);
   const probes = parseChannels(v.probes);
   const logic = parseRefs(v.logic);
-  const serial = parseSerial(v.serial);
   const scopeSettings = parseScopeSettings(v.scopeSettings);
   const logicSettings = parseLogicSettings(v.logicSettings);
   if (v.notes !== undefined && !Array.isArray(v.notes)) throw new Error("bad notes");
@@ -168,7 +166,6 @@ export function parseSchematic(input: string | unknown): Schematic {
       ...(sim ? { sim } : {}),
       ...(probes ? { probes } : {}),
       ...(logic ? { logic } : {}),
-      ...(serial ? { serial } : {}),
       ...(scopeSettings ? { scopeSettings } : {}),
       ...(logicSettings ? { logicSettings } : {}),
     },
@@ -185,12 +182,6 @@ function parseChannels(v: unknown): Schematic["probes"] {
     .filter((r) => r === null || isRef(r))
     .filter((r, k, all) => r === null || all.indexOf(r) === k);
   return refs.some(isRef) ? refs : undefined;
-}
-
-/** Serial probes; malformed ones are dropped (only a view). */
-function parseSerial(v: unknown): SerialProbes | undefined {
-  if (!isObj(v) || !isNum(v.baud) || v.baud <= 0 || !(isRef(v.rx) || isRef(v.tx))) return undefined;
-  return { baud: v.baud, ...(isRef(v.rx) ? { rx: v.rx } : {}), ...(isRef(v.tx) ? { tx: v.tx } : {}) };
 }
 
 /** Probe references (pins, net names, "i:<id>"); malformed entries are dropped (only a view). */
@@ -282,12 +273,14 @@ function parsePanels(v: unknown, ids: Set<string>): Schematic["panels"] {
  * Start a browser download of `s` as a `.mcusim` file. Typed as plain bytes, not JSON, so that no
  * browser adds `.json` to the name.
  */
-export function downloadSchematic(s: Schematic) {
-  const blob = new Blob([JSON.stringify(withGeometry(s), null, 2)], { type: "application/octet-stream" });
+export function downloadSchematic(schematic: Schematic) {
+  const blob = new Blob([JSON.stringify(withGeometry(schematic), null, 2)], {
+    type: "application/octet-stream",
+  });
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), {
     href: url,
-    download: saveName(s.name),
+    download: saveName(schematic.name),
   });
   a.click();
   URL.revokeObjectURL(url);
@@ -295,14 +288,17 @@ export function downloadSchematic(s: Schematic) {
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
+    const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function withStore<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
@@ -324,9 +320,9 @@ export interface KeyStore {
   put(key: string, value: unknown): Promise<void>;
 }
 
-const idb: KeyStore = {
-  get: (key) => tx("readonly", (s) => s.get(key)),
-  put: async (key, value) => void (await tx("readwrite", (s) => s.put(value, key))),
+const indexedDbStore: KeyStore = {
+  get: (key) => withStore("readonly", (s) => s.get(key)),
+  put: async (key, value) => void (await withStore("readwrite", (s) => s.put(value, key))),
 };
 
 export interface LoadedAutosave {
@@ -344,7 +340,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * Read the autosave. One that fails validation is copied to `AUTOSAVE_BACKUP` first; if that
  * copy, or the read itself, fails, autosave is turned off so the stored document is not lost.
  */
-export async function loadAutosave(store: KeyStore = idb): Promise<LoadedAutosave> {
+export async function loadAutosave(store: KeyStore = indexedDbStore): Promise<LoadedAutosave> {
   let raw: unknown;
   try {
     raw = await store.get(AUTOSAVE);
@@ -369,6 +365,6 @@ export async function loadAutosave(store: KeyStore = idb): Promise<LoadedAutosav
   }
 }
 
-export function saveAutosave(s: Schematic, store: KeyStore = idb): Promise<void> {
-  return store.put(AUTOSAVE, withGeometry(s));
+export function saveAutosave(schematic: Schematic, store: KeyStore = indexedDbStore): Promise<void> {
+  return store.put(AUTOSAVE, withGeometry(schematic));
 }

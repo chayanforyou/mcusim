@@ -82,6 +82,21 @@ describe("decoders", () => {
     expect(spiAnnotations({ ...ch, cs: chan(true, []) }, 0)).toHaveLength(0);
   });
 
+  it("SPI: a byte cut off by the chip select leaves nothing in the next one", () => {
+    const [sck, mosi, cs]: [number, boolean][][] = [[], [], [[0, false]]];
+    const send = (t: number, bits: number[]) =>
+      bits.forEach((bit, k) => {
+        mosi.push([t + k, bit === 1]);
+        sck.push([t + k + 0.3, true], [t + k + 0.7, false]);
+      });
+    send(1, [1, 1, 1]);
+    cs.push([5, true], [6, false]);
+    send(7, [0, 1, 0, 1, 1, 0, 1, 0]);
+    const channels = { sck: chan(false, sck), mosi: chan(false, mosi), cs: chan(true, cs) };
+    expect(spiAnnotations(channels, 0).map((x) => x.text)).toEqual([byteLabel(0x5a)]);
+    expect(spiAnnotations(channels, 0, true).map((x) => x.text)).toEqual([byteLabel(0x5a)]);
+  });
+
   it("SPI mode 2 (idle-high clock) samples on the falling edge", () => {
     const a = spiAnnotations(spi([0xa5], [0x3c], true), 2);
     expect(a.map((x) => x.text)).toEqual(["0xA5", "0x3C '<'"]);

@@ -76,14 +76,14 @@ struct Channel {
     duty: u32,
     conf1: u32,
     /// HPOINT and duty (with 4 fractional bits) in effect.
-    h: u64,
-    cur: u32,
+    hpoint_in_effect: u64,
+    duty_in_effect: u32,
     change: Change,
     /// A known level: (period, count, level); count `None` is before the
     /// period's first count.
     snap: (u64, Option<u64>, bool),
     /// The output signal.
-    sig: bool,
+    level: bool,
     next: u64,
 }
 
@@ -94,11 +94,11 @@ impl Channel {
             hpoint: 0,
             duty: 0,
             conf1: DUTY_INC,
-            h: 0,
-            cur: 0,
+            hpoint_in_effect: 0,
+            duty_in_effect: 0,
             change: Change::Idle,
             snap: (0, None, false),
-            sig: false,
+            level: false,
             next: u64::MAX,
         }
     }
@@ -109,11 +109,11 @@ struct Timer {
     /// Configuration as written, and in effect.
     written: u32,
     conf: u32,
-    /// Counting: period `n` began at sub-cycle `origin`. Stopped: the count
-    /// is `c` and `part` sub-cycles (of `tick` per count) into period `n`.
+    /// Counting: period `period_index` began at sub-cycle `origin`. Stopped: the count
+    /// is `count` and `part` sub-cycles (of `tick` per count) into it.
     origin: Option<i128>,
-    n: u64,
-    c: u64,
+    period_index: u64,
+    count: u64,
     part: u64,
     tick: u64,
     /// The last period whose start (the overflow into it) was handled.
@@ -123,7 +123,7 @@ struct Timer {
 /// The controller.
 #[derive(Debug, Clone)]
 pub(crate) struct Ledc {
-    ch: [Channel; N_CH],
+    channels: [Channel; N_CH],
     timers: [Timer; N_TIMER],
     int_raw: u32,
     int_ena: u32,
@@ -140,14 +140,14 @@ impl Ledc {
             written: RST,
             conf: RST,
             origin: None,
-            n: 0,
-            c: 0,
+            period_index: 0,
+            count: 0,
             part: 0,
             tick: 1,
             done: 0,
         };
         Self {
-            ch: std::array::from_fn(|_| Channel::new()),
+            channels: std::array::from_fn(|_| Channel::new()),
             timers: std::array::from_fn(|_| timer.clone()),
             int_raw: 0,
             int_ena: 0,
@@ -160,7 +160,7 @@ impl Ledc {
 
     /// Output signal `k` (0–7 high-speed, 8–15 low-speed channels).
     pub fn signal(&self, k: usize) -> bool {
-        self.ch[k].sig
+        self.channels[k].level
     }
 
     /// The interrupt line.
@@ -199,14 +199,14 @@ impl Ledc {
     fn pos(&self, t: usize, now: u64) -> (u64, u64, u64) {
         let tm = &self.timers[t];
         let Some(origin) = tm.origin else {
-            return (tm.n, tm.c, tm.part);
+            return (tm.period_index, tm.count, tm.part);
         };
         let tick = u128::from(tm.tick);
         let e = (i128::from(now) * i128::from(D) - origin).max(0) as u128;
         let period = tick * u128::from(self.counts(t));
         let r = e % period;
         (
-            tm.n + (e / period) as u64,
+            tm.period_index + (e / period) as u64,
             (r / tick) as u64,
             (r % tick) as u64,
         )
@@ -218,7 +218,7 @@ impl Ledc {
         let Some(origin) = tm.origin else {
             return u64::MAX;
         };
-        let counts = i128::from(k - tm.n) * i128::from(self.counts(t)) + i128::from(x);
+        let counts = i128::from(k - tm.period_index) * i128::from(self.counts(t)) + i128::from(x);
         let sub = (origin + counts * i128::from(tm.tick)).max(0);
         u64::try_from((sub + i128::from(D) - 1) / i128::from(D)).unwrap_or(u64::MAX)
     }
@@ -229,22 +229,28 @@ impl Ledc {
         (self.int_ena & !self.int_raw) >> t & 1 != 0
             || (0..N_CH).any(|i| {
                 self.timer_of(i) == t
-                    && matches!(self.ch[i].change, Change::Armed | Change::Fading { .. })
+                    && matches!(
+                        self.channels[i].change,
+                        Change::Armed | Change::Fading { .. }
+                    )
             })
     }
 
     // --- Channels ----------------------------------------------------
 
     fn timer_of(&self, i: usize) -> usize {
-        i / 8 * 4 + (self.ch[i].conf0 & 3) as usize
+        i / 8 * 4 + (self.channels[i].conf0 & 3) as usize
     }
 
     /// (high point, low point) of channel `i` in period `k`.
     fn points(&self, i: usize, k: u64) -> (u64, u64) {
-        let c = &self.ch[i];
-        let f = u64::from(c.cur & 15);
+        let c = &self.channels[i];
+        let f = u64::from(c.duty_in_effect & 15);
         let extra = (k + 1) * f / 16 - k * f / 16;
-        (c.h, c.h + u64::from(c.cur >> 4) + extra)
+        (
+            c.hpoint_in_effect,
+            c.hpoint_in_effect + u64::from(c.duty_in_effect >> 4) + extra,
+        )
     }
 
     /// The level after counts `from..=to` of period `k`, from `level`.
@@ -263,7 +269,7 @@ impl Ledc {
 
     /// Channel `i`'s counter-driven level at count `c` of period `q`.
     fn level(&self, i: usize, q: u64, c: u64) -> bool {
-        let (p, c0, s) = self.ch[i].snap;
+        let (p, c0, s) = self.channels[i].snap;
         let from = c0.map_or(0, |c0| c0 + 1);
         if q < p || q == p && c0.is_some_and(|c0| c < c0) {
             return s;
@@ -294,13 +300,13 @@ impl Ledc {
         let (q, c, _) = self.pos(t, now);
         let level = self.level(i, q, c);
         let n = self.counts(t);
-        let ch = &self.ch[i];
-        let low_point = ch.h + u64::from(ch.cur >> 4);
+        let ch = &self.channels[i];
+        let low_point = ch.hpoint_in_effect + u64::from(ch.duty_in_effect >> 4);
         // Steady: never set, or set and cleared at once, or never cleared.
         let steady = if level {
             low_point >= n
         } else {
-            ch.h >= n || ch.cur == 0
+            ch.hpoint_in_effect >= n || ch.duty_in_effect == 0
         };
         if steady {
             return u64::MAX;
@@ -322,17 +328,17 @@ impl Ledc {
         self.int_raw |= 1 << t;
         let n = self.counts(t);
         for i in 0..N_CH {
-            let change = self.ch[i].change;
+            let change = self.channels[i].change;
             if self.timer_of(i) != t || !matches!(change, Change::Armed | Change::Fading { .. }) {
                 continue;
             }
             let end = self.level(i, k - 1, n - 1);
-            let ch = &mut self.ch[i];
+            let ch = &mut self.channels[i];
             let cycle = (ch.conf1 >> 10 & 0x3ff).max(1);
             let next = match change {
                 Change::Armed => {
-                    ch.h = u64::from(ch.hpoint);
-                    ch.cur = ch.duty;
+                    ch.hpoint_in_effect = u64::from(ch.hpoint);
+                    ch.duty_in_effect = ch.duty;
                     Change::Fading {
                         left: ch.conf1 >> 20 & 0x3ff,
                         wait: cycle,
@@ -340,10 +346,10 @@ impl Ledc {
                 }
                 Change::Fading { left, wait: 1 } => {
                     let scale = (ch.conf1 & 0x3ff) << 4;
-                    ch.cur = if ch.conf1 & DUTY_INC != 0 {
-                        (ch.cur + scale).min(0x1ff_ffff)
+                    ch.duty_in_effect = if ch.conf1 & DUTY_INC != 0 {
+                        (ch.duty_in_effect + scale).min(0x1ff_ffff)
                     } else {
-                        ch.cur.saturating_sub(scale)
+                        ch.duty_in_effect.saturating_sub(scale)
                     };
                     Change::Fading {
                         left: left - 1,
@@ -384,20 +390,20 @@ impl Ledc {
         }
         let mut changed = false;
         for i in 0..N_CH {
-            let c0 = self.ch[i].conf0;
+            let c0 = self.channels[i].conf0;
             let sig = if c0 & 1 << 2 != 0 {
                 self.level_now(i, now)
             } else {
                 c0 & 1 << 3 != 0
             };
-            changed |= std::mem::replace(&mut self.ch[i].sig, sig) != sig;
+            changed |= std::mem::replace(&mut self.channels[i].level, sig) != sig;
         }
         changed
     }
 
     fn reschedule(&mut self, now: u64) {
         for i in 0..N_CH {
-            self.ch[i].next = if self.ch[i].conf0 & 1 << 2 != 0 {
+            self.channels[i].next = if self.channels[i].conf0 & 1 << 2 != 0 {
                 self.next_change(i, now)
             } else {
                 u64::MAX
@@ -407,7 +413,7 @@ impl Ledc {
             .filter(|&t| self.wants_overflow(t))
             .map(|t| self.cycle_of(t, self.timers[t].done + 1, 0));
         self.next = self
-            .ch
+            .channels
             .iter()
             .map(|c| c.next)
             .chain(overflows)
@@ -422,25 +428,25 @@ impl Ledc {
         for t in 0..N_TIMER {
             let (n, c, part) = self.pos(t, now);
             let tm = &mut self.timers[t];
-            (tm.n, tm.c, tm.part, tm.origin) = (n, c, part, None);
+            (tm.period_index, tm.count, tm.part, tm.origin) = (n, c, part, None);
         }
         f(self);
         for t in 0..N_TIMER {
             let (tick, counts) = (self.tick(t), self.counts(t));
             let tm = &mut self.timers[t];
             tm.part = (u128::from(tm.part) * u128::from(tick) / u128::from(tm.tick)) as u64;
-            tm.c %= counts;
+            tm.count %= counts;
             tm.tick = tick;
-            tm.done = tm.n;
+            tm.done = tm.period_index;
             if tm.conf & (PAUSE | RST) == 0 {
-                let off = tm.c * tick + tm.part;
+                let off = tm.count * tick + tm.part;
                 tm.origin = Some(i128::from(now) * i128::from(D) - i128::from(off));
             }
         }
         for (i, level) in levels.into_iter().enumerate() {
             let tm = &self.timers[self.timer_of(i)];
-            let at_start = tm.c == 0 && tm.part == 0;
-            self.ch[i].snap = (tm.n, (!at_start).then_some(tm.c), level);
+            let at_start = tm.count == 0 && tm.part == 0;
+            self.channels[i].snap = (tm.period_index, (!at_start).then_some(tm.count), level);
         }
     }
 
@@ -468,7 +474,7 @@ impl Ledc {
         let off = off as usize;
         match off {
             0..0x140 => {
-                let ch = &self.ch[off / 0x14];
+                let ch = &self.channels[off / 0x14];
                 match off % 0x14 / 4 {
                     0 => ch.conf0,
                     1 => ch.hpoint,
@@ -481,7 +487,7 @@ impl Ledc {
                                 DUTY_START
                             }
                     }
-                    _ => ch.cur,
+                    _ => ch.duty_in_effect,
                 }
             }
             0x140..0x180 => {
@@ -504,31 +510,34 @@ impl Ledc {
     /// Write a register; true if an output changed.
     pub fn write(&mut self, off: u32, v: u32, now: u64) -> bool {
         self.advance(now);
-        let before: [bool; N_CH] = std::array::from_fn(|i| self.ch[i].sig);
+        let before: [bool; N_CH] = std::array::from_fn(|i| self.channels[i].level);
         self.reconfigure(now, |s| s.store(off as usize, v));
         self.advance(now);
         self.reschedule(now);
-        (0..N_CH).any(|i| self.ch[i].sig != before[i])
+        (0..N_CH).any(|i| self.channels[i].level != before[i])
     }
 
-    fn store(&mut self, off: usize, v: u32) {
-        match off {
+    fn store(&mut self, offset: usize, value: u32) {
+        match offset {
             0..0x140 => {
-                let i = off / 0x14;
-                let ch = &mut self.ch[i];
-                match off % 0x14 / 4 {
+                let channel_index = offset / 0x14;
+                let channel = &mut self.channels[channel_index];
+                match offset % 0x14 / 4 {
                     0 => {
-                        ch.conf0 = v & !PARA_UP_CH;
-                        if i >= 8 && v & PARA_UP_CH != 0 && ch.change == Change::Requested {
-                            ch.change = Change::Armed;
+                        channel.conf0 = value & !PARA_UP_CH;
+                        if channel_index >= 8
+                            && value & PARA_UP_CH != 0
+                            && channel.change == Change::Requested
+                        {
+                            channel.change = Change::Armed;
                         }
                     }
-                    1 => ch.hpoint = v & 0xf_ffff,
-                    2 => ch.duty = v & 0x1ff_ffff,
+                    1 => channel.hpoint = value & 0xf_ffff,
+                    2 => channel.duty = value & 0x1ff_ffff,
                     3 => {
-                        ch.conf1 = v & !DUTY_START;
-                        if v & DUTY_START != 0 && ch.change == Change::Idle {
-                            ch.change = if i < 8 {
+                        channel.conf1 = value & !DUTY_START;
+                        if value & DUTY_START != 0 && channel.change == Change::Idle {
+                            channel.change = if channel_index < 8 {
                                 Change::Armed
                             } else {
                                 Change::Requested
@@ -538,22 +547,22 @@ impl Ledc {
                     _ => {}
                 }
             }
-            0x140..0x180 if off % 8 == 0 => {
-                let t = (off - 0x140) / 8;
-                let tm = &mut self.timers[t];
-                tm.written = v & !PARA_UP_TIMER;
-                tm.conf = if t < 4 || v & PARA_UP_TIMER != 0 {
-                    tm.written
+            0x140..0x180 if offset % 8 == 0 => {
+                let timer_index = (offset - 0x140) / 8;
+                let timer = &mut self.timers[timer_index];
+                timer.written = value & !PARA_UP_TIMER;
+                timer.conf = if timer_index < 4 || value & PARA_UP_TIMER != 0 {
+                    timer.written
                 } else {
-                    tm.conf & !(PAUSE | RST) | v & (PAUSE | RST)
+                    timer.conf & !(PAUSE | RST) | value & (PAUSE | RST)
                 };
-                if v & RST != 0 {
-                    (tm.n, tm.c, tm.part) = (tm.n + 1, 0, 0);
+                if value & RST != 0 {
+                    (timer.period_index, timer.count, timer.part) = (timer.period_index + 1, 0, 0);
                 }
             }
-            0x188 => self.int_ena = v & 0xff_ffff,
-            0x18c => self.int_raw &= !v,
-            0x190 => self.conf = v & 1,
+            0x188 => self.int_ena = value & 0xff_ffff,
+            0x18c => self.int_raw &= !value,
+            0x190 => self.conf = value & 1,
             _ => {}
         }
     }

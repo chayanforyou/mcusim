@@ -5,9 +5,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PwmState {
     /// Start cycle of a period (PTMR = 0, counting up).
-    pub t0: u64,
+    pub period_start: u64,
     /// Period length in Tcy.
-    pub p: u64,
+    pub period: u64,
     /// PTPER in effect.
     pub ptper: u16,
     /// PDC1..3 in effect.

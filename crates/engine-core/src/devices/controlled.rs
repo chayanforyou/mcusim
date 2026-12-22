@@ -1,6 +1,6 @@
 //! Linear controlled sources (SPICE E, F, G, H) and mutual inductance (K).
 
-use crate::device::{Ctx, Device, Node, Resolver, Slots, Stamper};
+use crate::device::{Ctx, Device, Memory, Node, Resolver, Slots, Stamper};
 
 /// What a controlled source reads.
 #[derive(Debug, Clone)]
@@ -23,15 +23,15 @@ impl Control {
     }
 
     /// Add `gain × control` to `A[row]`.
-    fn stamp(&self, s: &mut Stamper<'_>, row: Option<usize>, gain: f64) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, row: Option<usize>, gain: f64) {
         match *self {
             Self::Voltage(p, n) => {
-                s.add(row, p.0, gain);
-                s.add(row, n.0, -gain);
+                stamper.add(row, p.0, gain);
+                stamper.add(row, n.0, -gain);
             }
             Self::Current { branch, .. } => {
-                let k = s.branch(branch.expect("resolved before stamping"));
-                s.add(row, Some(k), gain);
+                let k = stamper.branch(branch.expect("resolved before stamping"));
+                stamper.add(row, Some(k), gain);
             }
         }
     }
@@ -87,18 +87,38 @@ impl Device for Controlled {
         self.control.resolve(r)
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, _ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        match self.control {
+            Control::Voltage(..) => Memory::None,
+            // Coupled to wherever that current flows (not traced).
+            Control::Current { .. } => Memory::Lasting,
+        }
+    }
+
+    fn coupled_nodes(&self) -> Vec<Node> {
+        match self.control {
+            Control::Voltage(p, n) => vec![self.pos, self.neg, p, n],
+            Control::Current { .. } => self.terminals(),
+        }
+    }
+
+    fn is_light_load(&self) -> bool {
+        // Of what controls it. A load on what it drives is not one on that.
+        matches!(self.control, Control::Voltage(..))
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, _ctx: &mut Ctx<'_>, at: Slots) {
         match self.output {
             Output::Voltage => {
                 // V(pos) - V(neg) - gain × control = 0
-                let k = Some(s.branch_kcl(self.pos, self.neg, at.branch));
-                s.add(k, self.pos.0, 1.0);
-                s.add(k, self.neg.0, -1.0);
-                self.control.stamp(s, k, -self.gain);
+                let k = Some(stamper.branch_kcl(self.pos, self.neg, at.branch));
+                stamper.add(k, self.pos.0, 1.0);
+                stamper.add(k, self.neg.0, -1.0);
+                self.control.stamp(stamper, k, -self.gain);
             }
             Output::Current => {
-                self.control.stamp(s, self.pos.0, self.gain);
-                self.control.stamp(s, self.neg.0, -self.gain);
+                self.control.stamp(stamper, self.pos.0, self.gain);
+                self.control.stamp(stamper, self.neg.0, -self.gain);
             }
         }
     }
@@ -118,7 +138,7 @@ pub struct Mutual {
     /// The two inductors' ids.
     pub inductors: [String; 2],
     /// Mutual inductance in henries.
-    pub m: f64,
+    pub mutual: f64,
     /// Branch slots of the two inductors, set by `resolve`.
     pub branches: Option<[usize; 2]>,
     /// Flux state slots of the two inductors, set by `resolve`.
@@ -144,16 +164,16 @@ impl Device for Mutual {
         Ok(())
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let [b1, b2] = self.branches.expect("resolved before stamping");
         let [f1, f2] = self.fluxes.expect("resolved before stamping");
-        let (k1, k2) = (s.branch(b1), s.branch(b2));
+        let (k1, k2) = (stamper.branch(b1), stamper.branch(b2));
         // Row of inductor `row` (own flux in `flux`), flux driven by the current of `col`.
         for (row, col, slot, flux) in [(k1, k2, at.state, f1), (k2, k1, at.state + 2, f2)] {
-            let i = ctx.x[col];
-            let (a0, v) = ctx.ddt_into(slot, self.m * i, flux);
-            s.add(Some(row), Some(col), -a0 * self.m);
-            s.add_rhs(Some(row), v - a0 * self.m * i);
+            let i = ctx.iterate[col];
+            let (a0, v) = ctx.derivative_into(slot, self.mutual * i, flux);
+            stamper.add(Some(row), Some(col), -a0 * self.mutual);
+            stamper.add_rhs(Some(row), v - a0 * self.mutual * i);
         }
     }
 }

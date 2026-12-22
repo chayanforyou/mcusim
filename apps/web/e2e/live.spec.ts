@@ -74,6 +74,19 @@ test("runs in real time with probes, scope measurements, pause and current flow"
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
 });
 
+test("pausing at the highest speed stops the run at once", async ({ page }) => {
+  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Simulation speed" }).click();
+  await page.getByRole("menuitemradio", { name: "Max", exact: true }).click();
+  const before = await simSeconds(page);
+  await expect.poll(() => simSeconds(page)).toBeGreaterThan(before + 1);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForTimeout(300); // a chunk already in flight may still land
+  const held = await simTime(page);
+  await page.waitForTimeout(400);
+  expect(await simTime(page)).toBe(held);
+});
+
 test("Step on a stopped circuit starts it, takes one tick and waits", async ({ page }) => {
   await page.getByRole("button", { name: "Step" }).click();
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
@@ -95,12 +108,11 @@ async function simSeconds(page: Page) {
   return m ? parseFloat(m[1]) * { µs: 1e-6, ms: 1e-3, s: 1 }[m[2] as "µs" | "ms" | "s"] : NaN;
 }
 
-test("restarts from zero when the circuit changes during a run", async ({ page }) => {
+test("restarts from zero when a simulation setting changes during a run", async ({ page }) => {
   await page.getByRole("button", { name: "Run" }).click();
   await expect.poll(() => simSeconds(page)).toBeGreaterThan(0.1);
-  await page.locator('[data-part="R1"]').click();
-  const field = page.getByLabel("Resistance");
-  await field.fill("2k");
+  const field = page.getByLabel("Max step");
+  await field.fill("20u");
   const before = await simSeconds(page);
   await field.press("Enter");
   // The restarted run counts up from zero again (how far it got by the first
@@ -166,25 +178,24 @@ test("probes stay on their wire through edits and a reload", async ({ page }) =>
   await page.locator('[data-part="R1"]').click();
   await page.keyboard.press("Shift+P");
   await clickWire(page, "w3");
-  await page.keyboard.press("u");
-  await clickWire(page, "w3");
   await page.keyboard.press("Escape");
-  await expect(page.locator("[data-probe-marker]")).toHaveCount(4);
+  await expect(page.locator("[data-probe-marker]")).toHaveCount(3);
 
   // R1 goes with its current trace; the voltage probe stays on the source's wire.
   await page.locator('[data-part="R1"]').click();
   await page.keyboard.press("Delete");
-  await expect(page.locator("[data-probe-marker]")).toHaveCount(3);
+  await expect(page.locator("[data-probe-marker]")).toHaveCount(2);
   await expect(page.locator('[data-probe-marker="scope"]')).toHaveCount(1);
 
   await page.waitForTimeout(800); // the autosave
   await page.reload();
   await expect(page.locator('[data-probe-marker="scope"]')).toHaveCount(1);
   await expect(page.locator('[data-probe-marker="logic"]')).toHaveCount(1);
-  await expect(page.locator('[data-probe-marker="serial"]')).toHaveCount(1);
 });
 
-test("an edit leaves a paused run paused, and stopping takes the current dots away", async ({ page }) => {
+test("a changed setting leaves a paused run paused, and stopping takes the current dots away", async ({
+  page,
+}) => {
   const dots = page.locator('[data-testid="current-flow"] line');
   await page.getByRole("button", { name: "Run" }).click();
   await expect(dots.first()).toBeAttached();
@@ -195,8 +206,8 @@ test("an edit leaves a paused run paused, and stopping takes the current dots aw
   await page.getByRole("button", { name: "Run" }).click();
   await expect(page.getByTestId("sim-time")).toHaveText(/^[\d.]+ \S*s$/);
   await page.getByRole("button", { name: "Pause" }).click();
-  await page.locator('[data-part="R1"]').click();
-  await page.keyboard.press("Delete");
+  await page.getByLabel("Max step").fill("20u");
+  await page.getByLabel("Max step").press("Enter");
   await page.waitForTimeout(500);
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
   const held = await simTime(page);

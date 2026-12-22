@@ -28,9 +28,9 @@ function subscribe(cb: () => void) {
 /** Floating windows of the dock's own tabs, remembered in this browser. */
 export function useDockWindows() {
   const windows = useSyncExternalStore(subscribe, read, () => EMPTY);
-  const setWindow = useCallback((tab: string, l: PanelLayout) => {
+  const setWindow = useCallback((tab: string, layout: PanelLayout) => {
     try {
-      localStorage.setItem(DOCK_WINDOWS_KEY, JSON.stringify({ ...read(), [tab]: l }));
+      localStorage.setItem(DOCK_WINDOWS_KEY, JSON.stringify({ ...read(), [tab]: layout }));
     } catch {
       return;
     }

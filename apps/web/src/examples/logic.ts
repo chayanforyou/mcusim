@@ -6,7 +6,7 @@
 import type { Pt } from "@/editor/geometry";
 import type { Example } from "./types";
 import { Sketch } from "./build";
-import { exampleOf, fan, lamp, resistorRows } from "./kit";
+import { exampleOf, wirePairs, lamp, resistorRows } from "./kit";
 
 const base = exampleOf("Logic");
 /** An example (see `exampleOf`) with its caption lines. */
@@ -29,18 +29,19 @@ interface Input {
  * [120, top]. Each input's name is a flag on its wire at x = 280: the caller carries the wire on
  * from [240, y] past it.
  */
-function switchInputs(s: Sketch, ins: Input[], ys: number[], top?: number): Sketch {
-  s.add("V1", "dcVoltage", [60, ys[0] + 40], { params: { volts: 5 } }).ground("V1.2");
+function switchInputs(sketch: Sketch, ins: Input[], ys: number[], top?: number): Sketch {
+  sketch.add("V1", "dcVoltage", [60, ys[0] + 40], { params: { volts: 5 } }).ground("V1.2");
   ins.forEach(({ net, button, closed }, k) => {
     const [sw, r, y] = [`S${k + 1}`, `R${k + 1}`, ys[k]];
-    s.add(sw, button ? "pushButton" : "switch", [160, y], button ? {} : { params: { closed: closed ?? 0 } })
+    sketch
+      .add(sw, button ? "pushButton" : "switch", [160, y], button ? {} : { params: { closed: closed ?? 0 } })
       .add(r, "resistor", [240, y + 60], { rot: 1, params: { ohms: 10e3 } })
       .wire(`${sw}.2`, [240, y], `${r}.1`)
       .ground(`${r}.2`)
       .label([300, y], net, 3);
   });
   const bus = ins.map((_, k) => `S${k + 1}.1`);
-  return top === undefined ? s.wire("V1.1", ...bus) : s.wire("V1.1", [60, top], [120, top], ...bus);
+  return top === undefined ? sketch.wire("V1.1", ...bus) : sketch.wire("V1.1", [60, top], [120, top], ...bus);
 }
 
 /** Rows 140 apart from y = 140, one per input. */
@@ -57,32 +58,32 @@ function oneGate(type: string, description: string, keywords: string, caption: s
     ["gates", type, "truth-table"],
     `${type} gate boolean truth table switch led ${keywords}`,
     description,
-    (s) => {
+    (sketch) => {
       if (type === "not") {
-        switchInputs(s, [{ net: "A" }], [140])
+        switchInputs(sketch, [{ net: "A" }], [140])
           .add("U1", "gate", [440, 140], { model: type })
           .wire([240, 140], "U1.A")
           .logic("A", "Y");
       } else {
-        switchInputs(s, [{ net: "A" }, { net: "B" }], rows(2))
+        switchInputs(sketch, [{ net: "A" }, { net: "B" }], rows(2))
           .add("U1", "gate", [440, 200], { model: type })
           .wire([240, 140], [360, 140], [360, 180], "U1.A")
           .wire([240, 280], [360, 280], [360, 220], "U1.B")
           .logic("A", "B", "Y");
       }
-      return lamp(s, 1, "U1.Y", "Red", { net: "Y" });
+      return lamp(sketch, 1, "U1.Y", "Red", { net: "Y" });
     },
   );
 }
 
 /** Gate `id` with its output named `net` and driving lamp `n` (from `to`, default 40 right of Y). */
-function gateLamp(s: Sketch, id: string, n: number, net: string, color?: string, to?: Pt) {
-  return lamp(s, n, `${id}.Y`, color, { net, ...(to ? { to } : {}) });
+function gateLamp(sketch: Sketch, id: string, n: number, net: string, color?: string, to?: Pt) {
+  return lamp(sketch, n, `${id}.Y`, color, { net, ...(to ? { to } : {}) });
 }
 
 /** The two-input gate `id` of `type` at `at`, unwired. */
-const addGate = (s: Sketch, id: string, type: string, at: Pt, inputs = 2) =>
-  s.add(id, "gate", at, { model: type, ...(inputs > 2 ? { params: { inputs } } : {}) });
+const addGate = (sketch: Sketch, id: string, type: string, at: Pt, inputs = 2) =>
+  sketch.add(id, "gate", at, { model: type, ...(inputs > 2 ? { params: { inputs } } : {}) });
 
 const LEVEL_LEDS = ["Red", "Green", "Yellow", "Blue"];
 
@@ -151,15 +152,15 @@ export const LOGIC: Example[] = [
       "Flip S1 and S2 to walk through the truth table.",
     ],
     build: () => {
-      const s = switchInputs(
+      const sketch = switchInputs(
         new Sketch("logic-gates.mcusim"),
         [{ net: "A", closed: 1 }, { net: "B" }],
         rows(2),
       );
-      gateWithLed(s, 1, "and", 140, "Red");
-      gateWithLed(s, 2, "or", 260, "Green");
-      gateWithLed(s, 3, "xor", 380, "Yellow");
-      return s
+      gateWithLed(sketch, 1, "and", 140, "Red");
+      gateWithLed(sketch, 2, "or", 260, "Green");
+      gateWithLed(sketch, 3, "xor", 380, "Yellow");
+      return sketch
         .wire([240, 140], [340, 140], [340, 120], "U1.A")
         .wire([340, 140], [340, 240], "U2.A")
         .wire([340, 240], [340, 360], "U3.A")
@@ -184,8 +185,8 @@ export const LOGIC: Example[] = [
     ["tri-state", "bus", "enable"],
     "tristate tri-state three state buffer bus enable high impedance 74hc125 output enable",
     "Buffers U1 and U2 both connect to one bus line, but only the enabled one drives it: SEL (S3) high lets A (S1) through, SEL low lets B (S2) through. The other output floats, so the two never fight.",
-    (s) => {
-      switchInputs(s, [{ net: "A" }, { net: "B" }, { net: "SEL" }], rows(3))
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A" }, { net: "B" }, { net: "SEL" }], rows(3))
         .add("U1", "tristate", [480, 140], { model: "high", flip: true })
         .add("U2", "tristate", [480, 280], { model: "low" })
         .wire([240, 140], "U1.A")
@@ -196,7 +197,7 @@ export const LOGIC: Example[] = [
         .wire("U1.Y", [600, 140], [600, 280], "U2.Y")
         .label([600, 140], "BUS", 3)
         .logic("A", "B", "SEL", "BUS");
-      return lamp(s, 1, [600, 200], "Yellow");
+      return lamp(sketch, 1, [600, 200], "Yellow");
     },
     "S3 picks whether S1 or S2 drives the bus",
   ),
@@ -208,17 +209,17 @@ export const LOGIC: Example[] = [
     ["adder", "binary", "arithmetic"],
     "half adder binary addition sum carry xor and arithmetic",
     "Adds two one-bit numbers A and B: XOR gives the sum bit, AND the carry. Close both switches and 1 + 1 shows as sum 0, carry 1 (binary 10).",
-    (s) => {
-      switchInputs(s, [{ net: "A" }, { net: "B" }], rows(2));
-      addGate(s, "U1", "xor", [480, 160]);
-      addGate(s, "U2", "and", [480, 320])
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A" }, { net: "B" }], rows(2));
+      addGate(sketch, "U1", "xor", [480, 160]);
+      addGate(sketch, "U2", "and", [480, 320])
         .wire([240, 140], "U1.A")
         .wire([320, 140], [320, 300], "U2.A")
         .wire([240, 280], [360, 280], [360, 180], "U1.B")
         .wire([360, 280], [360, 340], "U2.B")
         .logic("A", "B", "SUM", "CARRY");
-      gateLamp(s, "U1", 1, "SUM", "Green");
-      return gateLamp(s, "U2", 2, "CARRY", "Red");
+      gateLamp(sketch, "U1", 1, "SUM", "Green");
+      return gateLamp(sketch, "U2", 2, "CARRY", "Red");
     },
   ),
   example(
@@ -232,13 +233,13 @@ export const LOGIC: Example[] = [
     ["adder", "carry", "arithmetic"],
     "full adder binary addition sum carry in out ripple xor and or arithmetic",
     "Adds A, B and a carry in from the stage before. Two XORs make the sum; the carry out is high when A and B are both 1, or when one of them and the carry in are. Chain these to add numbers of any width.",
-    (s) => {
-      switchInputs(s, [{ net: "A" }, { net: "B" }, { net: "CIN" }], rows(3));
-      addGate(s, "U1", "xor", [480, 160]);
-      addGate(s, "U3", "and", [480, 320]);
-      addGate(s, "U2", "xor", [680, 180]);
-      addGate(s, "U4", "and", [680, 400]);
-      addGate(s, "U5", "or", [880, 360])
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A" }, { net: "B" }, { net: "CIN" }], rows(3));
+      addGate(sketch, "U1", "xor", [480, 160]);
+      addGate(sketch, "U3", "and", [480, 320]);
+      addGate(sketch, "U2", "xor", [680, 180]);
+      addGate(sketch, "U4", "and", [680, 400]);
+      addGate(sketch, "U5", "or", [880, 360])
         .wire([240, 140], "U1.A")
         .wire([320, 140], [320, 300], "U3.A")
         .wire([240, 280], [360, 280], [360, 180], "U1.B")
@@ -250,8 +251,8 @@ export const LOGIC: Example[] = [
         .wire("U3.Y", [780, 320], [780, 340], "U5.A")
         .wire("U4.Y", [780, 400], [780, 380], "U5.B")
         .logic("A", "B", "CIN", "SUM", "COUT");
-      gateLamp(s, "U2", 1, "SUM", "Green", [960, 180]);
-      return gateLamp(s, "U5", 2, "COUT", "Red", [960, 360]);
+      gateLamp(sketch, "U2", 1, "SUM", "Green", [960, 180]);
+      return gateLamp(sketch, "U5", 2, "COUT", "Red", [960, 360]);
     },
   ),
   example(
@@ -265,13 +266,13 @@ export const LOGIC: Example[] = [
     ["nand", "universal", "gates"],
     "nand universal gate not and or de morgan build",
     "Five NAND gates and nothing else: one with its inputs tied is a NOT, a NAND followed by that NOT is an AND, and a NAND of the two inverted inputs is an OR (De Morgan). Compare the three LEDs with the truth tables.",
-    (s) => {
-      switchInputs(s, [{ net: "A" }, { net: "B" }], [140, 300]);
-      addGate(s, "U1", "nand", [480, 140]);
-      addGate(s, "U2", "nand", [480, 300]);
-      addGate(s, "U3", "nand", [480, 460]);
-      addGate(s, "U4", "nand", [680, 220]);
-      addGate(s, "U5", "nand", [680, 460])
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A" }, { net: "B" }], [140, 300]);
+      addGate(sketch, "U1", "nand", [480, 140]);
+      addGate(sketch, "U2", "nand", [480, 300]);
+      addGate(sketch, "U3", "nand", [480, 460]);
+      addGate(sketch, "U4", "nand", [680, 220]);
+      addGate(sketch, "U5", "nand", [680, 460])
         .wire("U1.A", [400, 120], [400, 160], "U1.B")
         .wire([240, 140], [400, 140])
         .wire("U2.A", [400, 280], [400, 320], "U2.B")
@@ -284,9 +285,9 @@ export const LOGIC: Example[] = [
         .wire("U3.Y", [600, 460])
         .label([560, 140], "NA", 3)
         .logic("A", "B", "NA", "AND", "OR");
-      lamp(s, 1, [600, 140], "Yellow", { to: [760, 140] });
-      gateLamp(s, "U4", 2, "OR", "Green", [760, 220]);
-      return gateLamp(s, "U5", 3, "AND", "Red", [760, 460]);
+      lamp(sketch, 1, [600, 140], "Yellow", { to: [760, 140] });
+      gateLamp(sketch, "U4", 2, "OR", "Green", [760, 220]);
+      return gateLamp(sketch, "U5", 3, "AND", "Red", [760, 460]);
     },
   ),
   example(
@@ -300,12 +301,13 @@ export const LOGIC: Example[] = [
     ["74hc00", "nand", "xor"],
     "xor exclusive or 74hc00 quad nand chip four gates build",
     "The four NANDs of a single 74HC00 wired as an XOR: gate 1 makes N = A NAND B, gates 2 and 3 combine N with each input, and gate 4 joins them. The LED lights when A and B differ.",
-    (s) => {
-      switchInputs(s, [{ net: "A" }, { net: "B" }], [140, 300]).add("U1", "chip", [600, 260], {
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A" }, { net: "B" }], [140, 300]).add("U1", "chip", [600, 260], {
         model: "74HC00",
       });
       // A reaches 1A and 2A, B reaches 1B and 3B; the gates' own nets go by name.
-      s.wire([240, 140], [460, 140], [460, 200], "U1.1A")
+      sketch
+        .wire([240, 140], [460, 140], [460, 200], "U1.1A")
         .wire([460, 200], [460, 240], "U1.2A")
         .wire([240, 300], "U1.3B")
         .wire([440, 300], [440, 220], "U1.1B")
@@ -315,7 +317,7 @@ export const LOGIC: Example[] = [
         )
         .label([700, 300], "Y", 1)
         .logic("A", "B", "N", "Y");
-      return lamp(s, 1, "U1.4Y", "Yellow");
+      return lamp(sketch, 1, "U1.4Y", "Yellow");
     },
   ),
   example(
@@ -326,11 +328,11 @@ export const LOGIC: Example[] = [
     ["compare", "xnor", "equal"],
     "equality comparator compare two bit numbers xnor and equal match",
     "Compares the two-bit numbers A1 A0 and B1 B0: each XNOR is high when its pair of bits match, and the AND lights the LED only when both pairs do.",
-    (s) => {
-      switchInputs(s, [{ net: "A0" }, { net: "A1" }, { net: "B0" }, { net: "B1" }], rows(4));
-      addGate(s, "U1", "xnor", [520, 160]);
-      addGate(s, "U2", "xnor", [520, 300]);
-      addGate(s, "U3", "and", [680, 240])
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A0" }, { net: "A1" }, { net: "B0" }, { net: "B1" }], rows(4));
+      addGate(sketch, "U1", "xnor", [520, 160]);
+      addGate(sketch, "U2", "xnor", [520, 300]);
+      addGate(sketch, "U3", "and", [680, 240])
         .wire([240, 140], "U1.A")
         .wire([240, 280], "U2.A")
         .wire([240, 420], [440, 420], [440, 180], "U1.B")
@@ -338,7 +340,7 @@ export const LOGIC: Example[] = [
         .wire("U1.Y", [600, 160], [600, 220], "U3.A")
         .wire("U2.Y", [600, 300], [600, 260], "U3.B")
         .logic("A0", "A1", "B0", "B1", "EQ");
-      return gateLamp(s, "U3", 1, "EQ", "Green");
+      return gateLamp(sketch, "U3", 1, "EQ", "Green");
     },
   ),
   example(
@@ -352,13 +354,14 @@ export const LOGIC: Example[] = [
     ["decoder", "address", "one-hot"],
     "decoder 2 to 4 line address select one hot demultiplexer not and",
     "The two-bit number on A1 A0 lights exactly one of four LEDs. Two inverters supply the complements, and each AND gate watches for one code.",
-    (s) => {
-      switchInputs(s, [{ net: "A0" }, { net: "A1" }], [140, 300]);
-      addGate(s, "U1", "not", [400, 200]);
-      addGate(s, "U2", "not", [400, 360]);
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A0" }, { net: "A1" }], [140, 300]);
+      addGate(sketch, "U1", "not", [400, 200]);
+      addGate(sketch, "U2", "not", [400, 360]);
       // Vertical buses, left to right: ~A0, A0, ~A1, A1.
       const [na0, a0, na1, a1] = [520, 560, 600, 640];
-      s.wire([240, 140], [a0, 140])
+      sketch
+        .wire([240, 140], [a0, 140])
         .wire([320, 140], [320, 200], "U1.A")
         .wire("U1.Y", [na0, 200])
         .wire([240, 300], [a1, 300])
@@ -374,21 +377,21 @@ export const LOGIC: Example[] = [
       const ends: Record<number, number[]> = {};
       terms.forEach((xs, k) => {
         const u = `U${k + 3}`;
-        addGate(s, u, "and", [800, 180 + 120 * k]);
+        addGate(sketch, u, "and", [800, 180 + 120 * k]);
         xs.forEach((x, j) => {
-          const [, y] = s.pin(`${u}.${"AB"[j]}`);
-          s.wire([x, y], `${u}.${"AB"[j]}`);
+          const [, y] = sketch.pin(`${u}.${"AB"[j]}`);
+          sketch.wire([x, y], `${u}.${"AB"[j]}`);
           (ends[x] ??= []).push(y);
         });
-        gateLamp(s, u, k + 1, `Y${k}`, LEVEL_LEDS[k]);
+        gateLamp(sketch, u, k + 1, `Y${k}`, LEVEL_LEDS[k]);
       });
       // Each bus runs from its source down (or up) past its last tap.
       const from: Record<number, number> = { [a0]: 140, [na0]: 200, [a1]: 300, [na1]: 360 };
       for (const [x, ys] of Object.entries(ends)) {
         const all = [...ys, from[+x]].sort((p, q) => p - q);
-        s.wire(...all.map((y): Pt => [+x, y]));
+        sketch.wire(...all.map((y): Pt => [+x, y]));
       }
-      return s.logic("A0", "A1", "Y0", "Y1", "Y2", "Y3");
+      return sketch.logic("A0", "A1", "Y0", "Y1", "Y2", "Y3");
     },
   ),
   example(
@@ -402,20 +405,21 @@ export const LOGIC: Example[] = [
     ["74hc138", "decoder", "active-low"],
     "74hc138 3 to 8 decoder demultiplexer address chip select active low enable",
     "A0 to A2 pick one of eight outputs, which goes low and lights its LED (the LEDs hang from vcc, so they show active-low outputs). Close S4 to pull the enables high and every output goes dark.",
-    (s) => {
-      switchInputs(s, [{ net: "A0" }, { net: "A1" }, { net: "A2" }, { net: "OFF" }], rows(4), 60).add(
+    (sketch) => {
+      switchInputs(sketch, [{ net: "A0" }, { net: "A1" }, { net: "A2" }, { net: "OFF" }], rows(4), 60).add(
         "U1",
         "chip",
         [600, 400],
         { model: "74HC138" },
       );
-      fan(
-        s,
+      wirePairs(
+        sketch,
         rows(4).map((y): Pt => [240, y]),
-        ["U1.A0", "U1.A1", "U1.A2", "U1.~E1"].map((p) => s.pin(p)),
+        ["U1.A0", "U1.A1", "U1.A2", "U1.~E1"].map((p) => sketch.pin(p)),
       );
       // ~E2 joins ~E1 (S4); E3 is tied high from the foot of the supply bus.
-      s.wire([500, 440], "U1.~E2")
+      sketch
+        .wire([500, 440], "U1.~E2")
         .wire("S4.1", [120, 700], [520, 700], [520, 460], "U1.E3")
         .logic("A0", "A1", "A2", "OFF");
       // One column per output from the rail down, ~Y0 nearest, so the leads do not cross.
@@ -423,13 +427,14 @@ export const LOGIC: Example[] = [
       for (let k = 0; k < 8; k++) {
         const x = 720 + 80 * k;
         rail.push([x, 60]);
-        s.add(`R${k + 11}`, "resistor", [x, 140], { rot: 1, params: { ohms: 470 } })
+        sketch
+          .add(`R${k + 11}`, "resistor", [x, 140], { rot: 1, params: { ohms: 470 } })
           .add(`D${k + 1}`, "led", [x, 260], { rot: 1, model: "Red" })
           .wire([x, 60], `R${k + 11}.1`)
           .wire(`R${k + 11}.2`, `D${k + 1}.anode`)
-          .wire(`U1.~Y${k}`, [x, s.pin(`U1.~Y${k}`)[1]], `D${k + 1}.cathode`);
+          .wire(`U1.~Y${k}`, [x, sketch.pin(`U1.~Y${k}`)[1]], `D${k + 1}.cathode`);
       }
-      return s.wire([120, 60], ...rail);
+      return sketch.wire([120, 60], ...rail);
     },
   ),
   example(
@@ -443,28 +448,28 @@ export const LOGIC: Example[] = [
     ["multiplexer", "select", "data"],
     "multiplexer mux 4 to 1 data selector select lines and or not",
     "The select switches S6 and S5 (SEL1 SEL0) choose which of the data inputs D0 to D3 (S1 to S4) reaches the LED. Set a select code, then flip the data switches: only the chosen one changes the output.",
-    (s) => {
+    (sketch) => {
       const nets = ["D0", "D1", "D2", "D3", "SEL0", "SEL1"];
       switchInputs(
-        s,
+        sketch,
         nets.map((net) => ({ net })),
         rows(6),
       );
       // The inverters' outputs reach the ANDs by name, so no select wire crosses a data wire.
-      addGate(s, "U1", "not", [440, 700]).wire([240, 700], "U1.A").label("U1.Y", "N0");
-      addGate(s, "U2", "not", [440, 840]).wire([240, 840], "U2.A").label("U2.Y", "N1");
+      addGate(sketch, "U1", "not", [440, 700]).wire([240, 700], "U1.A").label("U1.Y", "N0");
+      addGate(sketch, "U2", "not", [440, 840]).wire([240, 840], "U2.A").label("U2.Y", "N1");
       ["N1 N0", "N1 SEL0", "SEL1 N0", "SEL1 SEL0"].forEach((term, k) => {
         const u = `U${k + 3}`;
-        addGate(s, u, "and", [640, 160 + 140 * k], 3).wire([240, 140 + 140 * k], `${u}.A`);
-        s.bus([`${u}.B`, `${u}.C`], term.split(" "));
+        addGate(sketch, u, "and", [640, 160 + 140 * k], 3).wire([240, 140 + 140 * k], `${u}.A`);
+        sketch.bus([`${u}.B`, `${u}.C`], term.split(" "));
       });
-      addGate(s, "U7", "or", [860, 370], 4);
-      fan(
-        s,
-        [3, 4, 5, 6].map((k) => s.pin(`U${k}.Y`)),
-        ["A", "B", "C", "D"].map((p) => s.pin(`U7.${p}`)),
+      addGate(sketch, "U7", "or", [860, 370], 4);
+      wirePairs(
+        sketch,
+        [3, 4, 5, 6].map((k) => sketch.pin(`U${k}.Y`)),
+        ["A", "B", "C", "D"].map((p) => sketch.pin(`U7.${p}`)),
       );
-      return gateLamp(s, "U7", 1, "Y", "Green").logic(...nets, "Y");
+      return gateLamp(sketch, "U7", 1, "Y", "Green").logic(...nets, "Y");
     },
     "S5 and S6 pick an input; S1 to S4 set the data",
   ),
@@ -479,11 +484,11 @@ export const LOGIC: Example[] = [
     ["encoder", "binary", "or"],
     "encoder 4 to 2 binary code or gates valid input keypad",
     "Close one of S1 to S4 and the LEDs Y1 Y0 show its number in binary. D0 alone gives code 00, so a third LED says whether any input is on at all.",
-    (s) => {
-      switchInputs(s, [{ net: "D0" }, { net: "D1" }, { net: "D2" }, { net: "D3" }], rows(4));
-      addGate(s, "U1", "or", [680, 180]);
-      addGate(s, "U2", "or", [680, 320]);
-      addGate(s, "U3", "or", [680, 480], 4);
+    (sketch) => {
+      switchInputs(sketch, [{ net: "D0" }, { net: "D1" }, { net: "D2" }, { net: "D3" }], rows(4));
+      addGate(sketch, "U1", "or", [680, 180]);
+      addGate(sketch, "U2", "or", [680, 320]);
+      addGate(sketch, "U3", "or", [680, 480], 4);
       // One vertical bus per input, D0 leftmost; each gate input taps one.
       const bus = [400, 440, 480, 520];
       const taps: [string, number][] = [
@@ -498,17 +503,17 @@ export const LOGIC: Example[] = [
       ];
       const ends: number[][] = bus.map((_, k) => [140 + 140 * k]);
       for (const [pin, k] of taps) {
-        const [, y] = s.pin(pin);
-        s.wire([bus[k], y], pin);
+        const [, y] = sketch.pin(pin);
+        sketch.wire([bus[k], y], pin);
         ends[k].push(y);
       }
       bus.forEach((x, k) => {
-        s.wire([240, 140 + 140 * k], [x, 140 + 140 * k]);
-        s.wire(...[...ends[k]].sort((p, q) => p - q).map((y): Pt => [x, y]));
+        sketch.wire([240, 140 + 140 * k], [x, 140 + 140 * k]);
+        sketch.wire(...[...ends[k]].sort((p, q) => p - q).map((y): Pt => [x, y]));
       });
-      gateLamp(s, "U1", 1, "Y0", "Red");
-      gateLamp(s, "U2", 2, "Y1", "Red");
-      return gateLamp(s, "U3", 3, "V", "Green").logic("D0", "D1", "D2", "D3", "Y0", "Y1", "V");
+      gateLamp(sketch, "U1", 1, "Y0", "Red");
+      gateLamp(sketch, "U2", 2, "Y1", "Red");
+      return gateLamp(sketch, "U3", 3, "V", "Green").logic("D0", "D1", "D2", "D3", "Y0", "Y1", "V");
     },
   ),
   example(
@@ -522,24 +527,25 @@ export const LOGIC: Example[] = [
     ["7-segment", "bcd", "cd4511"],
     "seven segment display bcd decoder driver cd4511 binary digit common cathode",
     "Set a binary number with S1 (1), S2 (2), S3 (4) and S4 (8); the CD4511 lights the segments for that digit. Codes 10 to 15 blank the display.",
-    (s) => {
-      switchInputs(s, [{ net: "B0" }, { net: "B1" }, { net: "B2" }, { net: "B3" }], rows(4))
+    (sketch) => {
+      switchInputs(sketch, [{ net: "B0" }, { net: "B1" }, { net: "B2" }, { net: "B3" }], rows(4))
         .add("U1", "chip", [560, 560], { model: "CD4511" })
         .add("DS1", "sevenSeg", [920, 580], { model: "Red" });
-      fan(
-        s,
+      wirePairs(
+        sketch,
         rows(4).map((y): Pt => [240, y]),
-        ["U1.A", "U1.B", "U1.C", "U1.D"].map((p) => s.pin(p)),
+        ["U1.A", "U1.B", "U1.C", "U1.D"].map((p) => sketch.pin(p)),
       );
       // ~LT and ~BI are tied high from the foot of the supply bus; LE low lets the code through.
-      s.wire("S4.1", [120, 700], [400, 700], [400, 600], "U1.~BI")
+      sketch
+        .wire("S4.1", [120, 700], [400, 700], [400, 600], "U1.~BI")
         .wire([400, 600], [400, 580], "U1.~LT")
         .ground("U1.LE")
         .ground("DS1.common")
         .logic("B0", "B1", "B2", "B3");
       const segs = [..."abcdefg"];
       return resistorRows(
-        s,
+        sketch,
         segs.map((_, k) => `R${k + 11}`),
         470,
         segs.map((seg) => `U1.${seg}`),
@@ -551,8 +557,9 @@ export const LOGIC: Example[] = [
 ];
 
 /** Gate `U<n>` of `type` at `y`, lighting an LED through 330 Ω. */
-function gateWithLed(s: Sketch, n: number, type: string, y: number, color: string) {
-  s.add(`U${n}`, "gate", [480, y], { model: type })
+function gateWithLed(sketch: Sketch, n: number, type: string, y: number, color: string) {
+  sketch
+    .add(`U${n}`, "gate", [480, y], { model: type })
     .add(`R${n + 2}`, "resistor", [600, y], { params: { ohms: 330 } })
     .add(`D${n}`, "led", [720, y], { model: color })
     .wire(`U${n}.Y`, `R${n + 2}.1`)

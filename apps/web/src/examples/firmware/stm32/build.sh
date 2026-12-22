@@ -11,9 +11,10 @@ cd "$(dirname "$0")"
 out="${OUT:-$PWD}"
 LLD=${RUST_LLD:-$(find "$(rustc --print sysroot)" -name rust-lld -type f | head -1)}
 [ -n "$LLD" ] || { echo "rust-lld not found: use rustup's rustc, or set RUST_LLD" >&2; exit 1; }
+# The Cortex-M3 code runs on the Cortex-M4F of the Nucleo (toggle.c) as it is.
 CFLAGS="--target=thumbv7m-none-eabi -mcpu=cortex-m3 -mthumb -mfloat-abi=soft -Os -ffreestanding -fno-builtin -Wall -Wextra"
 tmp=$(mktemp -d)
-for src in blink.c dimmer.c; do
+for src in blink.c dimmer.c toggle.c; do
     n=${src%.c}
     clang $CFLAGS -c "$src" -o "$tmp/$n.o"
     clang $CFLAGS -c start.c -o "$tmp/start.o"

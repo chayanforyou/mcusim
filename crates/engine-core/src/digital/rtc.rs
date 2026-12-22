@@ -27,9 +27,13 @@
 //! while an alarm interrupt is enabled.
 
 use super::{ChipDef, Io, IoDrive, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 
-const PARAMS: [Param; 3] = [p(&["START"], 1.7e9), p(&["TEMP"], 25.0), p(&["VCC"], 5.0)];
+const PARAMS: [Param; 3] = [
+    param(&["START"], 1.7e9),
+    param(&["TEMP"], 25.0),
+    param(&["VCC"], 5.0),
+];
 
 /// Lowest VCC (V) for I2C, of the DS1307 (1.25 × V_BAT, typical, with the
 /// module's 3 V cell) and the DS3231.
@@ -64,8 +68,8 @@ pub fn build(ds3231: bool, given: &ModelParams) -> Result<ChipDef, String> {
             vcc,
             vil: 0.3 * vcc,
             vih: 0.7 * vcc,
-            tpd: 300e-9,
-            tr: 20e-9,
+            delay: 300e-9,
+            transition: 20e-9,
             rout: 30.0,
             rin: 1e9,
             rpull: 1e9,
@@ -205,20 +209,20 @@ fn regs_from(secs: i64, twelve: bool, ds3231: bool) -> [u8; 7] {
     let (h, mi, sec) = (s / 3600, s / 60 % 60, s % 60);
     let hours = if twelve {
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-        0x40 | u8::from(h >= 12) << 5 | bcd(h12)
+        0x40 | u8::from(h >= 12) << 5 | to_bcd(h12)
     } else {
-        bcd(h)
+        to_bcd(h)
     };
     let century = if ds3231 && y >= 2100 { 0x80 } else { 0 };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     [
-        bcd(sec),
-        bcd(mi),
+        to_bcd(sec),
+        to_bcd(mi),
         hours,
         0,
-        bcd(d),
-        century | bcd(mo),
-        bcd(y.rem_euclid(100) as u32),
+        to_bcd(d),
+        century | to_bcd(mo),
+        to_bcd(y.rem_euclid(100) as u32),
     ]
 }
 
@@ -235,7 +239,7 @@ fn regs_at(start: f64, ds3231: bool) -> [u8; 7] {
     r
 }
 
-const fn bcd(v: u32) -> u8 {
+const fn to_bcd(v: u32) -> u8 {
     (((v / 10) << 4) | (v % 10)) as u8
 }
 
@@ -405,7 +409,7 @@ impl Rtc {
             let last = sec + (now.min(next - 1) - e) as u32;
             let a1_second = a1s & 0x80 != 0 || {
                 let s = from_bcd(a1s & 0x7F);
-                bcd(s) == a1s & 0x7F && (sec..=last).contains(&s)
+                to_bcd(s) == a1s & 0x7F && (sec..=last).contains(&s)
             };
             if a1_second && alarm_matches(&self.regs[0x08..0x0B], &[1, 2, 3], &r) {
                 self.regs[0x0F] |= 0x01;
@@ -419,7 +423,7 @@ impl Rtc {
     }
 
     /// Drive of SQW (INT/SQW) at `t`, and when it next changes by itself.
-    fn sqw(&mut self, t: f64) -> (bool, Option<f64>) {
+    fn square_wave(&mut self, t: f64) -> (bool, Option<f64>) {
         if let Some(period) = self.sqw_period() {
             let (high, next) = self.wave(period, t);
             return (high, Some(next));
@@ -435,7 +439,7 @@ impl Rtc {
     }
 
     fn i2c(&mut self, io: &Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         let (scl, sda) = (io.inputs[SCL], io.inputs[SDA]);
         if scl && !io.rose(SCL) && io.inputs[SDA] != io.prev[SDA] {
             if !sda {
@@ -527,7 +531,7 @@ impl Rtc {
 
 impl Logic for Rtc {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = io.t;
+        let t = io.time;
         // Alarm flags first, so a status read or clear sees them up to date.
         if self.ds3231 {
             self.check_alarms(t);
@@ -538,7 +542,7 @@ impl Logic for Rtc {
         if was == Bus::MasterAck && self.bus == Bus::Read {
             self.byte = self.read_reg();
         }
-        let (sqw, mut wake) = self.sqw(t);
+        let (sqw, mut wake) = self.square_wave(t);
         let mut drives = vec![(IO_SDA, !self.sda_low), (IO_SQW, sqw)];
         if self.ds3231 {
             let on = self.use_32k && self.regs[0x0F] & 0x08 != 0 && !self.halted;
@@ -618,7 +622,7 @@ mod tests {
     fn forecast_at(r: &mut Rtc, t: f64) -> Vec<crate::digital::IoChange> {
         let levels = [true; 3];
         let mut io = Io {
-            t,
+            time: t,
             inputs: &levels,
             prev: &levels,
             analog: &[0.0; 2],
@@ -627,6 +631,7 @@ mod tests {
             switches: &mut [],
             wake: None,
             forecast: None,
+            bursts: None,
         };
         r.eval(&mut io);
         io.forecast.map(|f| f.1).unwrap_or_default()
@@ -696,7 +701,7 @@ mod tests {
     fn ds3231_alarm_flags_are_set_when_polled_late() {
         let mut r = ds3231_at_noon();
         // Interrupts off (INTCN set, A1IE = A2IE = 0): no wake each second.
-        assert_eq!(r.sqw(0.0).1, None);
+        assert_eq!(r.square_wave(0.0).1, None);
         // Alarm 1 at seconds 05; alarm 2 at minute 01 (A2M3, A2M4 set).
         r.regs[0x07..0x0B].copy_from_slice(&[0x05, 0x80, 0x80, 0x80]);
         r.regs[0x0B..0x0E].copy_from_slice(&[0x01, 0x80, 0x80]);

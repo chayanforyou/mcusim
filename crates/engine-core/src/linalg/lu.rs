@@ -1,12 +1,17 @@
 //! Sparse LU factorisation (left-looking, Gilbert–Peierls).
 //!
-//! For each column (in the fill-reducing order `q`) we solve a sparse lower
+//! For each column (in the fill-reducing `column_order`) we solve a sparse lower
 //! triangular system with the columns of `L` computed so far. The nonzero
 //! pattern of the result is found by a depth-first search in the graph of `L`,
 //! so the work is proportional to the floating-point operations, not to `n`.
 //! A pivot is then chosen among the not-yet-pivoted rows: the "diagonal" row
-//! `q[k]` is kept if it is within `PIVOT_THRESHOLD` of the largest candidate
+//! `column_order[k]` is kept if it is within `PIVOT_THRESHOLD` of the largest candidate
 //! (this preserves the ordering's sparsity), otherwise the largest one wins.
+//!
+//! The next matrix of the same pattern (the next Newton iteration) keeps the
+//! pattern of the factors and the pivots, and only its numbers are computed
+//! anew, without the search. Should one of those pivots have become too small
+//! beside its column (`PIVOT_THRESHOLD`), the matrix is factored from scratch.
 
 use std::fmt;
 
@@ -45,6 +50,39 @@ impl fmt::Display for LuError {
 
 impl std::error::Error for LuError {}
 
+/// One triangular factor, column by column. Entries that happen to be zero
+/// are kept, so that the pattern holds for every matrix of the same pattern.
+#[derive(Debug, Clone, Default)]
+struct Factor {
+    /// Column `k` is `entries[ends[k - 1]..ends[k]]`.
+    ends: Vec<usize>,
+    entries: Vec<(usize, f64)>,
+}
+
+impl Factor {
+    fn clear(&mut self) {
+        self.ends.clear();
+        self.entries.clear();
+    }
+
+    /// End the column whose entries were pushed last.
+    fn close_column(&mut self) {
+        self.ends.push(self.entries.len());
+    }
+
+    fn range(&self, column: usize) -> std::ops::Range<usize> {
+        let start = match column {
+            0 => 0,
+            _ => self.ends[column - 1],
+        };
+        start..self.ends[column]
+    }
+
+    fn column(&self, column: usize) -> &[(usize, f64)] {
+        &self.entries[self.range(column)]
+    }
+}
+
 /// Reusable sparse LU solver. Call [`SparseLu::factor`] then [`SparseLu::solve`].
 /// The column ordering is recomputed only when the sparsity pattern changes,
 /// factoring the same matrix again is free, and all storage is reused from
@@ -53,15 +91,16 @@ impl std::error::Error for LuError {}
 pub struct SparseLu {
     /// The matrix last factored successfully (`None` after a failure).
     factored: Option<CscMatrix>,
-    q: Vec<usize>,
-    /// `pinv[row] = k` once `row` is the k-th pivot.
-    pinv: Vec<usize>,
-    /// `prow[k]` = original row of the k-th pivot.
-    prow: Vec<usize>,
+    column_order: Vec<usize>,
+    /// `step_of_row[row] = k` once `row` is the k-th pivot.
+    step_of_row: Vec<usize>,
+    /// `pivot_row[k]` = original row of the k-th pivot.
+    pivot_row: Vec<usize>,
     /// Strictly lower part of `L` by column; row indices are original rows.
-    l: Vec<Vec<(usize, f64)>>,
-    /// Strictly upper part of `U` by column; row indices are pivot steps.
-    u: Vec<Vec<(usize, f64)>>,
+    lower: Factor,
+    /// Strictly upper part of `U` by column; row indices are pivot steps, in
+    /// the order in which they are eliminated.
+    upper: Factor,
     diag: Vec<f64>,
     work: Work,
 }
@@ -70,7 +109,7 @@ pub struct SparseLu {
 #[derive(Debug, Clone, Default)]
 struct Work {
     /// Dense work vector, indexed by original row.
-    x: Vec<f64>,
+    column: Vec<f64>,
     /// Row is in the current pattern.
     seen: Vec<bool>,
     pattern: Vec<usize>,
@@ -80,8 +119,8 @@ struct Work {
     visited: Vec<usize>,
     stack: Vec<(usize, usize)>,
     /// Forward-substitution vectors of the solve.
-    y: Vec<f64>,
-    z: Vec<f64>,
+    forward: Vec<f64>,
+    backward: Vec<f64>,
 }
 
 /// Reset `v` to `n` copies of `value`, keeping its allocation.
@@ -100,123 +139,163 @@ impl SparseLu {
 
     /// Factor `a`. On error the previous factorisation is discarded.
     pub fn factor(&mut self, a: &CscMatrix) -> Result<(), LuError> {
-        let n = a.size();
         // NaN fails every comparison in the pivot search, so it would look singular.
-        if let Some(col) = (0..n).find(|&c| a.col(c).any(|(_, v)| !v.is_finite())) {
+        if a.values().iter().any(|v| !v.is_finite()) {
             self.factored = None;
+            let finite = |col: &usize| a.col(*col).all(|(_, v)| v.is_finite());
+            let col = (0..a.size()).find(|col| !finite(col)).unwrap_or(0);
             return Err(LuError::NonFinite { col });
         }
-        match &mut self.factored {
+        let mut work = std::mem::take(&mut self.work);
+        let result = match &mut self.factored {
             // The same matrix as last time (a linear circuit at an unchanged
             // step; ±0 entries factor alike): the factors are still valid.
-            Some(p) if p == a => return Ok(()),
-            Some(p) if p.same_pattern(a) => p.values_mut().copy_from_slice(a.values()),
-            _ => {
-                self.q = minimum_degree(a);
-                self.factored = Some(a.clone());
+            Some(p) if p.values() == a.values() && p.same_pattern(a) => Ok(()),
+            Some(p) if p.same_pattern(a) => {
+                p.values_mut().copy_from_slice(a.values());
+                if self.refactor(a, &mut work) {
+                    Ok(())
+                } else {
+                    self.eliminate(a, &mut work)
+                }
             }
-        }
-        reset(&mut self.pinv, n, UNSET);
-        reset(&mut self.prow, n, UNSET);
-        reset(&mut self.diag, n, 0.0);
-        for f in [&mut self.l, &mut self.u] {
-            f.truncate(n);
-            f.iter_mut().for_each(Vec::clear);
-            f.resize_with(n, Vec::new);
-        }
-        let mut w = std::mem::take(&mut self.work);
-        let result = self.eliminate(a, &mut w);
-        self.work = w;
+            _ => {
+                self.column_order = minimum_degree(a);
+                self.factored = Some(a.clone());
+                self.eliminate(a, &mut work)
+            }
+        };
+        self.work = work;
         result
     }
 
-    /// The numeric factorisation of `a` in the order `q`.
-    fn eliminate(&mut self, a: &CscMatrix, w: &mut Work) -> Result<(), LuError> {
-        let n = a.size();
-        reset(&mut w.x, n, 0.0);
-        reset(&mut w.seen, n, false);
-        reset(&mut w.visited, n, UNSET);
+    /// The numbers of `a`'s factors in the pattern and with the pivots of the
+    /// previous ones; false if a pivot no longer serves.
+    fn refactor(&mut self, a: &CscMatrix, work: &mut Work) -> bool {
+        let x = &mut work.column;
+        reset(x, a.size(), 0.0);
+        for step in 0..a.size() {
+            let mut scale = 0.0_f64;
+            for (row, value) in a.col(self.column_order[step]) {
+                x[row] = value;
+                scale = scale.max(value.abs());
+            }
+            for entry in self.upper.range(step) {
+                let eliminated = self.upper.entries[entry].0;
+                let pivot_value = std::mem::take(&mut x[self.pivot_row[eliminated]]);
+                self.upper.entries[entry].1 = pivot_value;
+                if pivot_value != 0.0 {
+                    for &(row, factor) in self.lower.column(eliminated) {
+                        x[row] -= factor * pivot_value;
+                    }
+                }
+            }
+            let pivot = std::mem::take(&mut x[self.pivot_row[step]]);
+            let mut largest = 0.0_f64;
+            let column = self.lower.range(step);
+            for entry in &mut self.lower.entries[column] {
+                let value = std::mem::take(&mut x[entry.0]);
+                largest = largest.max(value.abs());
+                entry.1 = value / pivot;
+            }
+            let least = SINGULAR_EPS * scale.max(f64::MIN_POSITIVE);
+            if pivot.abs() <= least || pivot.abs() < PIVOT_THRESHOLD * largest {
+                return false;
+            }
+            self.diag[step] = pivot;
+        }
+        true
+    }
+
+    /// The numeric factorisation of `a` in `column_order`.
+    fn eliminate(&mut self, a: &CscMatrix, work: &mut Work) -> Result<(), LuError> {
+        let size = a.size();
+        reset(&mut self.step_of_row, size, UNSET);
+        reset(&mut self.pivot_row, size, UNSET);
+        reset(&mut self.diag, size, 0.0);
+        self.lower.clear();
+        self.upper.clear();
+        reset(&mut work.column, size, 0.0);
+        reset(&mut work.seen, size, false);
+        reset(&mut work.visited, size, UNSET);
         let Work {
-            x,
+            column: x,
             seen,
             pattern,
             topo,
             visited,
             stack,
             ..
-        } = w;
+        } = work;
 
-        for k in 0..n {
-            let col = self.q[k];
+        for step in 0..size {
+            let col = self.column_order[step];
             pattern.clear();
             topo.clear();
             let mut scale = 0.0_f64;
-            for (r, v) in a.col(col) {
-                x[r] = v;
-                scale = scale.max(v.abs());
-                if !seen[r] {
-                    seen[r] = true;
-                    pattern.push(r);
+            for (row, value) in a.col(col) {
+                x[row] = value;
+                scale = scale.max(value.abs());
+                if !seen[row] {
+                    seen[row] = true;
+                    pattern.push(row);
                 }
             }
 
             // Reach: pivot steps whose L columns update x, in topological order.
             for i in 0..pattern.len() {
-                let j = self.pinv[pattern[i]];
-                if j != UNSET && visited[j] != k {
-                    self.dfs(j, k, visited, stack, topo);
+                let j = self.step_of_row[pattern[i]];
+                if j != UNSET && visited[j] != step {
+                    self.dfs(j, step, visited, stack, topo);
                 }
             }
 
             // Sparse forward substitution x := L⁻¹ x over the reach.
             for &j in topo.iter().rev() {
-                let xj = x[self.prow[j]];
-                if xj == 0.0 {
-                    continue;
-                }
-                for &(i, lij) in &self.l[j] {
+                let pivot_value = x[self.pivot_row[j]];
+                self.upper.entries.push((j, pivot_value));
+                for &(i, factor) in self.lower.column(j) {
                     if !seen[i] {
                         seen[i] = true;
                         pattern.push(i);
                     }
-                    x[i] -= lij * xj;
+                    x[i] -= factor * pivot_value;
                 }
             }
 
             // Pivot choice among unpivoted rows.
             let mut best = UNSET;
             let mut best_abs = 0.0;
-            for &r in pattern.iter() {
-                if self.pinv[r] == UNSET && x[r].abs() > best_abs {
-                    best = r;
-                    best_abs = x[r].abs();
+            for &row in pattern.iter() {
+                if self.step_of_row[row] == UNSET && x[row].abs() > best_abs {
+                    best = row;
+                    best_abs = x[row].abs();
                 }
             }
-            if self.pinv[col] == UNSET && seen[col] && x[col].abs() >= PIVOT_THRESHOLD * best_abs {
+            if self.step_of_row[col] == UNSET
+                && seen[col]
+                && x[col].abs() >= PIVOT_THRESHOLD * best_abs
+            {
                 best = col;
             }
             if best == UNSET || x[best].abs() <= SINGULAR_EPS * scale.max(f64::MIN_POSITIVE) {
                 self.factored = None;
-                return Err(LuError::Singular { step: k, col });
+                return Err(LuError::Singular { step, col });
             }
             let pivot = x[best];
-            self.pinv[best] = k;
-            self.prow[k] = best;
-            self.diag[k] = pivot;
+            self.step_of_row[best] = step;
+            self.pivot_row[step] = best;
+            self.diag[step] = pivot;
 
-            for &r in pattern.iter() {
-                let v = x[r];
-                let j = self.pinv[r];
-                if r != best && v != 0.0 {
-                    if j == UNSET {
-                        self.l[k].push((r, v / pivot));
-                    } else {
-                        self.u[k].push((j, v));
-                    }
+            for &row in pattern.iter() {
+                if self.step_of_row[row] == UNSET {
+                    self.lower.entries.push((row, x[row] / pivot));
                 }
-                x[r] = 0.0;
-                seen[r] = false;
+                x[row] = 0.0;
+                seen[row] = false;
             }
+            self.lower.close_column();
+            self.upper.close_column();
         }
         Ok(())
     }
@@ -225,31 +304,32 @@ impl SparseLu {
     fn dfs(
         &self,
         start: usize,
-        k: usize,
+        step: usize,
         visited: &mut [usize],
         stack: &mut Vec<(usize, usize)>,
         topo: &mut Vec<usize>,
     ) {
-        visited[start] = k;
+        visited[start] = step;
         stack.push((start, 0));
-        while let Some((j, next)) = stack.last_mut() {
-            let j = *j;
-            let child = self.l[j][*next..]
+        while let Some((pivot_step, next)) = stack.last_mut() {
+            let pivot_step = *pivot_step;
+            let column = self.lower.column(pivot_step);
+            let child = column[*next..]
                 .iter()
                 .position(|&(r, _)| {
-                    let s = self.pinv[r];
-                    s != UNSET && visited[s] != k
+                    let s = self.step_of_row[r];
+                    s != UNSET && visited[s] != step
                 })
                 .map(|p| p + *next);
             match child {
                 Some(p) => {
                     *next = p + 1;
-                    let s = self.pinv[self.l[j][p].0];
-                    visited[s] = k;
+                    let s = self.step_of_row[column[p].0];
+                    visited[s] = step;
                     stack.push((s, 0));
                 }
                 None => {
-                    topo.push(j);
+                    topo.push(pivot_step);
                     stack.pop();
                 }
             }
@@ -265,45 +345,53 @@ impl SparseLu {
 
     /// Like [`Self::solve`], into `x`, without allocating once warmed up.
     pub fn solve_into(&mut self, b: &[f64], x: &mut Vec<f64>) {
-        let Work { y, z, .. } = &mut self.work;
+        let Work {
+            forward: y,
+            backward: z,
+            ..
+        } = &mut self.work;
         let (mut y, mut z) = (std::mem::take(y), std::mem::take(z));
         self.substitute(b, &mut y, &mut z, x);
-        (self.work.y, self.work.z) = (y, z);
+        (self.work.forward, self.work.backward) = (y, z);
     }
 
-    fn substitute(&self, b: &[f64], y: &mut Vec<f64>, z: &mut Vec<f64>, x: &mut Vec<f64>) {
-        let n = self.diag.len();
-        assert_eq!(b.len(), n, "rhs length must match matrix size");
-        y.clear();
-        y.extend_from_slice(b);
-        reset(z, n, 0.0);
-        for k in 0..n {
-            let zk = y[self.prow[k]];
-            z[k] = zk;
-            if zk != 0.0 {
-                for &(i, l) in &self.l[k] {
-                    y[i] -= l * zk;
+    fn substitute(
+        &self,
+        b: &[f64],
+        forward: &mut Vec<f64>,
+        backward: &mut Vec<f64>,
+        x: &mut Vec<f64>,
+    ) {
+        let size = self.diag.len();
+        assert_eq!(b.len(), size, "rhs length must match matrix size");
+        forward.clear();
+        forward.extend_from_slice(b);
+        reset(backward, size, 0.0);
+        for step in 0..size {
+            let solved = forward[self.pivot_row[step]];
+            backward[step] = solved;
+            if solved != 0.0 {
+                for &(i, l) in self.lower.column(step) {
+                    forward[i] -= l * solved;
                 }
             }
         }
-        for k in (0..n).rev() {
-            let wk = z[k] / self.diag[k];
-            z[k] = wk;
-            for &(j, u) in &self.u[k] {
-                z[j] -= u * wk;
+        for step in (0..size).rev() {
+            let solved_back = backward[step] / self.diag[step];
+            backward[step] = solved_back;
+            for &(j, u) in self.upper.column(step) {
+                backward[j] -= u * solved_back;
             }
         }
-        reset(x, n, 0.0);
-        for k in 0..n {
-            x[self.q[k]] = z[k];
+        reset(x, size, 0.0);
+        for step in 0..size {
+            x[self.column_order[step]] = backward[step];
         }
     }
 
     /// Number of stored nonzeros in `L + U` (fill diagnostics).
     pub fn nnz(&self) -> usize {
-        self.diag.len()
-            + self.l.iter().map(Vec::len).sum::<usize>()
-            + self.u.iter().map(Vec::len).sum::<usize>()
+        self.diag.len() + self.lower.entries.len() + self.upper.entries.len()
     }
 }
 
@@ -430,5 +518,43 @@ mod tests {
         let mut lu = SparseLu::new();
         lu.factor(&t.to_csc()).unwrap();
         assert_eq!(lu.nnz(), 3 * n - 2);
+    }
+    /// The factors of a matrix met with the pattern and pivots of an earlier
+    /// one solve as well as fresh ones, also when a pivot has to change.
+    #[test]
+    fn refactoring_solves_like_a_fresh_factorisation() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let n = 30;
+        // A fixed pattern: the diagonal and some entries, a few of them zero at times.
+        let cells: Vec<(usize, usize)> = (0..n)
+            .map(|i| (i, i))
+            .chain((0..90).map(|_| {
+                let mut index = || (rng.next() * n as f64) as usize;
+                (index(), index())
+            }))
+            .collect();
+        let mut reused = SparseLu::new();
+        for round in 0..200 {
+            let mut t = Triplets::new(n);
+            for (k, &(r, c)) in cells.iter().enumerate() {
+                let value = match (rng.next(), k < n) {
+                    (u, false) if u < 0.2 => 0.0,
+                    // At times a diagonal too small to be the pivot.
+                    (u, true) if u < 0.05 => 1e-9,
+                    (u, _) => (u - 0.5) * 10f64.powf(6.0 * rng.next() - 3.0),
+                };
+                t.add(r, c, value);
+            }
+            let a = t.to_csc();
+            let b: Vec<f64> = (0..n).map(|_| rng.next()).collect();
+            let mut fresh = SparseLu::new();
+            let (was, is) = (fresh.factor(&a), reused.factor(&a));
+            assert_eq!(was.is_ok(), is.is_ok(), "round {round}");
+            if is.is_ok() {
+                let (x, y) = (fresh.solve(&b), reused.solve(&b));
+                let worst = residual(&a, &x, &b).max(1e-12);
+                assert!(residual(&a, &y, &b) < 1e4 * worst, "round {round}");
+            }
+        }
     }
 }

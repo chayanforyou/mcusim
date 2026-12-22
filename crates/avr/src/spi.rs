@@ -4,7 +4,7 @@
 //! SCK periods from the SPDR write. The slave follows SCK edges on its pins
 //! while SS (PB2) is low.
 
-use crate::mcu::{pin, Outs};
+use crate::mcu::{pin, Burst, Outs};
 use crate::regs::*;
 
 const SS: u8 = pin(0, 2);
@@ -18,8 +18,8 @@ const WCOL: u8 = 0x40;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Spi {
     /// Byte being shifted out and the one being shifted in.
-    out: u8,
-    inp: u8,
+    shift_out: u8,
+    shift_in: u8,
     /// SCK edges done in this byte (0–16) and the cycle of the next (master).
     edges: u8,
     next: u64,
@@ -30,6 +30,10 @@ pub(crate) struct Spi {
     rx: u8,
     /// SPSR was read with SPIF set: the next SPDR access clears SPIF.
     seen: bool,
+    /// Bytes may go as bursts, the byte under way does, and the ones sent.
+    pub link: bool,
+    quiet: bool,
+    pub bursts: Vec<Burst>,
 }
 
 fn enabled(d: &[u8]) -> bool {
@@ -41,6 +45,14 @@ fn master(d: &[u8]) -> bool {
 }
 
 impl Spi {
+    /// A device reset; who listens on the pins stays.
+    pub fn reset(&mut self) {
+        *self = Self {
+            link: self.link,
+            ..Self::default()
+        };
+    }
+
     fn cpol(d: &[u8]) -> bool {
         d[SPCR] & 0x08 != 0
     }
@@ -63,6 +75,11 @@ impl Spi {
     /// A master transfer is running.
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// SCK is being clocked edge by edge.
+    pub fn clocking(&self) -> bool {
+        self.busy && !self.quiet
     }
 
     /// The level SPI wants on pin `p` (`Some(None)` forces an input).
@@ -88,7 +105,7 @@ impl Spi {
     }
 
     fn finish(&mut self, d: &mut [u8]) {
-        self.rx = self.inp;
+        self.rx = self.shift_in;
         self.busy = false;
         self.edges = 0;
         d[SPSR] |= SPIF;
@@ -109,11 +126,11 @@ impl Spi {
         let out_pin = if master(d) { MOSI } else { MISO };
         let in_pin = if master(d) { MISO } else { MOSI };
         if leading != Self::cpha(d) {
-            Self::put_in(d, &mut self.inp, k, pins >> in_pin & 1 == 1);
+            Self::put_in(d, &mut self.shift_in, k, pins >> in_pin & 1 == 1);
         } else if Self::cpha(d) || k < 7 {
             // Setup: CPHA = 1 on leading edges (bit k), CPHA = 0 on trailing (bit k + 1).
             let next = if Self::cpha(d) { k } else { k + 1 };
-            let v = Self::bit(d, self.out, next);
+            let v = Self::bit(d, self.shift_out, next);
             self.set_line(v, out_pin, cycle, outs);
         }
         if e == 16 {
@@ -125,6 +142,14 @@ impl Spi {
     pub fn tick(&mut self, d: &mut [u8], pins: u32, _from: u64, to: u64, outs: &mut Outs) {
         while self.busy && master(d) && self.next <= to {
             let at = self.next;
+            if self.quiet {
+                // The byte is out: MISO, which nobody drives, reads its level.
+                self.shift_in = if pins >> MISO & 1 == 1 { 0xFF } else { 0 };
+                let last = Self::bit(d, self.shift_out, 7);
+                self.set_line(last, MOSI, at, outs);
+                self.finish(d);
+                return;
+            }
             self.edges += 1;
             self.sck = !self.sck;
             outs.mark(at, SCK);
@@ -152,10 +177,10 @@ impl Spi {
         let selected = pins >> SS & 1 == 0;
         if p == SS {
             self.edges = 0;
-            self.inp = 0;
+            self.shift_in = 0;
             if !level && !Self::cpha(d) {
                 // CPHA = 0: the first bit is on MISO before the first edge.
-                let v = Self::bit(d, self.out, 0);
+                let v = Self::bit(d, self.shift_out, 0);
                 self.set_line(v, MISO, cycle, outs);
             }
             return;
@@ -172,9 +197,9 @@ impl Spi {
         let e = self.edges;
         self.edge(d, pins, e, cycle, outs);
         if e == 16 {
-            self.inp = 0;
+            self.shift_in = 0;
             if !Self::cpha(d) {
-                let v = Self::bit(d, self.out, 0);
+                let v = Self::bit(d, self.shift_out, 0);
                 self.set_line(v, MISO, cycle, outs);
             }
         }
@@ -212,8 +237,8 @@ impl Spi {
                     d[SPSR] |= WCOL;
                     return;
                 }
-                self.out = v;
-                self.inp = 0;
+                self.shift_out = v;
+                self.shift_in = 0;
                 if !enabled(d) {
                     return;
                 }
@@ -221,8 +246,20 @@ impl Spi {
                     self.busy = true;
                     self.edges = 0;
                     self.sck = Self::cpol(d);
-                    self.next = cycle + Self::half_period(d);
-                    if !Self::cpha(d) {
+                    let half = Self::half_period(d);
+                    self.next = cycle + half;
+                    // Data is good at rising edges in modes 0 and 3; both pins are outputs.
+                    self.quiet =
+                        self.link && Self::cpha(d) == Self::cpol(d) && d[DDRB] & 0x28 == 0x28;
+                    if self.quiet {
+                        self.next = cycle + 16 * half;
+                        self.bursts.push(Burst {
+                            cycle,
+                            first: cycle + if Self::cpol(d) { 2 } else { 1 } * half,
+                            period: 2 * half,
+                            byte: (0..8).fold(0, |b, k| b << 1 | u8::from(Self::bit(d, v, k))),
+                        });
+                    } else if !Self::cpha(d) {
                         let b = Self::bit(d, v, 0);
                         self.set_line(b, MOSI, cycle, outs);
                     }

@@ -117,7 +117,7 @@ pub(crate) fn unsigned_sat(i: i64, n: u32) -> (u32, bool) {
 }
 
 /// Sign-extend the low `bits` bits of `v`.
-pub(crate) fn sext(v: u32, bits: u32) -> u32 {
+pub(crate) fn sign_extend(v: u32, bits: u32) -> u32 {
     let s = 32 - bits;
     (((v << s) as i32) >> s) as u32
 }
@@ -157,6 +157,6 @@ mod tests {
         assert_eq!(add_with_carry(5, !5, true), (0, true, false));
         assert_eq!(signed_sat(200, 8), (127, true));
         assert_eq!(unsigned_sat(-3, 8), (0, true));
-        assert_eq!(sext(0x80, 8), 0xffff_ff80);
+        assert_eq!(sign_extend(0x80, 8), 0xffff_ff80);
     }
 }

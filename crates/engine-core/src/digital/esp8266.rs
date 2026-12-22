@@ -6,18 +6,18 @@
 
 use super::ahead::{firmware_bytes, Ahead, Machine};
 use super::{ChipDef, IoChange, IoDrive, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 use esp8266::{Drive, Esp8266, Image};
 
 const PARAMS: [Param; 6] = [
-    p(&["VDD", "VCC"], 3.3),
-    p(&["TR"], 5e-9),
+    param(&["VDD", "VCC"], 3.3),
+    param(&["TR"], 5e-9),
     // Output: about 12 mA drive at 3.3 V (datasheet), ~40 Ω (assumed).
-    p(&["ROUT"], 40.0),
+    param(&["ROUT"], 40.0),
     // Pull-ups: 30–100 kΩ (assumed 50 kΩ).
-    p(&["RPULL"], 50e3),
-    p(&["RIN"], 1e9),
-    p(&["VIH"], f64::NAN),
+    param(&["RPULL"], 50e3),
+    param(&["RIN"], 1e9),
+    param(&["VIH"], f64::NAN),
 ];
 
 /// Build an ESP8266 ("ESP8266" or "ESP8266EX"), or `None` if `name` is
@@ -28,12 +28,12 @@ pub fn build(
     firmware: Option<&str>,
 ) -> Option<Result<ChipDef, String>> {
     let n = name.to_ascii_lowercase();
-    (n == "esp8266" || n == "esp8266ex").then(|| make(given, firmware.unwrap_or("")))
+    (n == "esp8266" || n == "esp8266ex").then(|| build_chip(given, firmware.unwrap_or("")))
 }
 
-fn make(given: &ModelParams, firmware: &str) -> Result<ChipDef, String> {
-    let [vdd, tr, rout, rpull, rin, vih] = read("esp8266", &PARAMS, given)?;
-    if !(vdd > 0.0 && tr >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
+fn build_chip(given: &ModelParams, firmware: &str) -> Result<ChipDef, String> {
+    let [vdd, transition, rout, rpull, rin, vih] = read("esp8266", &PARAMS, given)?;
+    if !(vdd > 0.0 && transition >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
         return Err("esp8266: need VDD, ROUT, RPULL, RIN > 0 and TR >= 0".into());
     }
     let empty = firmware.trim().is_empty();
@@ -54,8 +54,8 @@ fn make(given: &ModelParams, firmware: &str) -> Result<ChipDef, String> {
         vcc: vdd,
         vil: 0.25 * vdd,
         vih: if vih.is_nan() { 0.75 * vdd } else { vih },
-        tpd: 0.0,
-        tr,
+        delay: 0.0,
+        transition,
         rout,
         rin,
         rpull,
@@ -102,7 +102,7 @@ impl Machine for Esp8266 {
     fn take_events(&mut self) -> Vec<IoChange> {
         Esp8266::take_events(self)
             .iter()
-            .map(|e| (e.t, e.pin, io_drive(e.drive)))
+            .map(|e| (e.time, e.pin, io_drive(e.drive)))
             .collect()
     }
     fn set_input(&mut self, k: usize, level: Option<bool>) {

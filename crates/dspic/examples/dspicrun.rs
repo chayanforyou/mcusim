@@ -72,8 +72,8 @@ fn main() {
         for (c, s) in &d.pwm_log {
             println!(
                 "pwm {c} {} {} {} {} {} {} {:x} {:x} {:x} {:x} {}",
-                s.t0,
-                s.p,
+                s.period_start,
+                s.period,
                 s.ptper,
                 s.pdc[0],
                 s.pdc[1],
@@ -86,7 +86,9 @@ fn main() {
             );
         }
         println!("final {} {:x}", d.cycle(), d.pc());
-        let ram: Vec<String> = (0..0xA00 / 2).map(|i| format!("{:x}", d.m[i])).collect();
+        let ram: Vec<String> = (0..0xA00 / 2)
+            .map(|i| format!("{:x}", d.memory[i]))
+            .collect();
         println!("mem {}", ram.join(" "));
         let ee: Vec<String> = d.eeprom.iter().map(|w| format!("{w:x}")).collect();
         println!("eeprom {}", ee.join(" "));

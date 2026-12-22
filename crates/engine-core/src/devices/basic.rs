@@ -1,6 +1,6 @@
 //! Linear devices: R, C, L, independent sources.
 
-use crate::device::{Ctx, Device, Node, Slots, Stamper};
+use crate::device::{Ctx, Device, Memory, Node, Slots, Stamper};
 use crate::waveform::Source;
 
 /// Stamp a linear capacitor `farads` between `a` and `b`, using two state
@@ -13,8 +13,8 @@ pub(crate) fn capacitor(
     farads: f64,
     state: usize,
 ) {
-    let v = ctx.v(a) - ctx.v(b);
-    let (a0, i) = ctx.ddt(state, farads * v);
+    let v = ctx.voltage_at(a) - ctx.voltage_at(b);
+    let (a0, i) = ctx.derivative(state, farads * v);
     // Companion model: i = geq * v + ieq (open circuit in DC, where a0 = 0).
     let geq = a0 * farads;
     s.conductance(a, b, geq);
@@ -34,8 +34,8 @@ pub(crate) fn inductor(
     state: usize,
 ) {
     let k = s.branch(branch);
-    let i = ctx.x[k];
-    let (a0, v) = ctx.ddt(state, henries * i);
+    let i = ctx.iterate[k];
+    let (a0, v) = ctx.derivative(state, henries * i);
     // Branch equation: V(a) - V(b) - a0 L i = v - a0 L i.
     let k = Some(s.branch_kcl(a, b, branch));
     s.add(k, a.0, 1.0);
@@ -70,8 +70,18 @@ impl Device for Resistor {
         vec![(self.a, self.b)]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, _ctx: &mut Ctx<'_>, _at: Slots) {
-        s.conductance(self.a, self.b, 1.0 / self.ohms);
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn is_light_load(&self) -> bool {
+        /// Beside a pin's few tens of ohms (assumed enough).
+        const LIGHT: f64 = 1e3;
+        self.ohms >= LIGHT
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, _ctx: &mut Ctx<'_>, _at: Slots) {
+        stamper.conductance(self.a, self.b, 1.0 / self.ohms);
     }
 }
 
@@ -105,8 +115,12 @@ impl Device for Capacitor {
         2
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        capacitor(s, ctx, self.a, self.b, self.farads, at.state);
+    fn memory(&self) -> Memory {
+        Memory::Settles
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        capacitor(stamper, ctx, self.a, self.b, self.farads, at.state);
     }
 }
 
@@ -148,8 +162,20 @@ impl Device for Inductor {
         2
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        inductor(s, ctx, self.a, self.b, self.henries, at.branch, at.state);
+    fn memory(&self) -> Memory {
+        Memory::Settles
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        inductor(
+            stamper,
+            ctx,
+            self.a,
+            self.b,
+            self.henries,
+            at.branch,
+            at.state,
+        );
     }
 }
 
@@ -183,13 +209,24 @@ impl Device for VoltageSource {
         1
     }
 
+    fn memory(&self) -> Memory {
+        match self.volts {
+            Source::Dc(_) => Memory::None,
+            Source::Wave(_) => Memory::Lasting,
+        }
+    }
+
+    fn is_constant_voltage(&self) -> bool {
+        matches!(self.volts, Source::Dc(_))
+    }
+
     fn next_breakpoint(&self, t: f64, _inputs: &[f64]) -> Option<f64> {
         self.volts.next_breakpoint(t)
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let v = self.volts.at(ctx.time) * ctx.source_scale;
-        s.voltage(self.pos, self.neg, at.branch, v);
+        stamper.voltage(self.pos, self.neg, at.branch, v);
     }
 }
 
@@ -219,12 +256,19 @@ impl Device for CurrentSource {
         Vec::new()
     }
 
+    fn memory(&self) -> Memory {
+        match self.amps {
+            Source::Dc(_) => Memory::None,
+            Source::Wave(_) => Memory::Lasting,
+        }
+    }
+
     fn next_breakpoint(&self, t: f64, _inputs: &[f64]) -> Option<f64> {
         self.amps.next_breakpoint(t)
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, _at: Slots) {
-        s.current(
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, _at: Slots) {
+        stamper.current(
             self.from,
             self.to,
             self.amps.at(ctx.time) * ctx.source_scale,

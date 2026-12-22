@@ -11,15 +11,15 @@ const MIN_H = 120;
 const KEEP = 48;
 
 /** `l` moved and sized to fit a `vw` × `vh` viewport. */
-export function clampLayout(l: PanelLayout, vw: number, vh: number): PanelLayout {
-  const w = Math.min(Math.max(MIN_W, l.w), vw);
-  const h = Math.min(Math.max(MIN_H, l.h), vh);
+export function clampLayout(layout: PanelLayout, vw: number, vh: number): PanelLayout {
+  const w = Math.min(Math.max(MIN_W, layout.w), vw);
+  const h = Math.min(Math.max(MIN_H, layout.h), vh);
   return {
-    ...l,
+    ...layout,
     w,
     h,
-    x: Math.min(Math.max(KEEP - w, l.x), vw - KEEP),
-    y: Math.min(Math.max(0, l.y), vh - KEEP),
+    x: Math.min(Math.max(KEEP - w, layout.x), vw - KEEP),
+    y: Math.min(Math.max(0, layout.y), vh - KEEP),
   };
 }
 
@@ -31,7 +31,7 @@ export function clampLayout(l: PanelLayout, vw: number, vh: number): PanelLayout
 export function FloatingPanel(p: {
   title: string;
   layout: PanelLayout;
-  onLayout(l: PanelLayout): void;
+  onLayout(layout: PanelLayout): void;
   onDock(): void;
   /** Close: back to the dock, folded away (the instrument stays in the circuit). */
   onClose?(): void;
@@ -42,8 +42,8 @@ export function FloatingPanel(p: {
     null,
   );
   const [box, setBox] = useState<PanelLayout | null>(null);
-  const fit = (l: PanelLayout) =>
-    typeof window === "undefined" ? l : clampLayout(l, window.innerWidth, window.innerHeight);
+  const fit = (layout: PanelLayout) =>
+    typeof window === "undefined" ? layout : clampLayout(layout, window.innerWidth, window.innerHeight);
   const shown = fit(drag && box ? box : p.layout);
 
   const begin = (e: React.PointerEvent, mode: "move" | "size") => {

@@ -18,7 +18,7 @@ type R = Result<(), Fault>;
 
 const UNDEF: Fault = Fault::Usage(UNDEFINSTR);
 
-fn f(v: u32) -> f32 {
+fn to_f32(v: u32) -> f32 {
     f32::from_bits(v)
 }
 
@@ -26,7 +26,7 @@ impl Cpu {
     /// A coprocessor instruction: CP10/CP11 are the FPU, others fault.
     pub(crate) fn coprocessor<B: Bus>(&mut self, b: &mut B, h1: u32, h2: u32) -> R {
         let cp = h2 >> 8 & 15;
-        if !self.m4 || cp & 0xe != 0xa || h1 >> 12 != 0xe || self.scs.cpacr >> 20 & 0xf != 0xf {
+        if !self.is_m4 || cp & 0xe != 0xa || h1 >> 12 != 0xe || self.scs.cpacr >> 20 & 0xf != 0xf {
             return Err(Fault::Usage(NOCP));
         }
         if self.scs.fpccr >> 31 != 0 {
@@ -49,12 +49,12 @@ impl Cpu {
         }
     }
 
-    fn vfp_load_store<B: Bus>(&mut self, b: &mut B, h1: u32, h2: u32, dbl: bool) -> R {
+    fn vfp_load_store<B: Bus>(&mut self, bus: &mut B, h1: u32, h2: u32, double: bool) -> R {
         let opc = h1 >> 4 & 31;
-        let n = h1 & 15;
+        let base_reg = h1 & 15;
         let dbit = h1 >> 6 & 1;
         let vd = h2 >> 12 & 15;
-        let first = if dbl {
+        let first = if double {
             2 * (dbit << 4 | vd)
         } else {
             vd << 1 | dbit
@@ -64,7 +64,7 @@ impl Cpu {
             // VMOV between two core registers and two singles / a double.
             let t = h2 >> 12;
             let t2 = h1 & 15;
-            let m = if dbl {
+            let m = if double {
                 2 * ((h2 >> 5 & 1) << 4 | h2 & 15)
             } else {
                 (h2 & 15) << 1 | h2 >> 5 & 1
@@ -73,41 +73,41 @@ impl Cpu {
                 return Err(UNDEF);
             }
             if h1 & 0x10 != 0 {
-                self.set(t, self.fp.s[m]);
-                self.set(t2, self.fp.s[m + 1]);
+                self.set(t, self.fpu.s[m]);
+                self.set(t2, self.fpu.s[m + 1]);
             } else {
-                self.fp.s[m] = self.reg(t);
-                self.fp.s[m + 1] = self.reg(t2);
+                self.fpu.s[m] = self.reg(t);
+                self.fpu.s[m + 1] = self.reg(t2);
             }
             return Ok(());
         }
-        let p = h1 & 0x100 != 0;
-        let u = h1 & 0x80 != 0;
-        let w = h1 & 0x20 != 0;
+        let pre_indexed = h1 & 0x100 != 0;
+        let add_offset = h1 & 0x80 != 0;
+        let write_back = h1 & 0x20 != 0;
         let load = h1 & 0x10 != 0;
-        let (addr, words, wb) = if p && !w {
+        let (addr, words, wb) = if pre_indexed && !write_back {
             // VLDR / VSTR.
-            let base = if n == 15 {
+            let base = if base_reg == 15 {
                 self.reg(15) & !3
             } else {
-                self.reg(n)
+                self.reg(base_reg)
             };
             let off = imm8 * 4;
-            let addr = if u {
+            let addr = if add_offset {
                 base.wrapping_add(off)
             } else {
                 base.wrapping_sub(off)
             };
-            (addr, if dbl { 2 } else { 1 }, None)
-        } else if !p && u || p && !u && w {
-            let base = self.reg(n);
+            (addr, if double { 2 } else { 1 }, None)
+        } else if !pre_indexed && add_offset || pre_indexed && !add_offset && write_back {
+            let base = self.reg(base_reg);
             let size = imm8 * 4;
-            let (addr, end) = if p {
+            let (addr, end) = if pre_indexed {
                 (base.wrapping_sub(size), base.wrapping_sub(size))
             } else {
                 (base, base.wrapping_add(size))
             };
-            (addr, imm8 as usize, w.then_some(end))
+            (addr, imm8 as usize, write_back.then_some(end))
         } else {
             return Err(UNDEF);
         };
@@ -117,13 +117,13 @@ impl Cpu {
         for k in 0..words {
             let a = addr.wrapping_add(4 * k as u32);
             if load {
-                self.fp.s[first + k] = self.read_aligned(b, a)?;
+                self.fpu.s[first + k] = self.read_aligned(bus, a)?;
             } else {
-                self.write_aligned(b, a, self.fp.s[first + k])?;
+                self.write_aligned(bus, a, self.fpu.s[first + k])?;
             }
         }
         if let Some(end) = wb {
-            self.set(n, end);
+            self.set(base_reg, end);
         }
         self.extra += words as u32;
         Ok(())
@@ -140,9 +140,9 @@ impl Cpu {
                 return Err(UNDEF);
             }
             if to_core {
-                self.set(t, self.fp.s[k]);
+                self.set(t, self.fpu.s[k]);
             } else {
-                self.fp.s[k] = self.reg(t);
+                self.fpu.s[k] = self.reg(t);
             }
             return Ok(());
         }
@@ -150,23 +150,23 @@ impl Cpu {
             0 => {
                 let n = ((h1 & 15) << 1 | h2 >> 7 & 1) as usize;
                 if to_core {
-                    self.set(t, self.fp.s[n]);
+                    self.set(t, self.fpu.s[n]);
                 } else {
-                    self.fp.s[n] = self.reg(t);
+                    self.fpu.s[n] = self.reg(t);
                 }
                 Ok(())
             }
             7 if h1 & 15 == 1 => {
                 if to_core {
                     if t == 15 {
-                        let v = self.fp.fpscr;
+                        let v = self.fpu.fpscr;
                         self.set_apsr(v, true, false);
                         self.q = self.q && v >> 27 & 1 != 0;
                     } else {
-                        self.set(t, self.fp.fpscr);
+                        self.set(t, self.fpu.fpscr);
                     }
                 } else {
-                    self.fp.fpscr = self.reg(t) & 0xf7c0_009f;
+                    self.fpu.fpscr = self.reg(t) & 0xf7c0_009f;
                 }
                 Ok(())
             }
@@ -179,7 +179,11 @@ impl Cpu {
         let n = ((h1 & 15) << 1 | h2 >> 7 & 1) as usize;
         let m = ((h2 & 15) << 1 | h2 >> 5 & 1) as usize;
         let op = h2 & 0x40 != 0;
-        let (fd, fnn, fm) = (f(self.fp.s[d]), f(self.fp.s[n]), f(self.fp.s[m]));
+        let (fd, fnn, fm) = (
+            to_f32(self.fpu.s[d]),
+            to_f32(self.fpu.s[n]),
+            to_f32(self.fpu.s[m]),
+        );
         let r = match h1 >> 4 & 0xb {
             0b0000 => {
                 self.extra += 2;
@@ -236,19 +240,19 @@ impl Cpu {
             0b1011 => return self.vfp_other(h1, h2, d, m),
             _ => return Err(UNDEF),
         };
-        self.fp.s[d] = r.to_bits();
+        self.fpu.s[d] = r.to_bits();
         Ok(())
     }
 
     fn vfp_other(&mut self, h1: u32, h2: u32, d: usize, m: usize) -> R {
         let opc2 = h1 & 15;
         let opc3 = h2 >> 6 & 3;
-        let sm = self.fp.s[m];
+        let sm = self.fpu.s[m];
         if opc3 & 1 == 0 {
             // VMOV immediate (VFPExpandImm).
             let imm8 = opc2 << 4 | h2 & 15;
             let b6 = imm8 >> 6 & 1;
-            self.fp.s[d] = (imm8 >> 7) << 31
+            self.fpu.s[d] = (imm8 >> 7) << 31
                 | (b6 ^ 1) << 30
                 | if b6 != 0 { 0x1f << 25 } else { 0 }
                 | (imm8 >> 4 & 3) << 23
@@ -257,32 +261,32 @@ impl Cpu {
         }
         let top = opc3 & 2 != 0;
         match opc2 {
-            0b0000 => self.fp.s[d] = if top { sm & 0x7fff_ffff } else { sm },
+            0b0000 => self.fpu.s[d] = if top { sm & 0x7fff_ffff } else { sm },
             0b0001 => {
                 if top {
                     self.extra += 13;
-                    self.fp.s[d] = f(sm).sqrt().to_bits();
+                    self.fpu.s[d] = to_f32(sm).sqrt().to_bits();
                 } else {
-                    self.fp.s[d] = sm ^ 0x8000_0000;
+                    self.fpu.s[d] = sm ^ 0x8000_0000;
                 }
             }
             0b0010 => {
                 // VCVTB / VCVTT half to single.
                 let h = if top {
-                    self.fp.s[m] >> 16
+                    self.fpu.s[m] >> 16
                 } else {
-                    self.fp.s[m]
+                    self.fpu.s[m]
                 } & 0xffff;
-                self.fp.s[d] = half_to_single(h);
+                self.fpu.s[d] = half_to_single(h);
             }
             0b0011 => {
                 let h = single_to_half(sm);
                 let shift = if top { 16 } else { 0 };
-                self.fp.s[d] = self.fp.s[d] & !(0xffff << shift) | h << shift;
+                self.fpu.s[d] = self.fpu.s[d] & !(0xffff << shift) | h << shift;
             }
             0b0100 | 0b0101 => {
-                let a = f(self.fp.s[d]);
-                let b = if opc2 & 1 != 0 { 0.0 } else { f(sm) };
+                let a = to_f32(self.fpu.s[d]);
+                let b = if opc2 & 1 != 0 { 0.0 } else { to_f32(sm) };
                 let nzcv = if a.is_nan() || b.is_nan() {
                     0b0011
                 } else if a == b {
@@ -292,11 +296,11 @@ impl Cpu {
                 } else {
                     0b0010
                 };
-                self.fp.fpscr = self.fp.fpscr & 0x0fff_ffff | nzcv << 28;
+                self.fpu.fpscr = self.fpu.fpscr & 0x0fff_ffff | nzcv << 28;
             }
             0b1000 => {
                 let v = if top { sm as i32 as f32 } else { sm as f32 };
-                self.fp.s[d] = v.to_bits();
+                self.fpu.s[d] = v.to_bits();
             }
             0b1010 | 0b1011 | 0b1110 | 0b1111 => {
                 // Fixed point: the operand is Sd itself.
@@ -306,9 +310,9 @@ impl Cpu {
                 let imm = (h2 & 15) << 1 | h2 >> 5 & 1;
                 let frac = size - imm as i32;
                 let scale = 2f64.powi(frac);
-                let x = self.fp.s[d];
-                self.fp.s[d] = if to_fixed {
-                    let v = (f64::from(f(x)) * scale).trunc();
+                let x = self.fpu.s[d];
+                self.fpu.s[d] = if to_fixed {
+                    let v = (f64::from(to_f32(x)) * scale).trunc();
                     match (unsigned, size) {
                         (true, 32) => v as u32,
                         (false, 32) => v as i32 as u32,
@@ -326,18 +330,18 @@ impl Cpu {
                 };
             }
             0b1100 | 0b1101 => {
-                let x = f64::from(f(sm));
+                let x = f64::from(to_f32(sm));
                 let x = if top {
                     x.trunc()
                 } else {
-                    match self.fp.fpscr >> 22 & 3 {
+                    match self.fpu.fpscr >> 22 & 3 {
                         0 => x.round_ties_even(),
                         1 => x.ceil(),
                         2 => x.floor(),
                         _ => x.trunc(),
                     }
                 };
-                self.fp.s[d] = if opc2 & 1 != 0 {
+                self.fpu.s[d] = if opc2 & 1 != 0 {
                     x as i32 as u32
                 } else {
                     x as u32
@@ -366,7 +370,7 @@ fn half_to_single(h: u32) -> u32 {
 /// Single to IEEE half, rounding to nearest even.
 fn single_to_half(s: u32) -> u32 {
     let sign = (s >> 31) << 15;
-    let v = f(s & 0x7fff_ffff);
+    let v = to_f32(s & 0x7fff_ffff);
     if v.is_nan() {
         return sign | 0x7e00;
     }
@@ -404,7 +408,7 @@ mod tests {
             0.333,
         ] {
             let h = single_to_half(v.to_bits());
-            let back = f(half_to_single(h));
+            let back = to_f32(half_to_single(h));
             assert!(
                 (back - v).abs() <= v.abs() * 1e-3 + 1e-7,
                 "{v} -> {h:04x} -> {back}"

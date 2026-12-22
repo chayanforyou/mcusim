@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RealtimeRunner, releaseRun, type Chunk, type Clock, type SessionLike } from "./runner";
 
 /** Session that steps in fixed `dt` and costs `costMs` of clock time per point. */
@@ -69,8 +69,7 @@ describe("RealtimeRunner", () => {
   it("slows down instead of lagging when the engine is too slow", () => {
     const { c, clock, step } = manualClock();
     const chunks: Chunk[] = [];
-    // 0.05 ms per point: a 10 ms budget fits about 400 points (4 ms simulated) per tick,
-    // but 1 s/s asks for 16 ms per tick.
+    // 0.05 ms per point: a tick fits about 400 points (4 ms simulated), but 1 s/s asks for 16 ms.
     const session = fakeSession(c, 1e-5, 0.05);
     const runner = new RealtimeRunner(
       session,
@@ -92,6 +91,57 @@ describe("RealtimeRunner", () => {
     // work included), not the time it fell behind earlier.
     expect(chunks.at(-1)!.time - behind).toBeCloseTo((c.t - tick2) / 1000, 4);
     expect(chunks.at(-1)!.ratio).toBe(1);
+  });
+
+  it("keeps the worker busy while it is behind, and idles when it is not", () => {
+    // 0.05 ms per point of 10 µs: 1 s/s takes 5 ms of work per simulated ms.
+    for (const [speed, busy] of [
+      [1, true],
+      [Infinity, true],
+      [0.05, false],
+    ] as const) {
+      const c = { t: 0, queue: [] as { fn: () => void; ms: number }[] };
+      const clock: Clock = {
+        now: () => c.t,
+        schedule: (fn, ms) => (c.queue.push({ fn, ms }), () => {}),
+      };
+      const session = fakeSession(c, 1e-5, 0.05);
+      const runner = new RealtimeRunner(
+        session,
+        { speed, probes: [] },
+        () => {},
+        () => {},
+        clock,
+      );
+      runner.start();
+      const [begin, work] = [c.t, { ms: 0 }];
+      while (c.t - begin < 1000) {
+        const { fn, ms } = c.queue.shift()!;
+        c.t += ms;
+        const from = c.t;
+        fn();
+        work.ms += c.t - from;
+      }
+      const share = work.ms / (c.t - begin);
+      if (busy) expect(share, `${speed}`).toBeGreaterThan(0.95);
+      else expect(share, `${speed}`).toBeLessThan(0.4);
+    }
+  });
+
+  it("passes on the nets that are read, and leaves the engine at all of them otherwise", () => {
+    const { c, clock } = manualClock();
+    const session = fakeSession(c, 1e-6);
+    const watched = vi.fn();
+    const runner = new RealtimeRunner(
+      { ...session, setWatched: watched },
+      { speed: 1e-3, probes: [] },
+      () => {},
+      () => {},
+      clock,
+    );
+    expect(watched).not.toHaveBeenCalled();
+    runner.watch([], ["sck"]);
+    expect(watched).toHaveBeenLastCalledWith(["sck"]);
   });
 
   it("pauses, resumes, records probes and stops on engine errors", () => {
@@ -147,7 +197,7 @@ describe("RealtimeRunner", () => {
   it("runs as fast as the budget allows at infinite speed", () => {
     const { c, clock, step } = manualClock();
     const chunks: Chunk[] = [];
-    // 0.05 ms per point: a 10 ms budget fits about 200 points per tick.
+    // 0.05 ms per point: a tick fits about 400 points.
     const runner = new RealtimeRunner(
       fakeSession(c, 1e-5, 0.05),
       { speed: Infinity, probes: [] },

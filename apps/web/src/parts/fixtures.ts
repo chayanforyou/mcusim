@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
-import { add, rotate } from "@/editor/geometry";
+import { addPoints, rotate } from "@/editor/geometry";
 import type { Part, Schematic } from "@/editor/model";
 import { connectivity } from "@/editor/netlist";
 import {
@@ -50,7 +50,7 @@ export function circuit(specs: Spec[], spice?: string): Schematic {
     };
     parts.push(part);
     pinOffsets(part).forEach((off, k) => {
-      const at = add(part.at, rotate(off, 0));
+      const at = addPoints(part.at, rotate(off, 0));
       const net = sp.nets[k];
       // No net: the pin stays unconnected.
       if (net === undefined || net === "") return;

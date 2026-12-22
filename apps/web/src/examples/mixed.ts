@@ -8,17 +8,17 @@ import { Sketch, type At } from "./build";
 import { resistorRows } from "./kit";
 
 /** A 5 V supply V1 at `at`, its − pin grounded; the caller wires its + pin. */
-const source = (s: Sketch, at: [number, number]) =>
-  s.add("V1", "dcVoltage", at, { params: { volts: 5 } }).ground("V1.2");
+const source = (sketch: Sketch, at: [number, number]) =>
+  sketch.add("V1", "dcVoltage", at, { params: { volts: 5 } }).ground("V1.2");
 
 /**
  * A chain of equal resistors standing at `x` from `top` down, each one's lower
  * pin on the next one's upper pin, ground at the bottom; the caller wires the top.
  */
-function chain(s: Sketch, prefix: string, x: number, top: number, n: number, ohms: number): Sketch {
+function chain(sketch: Sketch, prefix: string, x: number, top: number, n: number, ohms: number): Sketch {
   for (let j = 0; j < n; j++)
-    s.add(`${prefix}${j + 1}`, "resistor", [x, top + 40 + 80 * j], { rot: 1, params: { ohms } });
-  return s.ground(`${prefix}${n}.2`);
+    sketch.add(`${prefix}${j + 1}`, "resistor", [x, top + 40 + 80 * j], { rot: 1, params: { ohms } });
+  return sketch.ground(`${prefix}${n}.2`);
 }
 
 export const MIXED_SIGNAL: Example[] = [
@@ -68,7 +68,7 @@ export const MIXED_SIGNAL: Example[] = [
       "Red and blue make magenta; try red and green for yellow, or all three for white.",
     ],
     build: () => {
-      const s = new Sketch("rgb-led-colours.mcusim")
+      const sketch = new Sketch("rgb-led-colours.mcusim")
         .add("V1", "dcVoltage", [40, 440], { params: { volts: 5 } })
         .add("LED1", "rgbLed", [400, 240])
         .wire([40, 160], "V1.1")
@@ -82,13 +82,13 @@ export const MIXED_SIGNAL: Example[] = [
         [320, 100, 1],
       ];
       rows.forEach(([y, ohms, closed], k) =>
-        s
+        sketch
           .add(`S${k + 1}`, "switch", [120, y], { params: { closed } })
           .add(`R${k + 1}`, "resistor", [240, y], { params: { ohms } })
           .wire([40, y], `S${k + 1}.1`)
           .wire(`S${k + 1}.2`, `R${k + 1}.1`),
       );
-      return s
+      return sketch
         .wire("R1.2", [320, 160], [320, 220], "LED1.1")
         .wire("R2.2", "LED1.2")
         .wire("R3.2", [320, 320], [320, 260], "LED1.3")
@@ -112,7 +112,7 @@ export const MIXED_SIGNAL: Example[] = [
       "Turn the knob: each step is 5 V / 16, about 0.31 V.",
     ],
     build: () => {
-      const s = source(new Sketch("adc-4bit.mcusim"), [40, 240])
+      const sketch = source(new Sketch("adc-4bit.mcusim"), [40, 240])
         .add("RV1", "potentiometer", [120, 240], { rot: 1, params: { position: 0.4 } })
         .add("CLK1", "clock", [180, 320], { params: { freq: 1e3 } })
         .add("ADC1", "adc", [320, 240], { params: { bits: 4 } })
@@ -124,13 +124,14 @@ export const MIXED_SIGNAL: Example[] = [
       // D3 takes the nearest column, so the leads fan out without crossing.
       for (let k = 0; k < 4; k++) {
         const x = 440 + 80 * (3 - k);
-        s.add(`R${k}`, "resistor", [x, 380], { rot: 1, params: { ohms: 470 } })
+        sketch
+          .add(`R${k}`, "resistor", [x, 380], { rot: 1, params: { ohms: 470 } })
           .add(`LED${k}`, "led", [x, 500], { rot: 1, model: "Red" })
-          .wire(`ADC1.D${k}`, [x, s.pin(`ADC1.D${k}`)[1]], `R${k}.1`)
+          .wire(`ADC1.D${k}`, [x, sketch.pin(`ADC1.D${k}`)[1]], `R${k}.1`)
           .wire(`R${k}.2`, `LED${k}.anode`)
           .ground(`LED${k}.cathode`);
       }
-      return s.probes("vin").done();
+      return sketch.probes("vin").done();
     },
   },
   {
@@ -148,7 +149,7 @@ export const MIXED_SIGNAL: Example[] = [
     ],
     build: () => {
       // The switches' 5 V throws hang from a rail along the bottom.
-      const s = source(new Sketch("r2r-dac.mcusim"), [40, 500])
+      const sketch = source(new Sketch("r2r-dac.mcusim"), [40, 500])
         .add("RT", "resistor", [120, 240], { rot: 1, params: { ohms: 20e3 } })
         .add("VM1", "voltmeter", [660, 240], { rot: 1 })
         .wire([200, 160], [120, 160], "RT.1")
@@ -159,18 +160,20 @@ export const MIXED_SIGNAL: Example[] = [
       // Bit k (LSB first) joins node k; on = 1 throws its switch to NO, 5 V.
       [1, 1, 0, 1].forEach((on, k) => {
         const x = 200 + 120 * k;
-        s.add(`R${k}`, "resistor", [x, 240], { rot: 1, params: { ohms: 20e3 } })
+        sketch
+          .add(`R${k}`, "resistor", [x, 240], { rot: 1, params: { ohms: 20e3 } })
           .add(`S${k}`, "spdt", [x, 360], { rot: 1, params: { on } })
           .wire([x, 160], `R${k}.1`)
           .wire(`R${k}.2`, `S${k}.common`)
           .wire([x + 20, 460], `S${k}.NO`)
           .ground(`S${k}.NC`);
         if (k < 3)
-          s.add(`RS${k + 1}`, "resistor", [x + 60, 160], { params: { ohms: 10e3 } })
+          sketch
+            .add(`RS${k + 1}`, "resistor", [x + 60, 160], { params: { ohms: 10e3 } })
             .wire([x, 160], `RS${k + 1}.1`)
             .wire(`RS${k + 1}.2`, [x + 120, 160]);
       });
-      return s
+      return sketch
         .wire("V1.1", ...[0, 1, 2, 3].map((k): [number, number] => [220 + 120 * k, 460]))
         .probes("out")
         .done();
@@ -277,7 +280,7 @@ export const MIXED_SIGNAL: Example[] = [
     ],
     supplyLabels: "ten comparators each with their own supply pins",
     build: () => {
-      const s = source(new Sketch("led-bar-graph.mcusim"), [40, 140])
+      const sketch = source(new Sketch("led-bar-graph.mcusim"), [40, 140])
         .add("RV1", "potentiometer", [180, 120], { rot: 1 })
         .add("BAR1", "ledBar", [1280, 440], { model: "Red" })
         .wire("V1.1", [40, 40], [120, 40], [180, 40], "RV1.end 1")
@@ -294,7 +297,8 @@ export const MIXED_SIGNAL: Example[] = [
         for (let k = first; k > first - 5; k--) {
           const y = 260 + 120 * (first - k);
           const rd = `RD${11 - k}`;
-          s.add(rd, "resistor", [x, y - 60], { rot: 1, params: { ohms: 1e3 } })
+          sketch
+            .add(rd, "resistor", [x, y - 60], { rot: 1, params: { ohms: 1e3 } })
             .wire(above, `${rd}.1`)
             .add(`U${k}`, "comparator", [x + 220, y - 20], { model: "LM339" })
             .wire(`${rd}.2`, [x, y], `U${k}.in +`)
@@ -304,18 +308,19 @@ export const MIXED_SIGNAL: Example[] = [
             // Segment 1 is drawn at the top, so the highest threshold drives it.
             .label(`BAR1.K${11 - k}`, `o${k}`, 0);
           above = [x, y];
-          const [, minus] = s.pin(`U${k}.in −`);
+          const [, minus] = sketch.pin(`U${k}.in −`);
           inputs.push([x + 100, minus]);
-          s.wire([x + 100, minus], `U${k}.in −`);
+          sketch.wire([x + 100, minus], `U${k}.in −`);
         }
-        s.wire([x + 100, 120], ...inputs);
+        sketch.wire([x + 100, 120], ...inputs);
         if (first === 10) {
           // On to the top of the second column.
-          s.wire(above, [x, 800], [x + 400, 800], [x + 400, 160]);
+          sketch.wire(above, [x, 800], [x + 400, 800], [x + 400, 160]);
           above = [x + 400, 160];
         }
       }
-      s.add("RD11", "resistor", [600, 800], { rot: 1, params: { ohms: 1e3 } })
+      sketch
+        .add("RD11", "resistor", [600, 800], { rot: 1, params: { ohms: 1e3 } })
         .wire(above, "RD11.1")
         .ground("RD11.2")
         .wire("RV1.wiper", [700, 120])
@@ -323,15 +328,15 @@ export const MIXED_SIGNAL: Example[] = [
       const segments = Array.from({ length: 10 }, (_, k) => k + 1);
       const bar = segments.map((k) => `BAR1.A${k}`);
       resistorRows(
-        s,
+        sketch,
         segments.map((k) => `R${k}`),
         470,
         1000,
         bar,
         1060,
       );
-      return s
-        .label([1000, s.pin("R1.1")[1]], "vcc", 3)
+      return sketch
+        .label([1000, sketch.pin("R1.1")[1]], "vcc", 3)
         .probes("vin")
         .done();
     },
@@ -350,7 +355,14 @@ export const MIXED_SIGNAL: Example[] = [
       "Close one switch at a time: S2 is closed, so the meter reads 2 V.",
     ],
     build: () => {
-      const s = chain(source(new Sketch("analog-switch-selector.mcusim"), [40, 300]), "RD", 120, 100, 5, 1e3)
+      const sketch = chain(
+        source(new Sketch("analog-switch-selector.mcusim"), [40, 300]),
+        "RD",
+        120,
+        100,
+        5,
+        1e3,
+      )
         .add("U1", "chip", [900, 260], { model: "CD4066" })
         .add("VM1", "voltmeter", [1060, 280], { rot: 1 })
         .bus(
@@ -368,17 +380,18 @@ export const MIXED_SIGNAL: Example[] = [
       const rail: [number, number][] = [];
       for (let k = 1; k <= 4; k++) {
         // Tap k (k volts) is below resistor 5 − k of the chain.
-        s.label(`RD${5 - k}.2`, `in${k}`, 0);
+        sketch.label(`RD${5 - k}.2`, `in${k}`, 0);
         const x = 120 + 140 * k;
         rail.push([x, 60]);
-        s.add(`S${k}`, "switch", [x, 160], { rot: 1, params: { closed: k === 2 ? 1 : 0 } })
+        sketch
+          .add(`S${k}`, "switch", [x, 160], { rot: 1, params: { closed: k === 2 ? 1 : 0 } })
           .add(`RP${k}`, "resistor", [x, 300], { rot: 1, params: { ohms: 10e3 } })
           .wire([x, 60], `S${k}.1`)
           .wire(`S${k}.2`, `RP${k}.1`)
           .label([x, 230], `c${k}`, 0)
           .ground(`RP${k}.2`);
       }
-      return s
+      return sketch
         .wire("V1.1", [40, 60], [120, 60], ...rail)
         .wire([120, 60], "RD1.1")
         .probes("out")

@@ -17,10 +17,18 @@ import { Modal } from "./Modal";
 
 const link =
   "text-accent-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent";
-const row = "flex items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-sm";
+const ROW_CLASS = "flex items-center gap-2.5 rounded-lg border border-line px-3 py-2 text-sm";
 
 /** A link that opens in a new tab without handing this page to the next one. */
-function Out({ href, children, label }: { href: string; children: React.ReactNode; label?: string }) {
+function ExternalAnchor({
+  href,
+  children,
+  label,
+}: {
+  href: string;
+  children: React.ReactNode;
+  label?: string;
+}) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} className={link}>
       {children}
@@ -61,26 +69,26 @@ export function AboutDialog({ engine, onClose }: { engine: EngineState; onClose(
         <div className="flex min-w-0 flex-col">
           <span className="text-xs text-muted">Made by</span>
           <span className="truncate text-base font-semibold">{AUTHOR_NAME}</span>
-          <Out href={AUTHOR_URL} label={`${AUTHOR_NAME} on GitHub (@${AUTHOR})`}>
+          <ExternalAnchor href={AUTHOR_URL} label={`${AUTHOR_NAME} on GitHub (@${AUTHOR})`}>
             <span className="text-sm">@{AUTHOR}</span>
-          </Out>
+          </ExternalAnchor>
         </div>
       </div>
-      <div className={row}>
+      <div className={ROW_CLASS}>
         <FolderGit2 size={18} className="shrink-0 text-muted" aria-hidden />
         <span className="flex-1 text-muted">Source code</span>
-        <Out href={REPO_URL} label="Repository on GitHub">
+        <ExternalAnchor href={REPO_URL} label="Repository on GitHub">
           GitHub repository
-        </Out>
+        </ExternalAnchor>
       </div>
-      <div className={row}>
+      <div className={ROW_CLASS}>
         <CircleDot size={18} className="shrink-0 text-muted" aria-hidden />
         <span className="flex-1 text-muted">Bugs and ideas</span>
-        <Out href={ISSUES_URL} label="Issues on GitHub">
+        <ExternalAnchor href={ISSUES_URL} label="Issues on GitHub">
           Issues
-        </Out>
+        </ExternalAnchor>
       </div>
-      <div className={row} data-testid="about-engine">
+      <div className={ROW_CLASS} data-testid="about-engine">
         <Icon size={18} className={`shrink-0 ${tone}`} aria-hidden />
         <span className="flex-1 text-muted">Engine</span>
         <span className="font-mono text-xs">

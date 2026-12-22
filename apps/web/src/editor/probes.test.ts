@@ -38,7 +38,9 @@ describe("currentElement", () => {
   // Every part the scope can probe for its current: two pins, not a net label.
   const pinsOf = (kind: PartKind) =>
     pinOffsets({ id: "X1", kind, at: [0, 0], rot: 0, params: defaultParams(kind) }).length;
-  const kinds = (Object.keys(PARTS) as PartKind[]).filter((k) => pinsOf(k) === 2 && !PARTS[k].netLabel);
+  const kinds = (Object.keys(PARTS) as PartKind[]).filter(
+    (k) => pinsOf(k) === 2 && !PARTS[k].netLabel && !PARTS[k].offCircuit,
+  );
   it.each(kinds)("%s: names an element of the part, so its current is streamed", (kind) => {
     const doc = circuit([V(5, "a"), R(1e3, "a", "x"), { kind, id: "X1", nets: ["x", "0"] }]);
     const p = doc.parts.find((q) => q.id === "X1")!;

@@ -39,7 +39,7 @@ describe("EngineClient", () => {
     const errors: string[] = [];
     client.onLive = (e) => live.push(e);
     client.onError = (m) => errors.push(m);
-    const started = client.startLive({ elements: [] }, { tstep: 1e-6 }, 1, []);
+    const started = client.startLive({ elements: [] }, { tstep: 1e-6 }, 1, { probes: [], nets: [] });
     w.onerror!({ message: "boom" } as ErrorEvent);
     await expect(started).rejects.toThrow("boom");
     expect(live).toEqual([{ type: "liveError", run: 1, message: expect.stringContaining("boom") }]);

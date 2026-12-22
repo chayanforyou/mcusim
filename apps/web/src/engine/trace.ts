@@ -90,6 +90,27 @@ export class TraceBuffer {
     return a ? a[(this.head + i) % this.capacity] : NaN;
   }
 
+  /**
+   * Reads `col` (or the time) at sample `i`, as `value` and `time`, but looks the column up once:
+   * for loops over many samples. Good until the buffer changes.
+   */
+  reader(col?: string): (i: number) => number {
+    const data = col === undefined ? this.t : this.cols.get(col);
+    if (!data) return () => NaN;
+    const { head, capacity } = this;
+    return (i) => {
+      const at = head + i;
+      return data[at < capacity ? at : at - capacity];
+    };
+  }
+
+  /** First sample index with time > `t` (`length` if none). */
+  indexAfter(t: number) {
+    let i = this.indexAt(t);
+    while (i < this.count && this.time(i) <= t) i++;
+    return i;
+  }
+
   /** First sample index with time >= `t` (binary search; `length` if none). */
   indexAt(t: number) {
     let lo = 0;

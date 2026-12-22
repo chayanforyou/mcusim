@@ -4,7 +4,7 @@
 use crate::device::{Ctx, Device, Node, Slots, Stamper};
 
 use super::junction::{depletion, fetlim, limit, pn, vcrit, VT_300K};
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 
 /// JFET parameters (SPICE names).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,23 +25,23 @@ pub struct JfetParams {
 }
 
 const TABLE: [Param; 16] = [
-    p(&["VTO", "VT0"], -2.0),
-    p(&["BETA"], 1e-4),
-    p(&["LAMBDA"], 0.0),
-    p(&["RD"], 0.0),
-    p(&["RS"], 0.0),
-    p(&["CGS"], 0.0),
-    p(&["CGD"], 0.0),
-    p(&["PB"], 1.0),
-    p(&["IS"], 1e-14),
-    p(&["N"], 1.0),
-    p(&["B"], 1.0),
-    p(&["FC"], 0.5),
+    param(&["VTO", "VT0"], -2.0),
+    param(&["BETA"], 1e-4),
+    param(&["LAMBDA"], 0.0),
+    param(&["RD"], 0.0),
+    param(&["RS"], 0.0),
+    param(&["CGS"], 0.0),
+    param(&["CGD"], 0.0),
+    param(&["PB"], 1.0),
+    param(&["IS"], 1e-14),
+    param(&["N"], 1.0),
+    param(&["B"], 1.0),
+    param(&["FC"], 0.5),
     // Accepted and ignored: temperature and noise.
-    p(&["TNOM"], 27.0),
-    p(&["KF"], 0.0),
-    p(&["AF"], 1.0),
-    p(&["XTI"], 3.0),
+    param(&["TNOM"], 27.0),
+    param(&["KF"], 0.0),
+    param(&["AF"], 1.0),
+    param(&["XTI"], 3.0),
 ];
 
 impl JfetParams {
@@ -114,19 +114,19 @@ pub struct Jfet {
     s: Node,
     /// +1 for N-channel, -1 for P-channel.
     sign: f64,
-    p: JfetParams,
+    params: JfetParams,
 }
 
 impl Jfet {
     /// A JFET with terminals `[d, g, s]`.
-    pub fn new(id: String, [d, g, s]: [Node; 3], p_channel: bool, p: JfetParams) -> Self {
+    pub fn new(id: String, [d, g, s]: [Node; 3], p_channel: bool, params: JfetParams) -> Self {
         Self {
             id,
             d,
             g,
             s,
             sign: if p_channel { -1.0 } else { 1.0 },
-            p,
+            params,
         }
     }
 }
@@ -145,7 +145,7 @@ impl Device for Jfet {
     }
 
     fn internal_count(&self) -> usize {
-        usize::from(self.p.rd > 0.0) + usize::from(self.p.rs > 0.0)
+        usize::from(self.params.rd > 0.0) + usize::from(self.params.rs > 0.0)
     }
 
     fn state_count(&self) -> usize {
@@ -156,58 +156,65 @@ impl Device for Jfet {
         true
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let p = &self.p;
-        let ty = self.sign;
+    fn has_junctions(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let params = &self.params;
+        let polarity = self.sign;
         let mut k = 0;
-        let mut inner = |outer: Node, r: f64, s: &mut Stamper<'_>| {
+        let mut inner = |outer: Node, r: f64, stamper: &mut Stamper<'_>| {
             if r > 0.0 {
-                let n = s.internal(at, k);
+                let n = stamper.internal(slots, k);
                 k += 1;
-                s.conductance(outer, n, 1.0 / r);
+                stamper.conductance(outer, n, 1.0 / r);
                 n
             } else {
                 outer
             }
         };
-        let dp = inner(self.d, p.rd, s);
-        let sp = inner(self.s, p.rs, s);
+        let dp = inner(self.d, params.rd, stamper);
+        let sp = inner(self.s, params.rs, stamper);
         let g = self.g;
-        let st = at.state;
-        let vte = p.n * VT_300K;
+        let first_state = slots.state;
+        let vte = params.n * VT_300K;
 
         // Junction limiting, then threshold limiting, as SPICE does.
-        let (vgs_o, vgd_o) = (ctx.states.now[st], ctx.states.now[st + 1]);
-        let vgs0 = ty * (ctx.v(g) - ctx.v(sp));
-        let vgd0 = ty * (ctx.v(g) - ctx.v(dp));
-        let vcrit = vcrit(p.is, vte);
-        let vgs = fetlim(limit(vgs0, vgs_o, vte, vcrit).0, vgs_o, p.vto);
-        let vgd = fetlim(limit(vgd0, vgd_o, vte, vcrit).0, vgd_o, p.vto);
+        let (vgs_o, vgd_o) = (ctx.states.now[first_state], ctx.states.now[first_state + 1]);
+        let vgs0 = polarity * (ctx.voltage_at(g) - ctx.voltage_at(sp));
+        let vgd0 = polarity * (ctx.voltage_at(g) - ctx.voltage_at(dp));
+        let vcrit = vcrit(params.is, vte);
+        let vgs = fetlim(limit(vgs0, vgs_o, vte, vcrit).0, vgs_o, params.vto);
+        let vgd = fetlim(limit(vgd0, vgd_o, vte, vcrit).0, vgd_o, params.vto);
         ctx.limited |= (vgs - vgs0).abs() + (vgd - vgd0).abs() > 1e-12;
-        ctx.states.now[st] = vgs;
-        ctx.states.now[st + 1] = vgd;
+        ctx.states.now[first_state] = vgs;
+        ctx.states.now[first_state + 1] = vgd;
         let vds = vgs - vgd;
 
         // Channel current drain' -> source', partials in (vgs, vds).
         let (id, gm, gds) = if vds >= 0.0 {
-            p.channel(vgs, vds)
+            params.channel(vgs, vds)
         } else {
-            let (i, gm, gds) = p.channel(vgd, -vds);
+            let (i, gm, gds) = params.channel(vgd, -vds);
             (-i, -gm, gm + gds)
         };
-        let terms = [(g, sp, gm, ty * vgs), (dp, sp, gds, ty * vds)];
-        s.linear_current(dp, ty * id, &terms);
-        s.linear_current(sp, -ty * id, &terms.map(|(a, c, x, v)| (a, c, -x, v)));
+        let terms = [(g, sp, gm, polarity * vgs), (dp, sp, gds, polarity * vds)];
+        stamper.linear_current(dp, polarity * id, &terms);
+        stamper.linear_current(sp, -polarity * id, &terms.map(|(a, c, x, v)| (a, c, -x, v)));
 
         // Gate junctions: diode current plus depletion charge (grading 0.5).
         let gmin = ctx.gmin;
-        for (node, v, cz, q) in [(sp, vgs, p.cgs, st + 2), (dp, vgd, p.cgd, st + 4)] {
-            let (i, gj) = pn(v, p.is, vte);
-            let (qj, cj) = depletion(v, cz, p.pb, 0.5, p.fc);
-            let (a0, iq) = ctx.ddt(q, qj);
+        for (node, v, cz, q) in [
+            (sp, vgs, params.cgs, first_state + 2),
+            (dp, vgd, params.cgd, first_state + 4),
+        ] {
+            let (i, gj) = pn(v, params.is, vte);
+            let (qj, cj) = depletion(v, cz, params.pb, 0.5, params.fc);
+            let (a0, iq) = ctx.derivative(q, qj);
             let gx = gj + gmin + a0 * cj;
-            s.conductance(g, node, gx);
-            s.current(g, node, ty * (i + gmin * v + iq) - gx * ty * v);
+            stamper.conductance(g, node, gx);
+            stamper.current(g, node, polarity * (i + gmin * v + iq) - gx * polarity * v);
         }
     }
 }

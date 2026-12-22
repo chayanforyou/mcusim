@@ -57,6 +57,17 @@ pub(crate) enum Sleep {
     Wfe,
 }
 
+/// Which Cortex-M core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Core {
+    /// Cortex-M0+ (ARMv6-M): two-stage pipeline, two priority bits.
+    M0Plus,
+    /// Cortex-M3 (ARMv7-M).
+    M3,
+    /// Cortex-M4F (ARMv7E-M with the DSP instructions and the FPU).
+    M4F,
+}
+
 /// The processor core.
 #[derive(Debug, Clone)]
 pub struct Cpu {
@@ -84,9 +95,10 @@ pub struct Cpu {
     /// CONTROL: nPRIV (0), SPSEL (1), FPCA (2).
     pub(crate) control: u32,
     pub(crate) scs: Scs,
-    pub(crate) fp: Fpu,
+    pub(crate) fpu: Fpu,
+    pub(crate) core: Core,
     /// Cortex-M4F (DSP instructions and FPU).
-    pub(crate) m4: bool,
+    pub(crate) is_m4: bool,
     pub(crate) exclusive: bool,
     /// Sleeping in WFI (or on exit) or in WFE.
     pub(crate) sleep: Option<Sleep>,
@@ -102,7 +114,8 @@ pub struct Cpu {
 
 impl Cpu {
     /// A core after power-on (call [`Cpu::reset`] before running).
-    pub fn new(m4: bool, irqs: u32, calib: u32) -> Self {
+    pub fn new(core: Core, irqs: u32, calib: u32) -> Self {
+        let m4 = core == Core::M4F;
         Self {
             r: [0; 16],
             pc: 0,
@@ -121,9 +134,10 @@ impl Cpu {
             faultmask: false,
             basepri: 0,
             control: 0,
-            scs: Scs::new(m4, irqs, calib),
-            fp: Fpu::default(),
-            m4,
+            scs: Scs::new(core, irqs, calib),
+            fpu: Fpu::default(),
+            core,
+            is_m4: m4,
             exclusive: false,
             sleep: None,
             event: false,
@@ -137,7 +151,7 @@ impl Cpu {
     /// Reset: SP and PC from the vector table at address 0.
     pub fn reset<B: Bus>(&mut self, bus: &mut B) {
         let cycles = self.cycles;
-        *self = Self::new(self.m4, self.scs.irqs, self.scs.systick.calib);
+        *self = Self::new(self.core, self.scs.irqs, self.scs.systick.calib);
         self.cycles = cycles;
         self.scs.cyccnt_at = cycles;
         let sp = bus.read(0, 4).unwrap_or(0);
@@ -184,18 +198,38 @@ impl Cpu {
         }
     }
 
+    /// Extra cycles of a taken branch: the pipeline refill.
+    #[inline]
+    fn refill(&self) -> u32 {
+        if self.core == Core::M0Plus {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Exception entry latency: 15 cycles on the Cortex-M0+, 12 on the
+    /// Cortex-M3/M4 (zero wait-state memory).
+    fn entry_cycles(&self) -> u32 {
+        if self.core == Core::M0Plus {
+            15
+        } else {
+            12
+        }
+    }
+
     /// `BranchWritePC` / `ALUWritePC`.
     #[inline]
     pub(crate) fn branch(&mut self, addr: u32) {
         self.npc = addr & !1;
-        self.extra += 2;
+        self.extra += self.refill();
     }
 
     /// `BXWritePC` / `LoadWritePC`: interworking branch or exception return.
     pub(crate) fn bx(&mut self, addr: u32) -> Result<(), Fault> {
         if self.ipsr != 0 && addr >> 28 == 0xf {
             self.exc_return = Some(addr);
-            self.extra += 2;
+            self.extra += self.refill();
             return Ok(());
         }
         if addr & 1 == 0 {
@@ -261,7 +295,7 @@ impl Cpu {
             self.v = v >> 28 & 1 != 0;
             self.q = v >> 27 & 1 != 0;
         }
-        if ge && self.m4 {
+        if ge && self.is_m4 {
             self.ge = v >> 16 & 15;
         }
     }
@@ -399,8 +433,9 @@ impl Cpu {
             if self.scs.group(p) < self.execution_priority() {
                 let ret = self.pc;
                 self.take_exception(bus, e, ret);
-                self.tick(12);
-                return 12;
+                let n = self.entry_cycles();
+                self.tick(n);
+                return n;
             }
         }
         self.extra = 0;
@@ -417,7 +452,7 @@ impl Cpu {
             Err(f) => {
                 self.exc_return = None;
                 self.fault(bus, f);
-                12
+                self.entry_cycles()
             }
         };
         self.tick(n);
@@ -580,7 +615,7 @@ impl Cpu {
     /// Exception entry (B1.5.6): stack the frame, switch to handler mode
     /// and jump to the vector.
     fn take_exception<B: Bus>(&mut self, bus: &mut B, e: u32, ret: u32) {
-        let fp_frame = self.m4 && self.control & 4 != 0;
+        let fp_frame = self.is_m4 && self.control & 4 != 0;
         let size = if fp_frame { 0x68 } else { 0x20 };
         let sp = self.r[13];
         let force8 = self.scs.ccr & 0x200 != 0 || fp_frame;
@@ -594,8 +629,8 @@ impl Cpu {
             self.r[0], self.r[1], self.r[2], self.r[3], self.r[12], self.r[14], ret, xpsr,
         ];
         if fp_frame {
-            words.extend_from_slice(&self.fp.s[..16]);
-            words.extend_from_slice(&[self.fp.fpscr, 0]);
+            words.extend_from_slice(&self.fpu.s[..16]);
+            words.extend_from_slice(&[self.fpu.fpscr, 0]);
         }
         for (k, w) in words.iter().enumerate() {
             if self.write_aligned(bus, frame + 4 * k as u32, *w).is_err() {
@@ -642,7 +677,7 @@ impl Cpu {
 
     /// Exception return (B1.5.8).
     fn exception_return<B: Bus>(&mut self, bus: &mut B, exc: u32) -> Result<(), Fault> {
-        if !matches!(exc & 0xf, 1 | 9 | 0xd) || (exc & 0x10 == 0 && !self.m4) {
+        if !matches!(exc & 0xf, 1 | 9 | 0xd) || (exc & 0x10 == 0 && !self.is_m4) {
             return Err(Fault::Usage(INVPC));
         }
         let e = self.ipsr;
@@ -666,8 +701,8 @@ impl Cpu {
         self.r[14] = words[5];
         self.pc = words[6] & !1;
         if fp_frame {
-            self.fp.s[..16].copy_from_slice(&words[8..24]);
-            self.fp.fpscr = words[24];
+            self.fpu.s[..16].copy_from_slice(&words[8..24]);
+            self.fpu.fpscr = words[24];
         }
         let mut sp = frame + if fp_frame { 0x68 } else { 0x20 };
         if xpsr & 1 << 9 != 0 {
@@ -680,7 +715,7 @@ impl Cpu {
         if to_thread {
             self.control = self.control & !2 | u32::from(psp) << 1;
         }
-        if self.m4 {
+        if self.is_m4 {
             self.control = self.control & !4 | u32::from(fp_frame) << 2;
         }
         self.exclusive = false;
@@ -712,7 +747,7 @@ impl Cpu {
             16 => u32::from(self.primask),
             17 | 18 => self.basepri,
             19 => u32::from(self.faultmask),
-            20 => self.control & if self.m4 { 7 } else { 3 },
+            20 => self.control & if self.is_m4 { 7 } else { 3 },
             _ => 0,
         }
     }
@@ -742,7 +777,7 @@ impl Cpu {
                     self.control = self.control & !2 | v & 2;
                     self.use_psp(v & 2 != 0);
                 }
-                if self.m4 {
+                if self.is_m4 {
                     self.control = self.control & !4 | v & 4;
                 }
             }
@@ -822,7 +857,7 @@ mod tests {
         put(0x40, &[wait, 0x3001, 0xe7fc]);
         put(0x80, &[0x3401, 0x4770]);
         let mut bus = Mem(flash, vec![0; 0x1000]);
-        let mut cpu = Cpu::new(false, 32, 0);
+        let mut cpu = Cpu::new(super::Core::M3, 32, 0);
         cpu.reset(&mut bus);
         cpu.scs.scr = scr;
         cpu.scs.systick.ctrl = 7;

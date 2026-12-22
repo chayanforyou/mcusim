@@ -2,16 +2,24 @@
  * Readings of the voltmeters, ammeters and frequency counters in a running
  * circuit, from the trace buffer (see `lib/meter`). Refreshed a few times a second.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Part } from "@/editor/model";
 import { GROUND_NET } from "@/editor/netlist";
 import type { TraceBuffer } from "@/engine/trace";
-import { counterReading, meterReading, powerReading, type MeterInput } from "@/lib/meter";
+import {
+  counterReading,
+  meterReading,
+  newCounter,
+  powerReading,
+  type EdgeCounter,
+  type MeterInput,
+} from "@/lib/meter";
 
 const REFRESH_MS = 250;
 
 /** Voltage column of `net`; undefined for ground (zero). */
-export const col = (net: string | undefined) => (net && net !== GROUND_NET ? `v:${net}` : undefined);
+export const voltageColumn = (net: string | undefined) =>
+  net && net !== GROUND_NET ? `v:${net}` : undefined;
 
 /** What each meter part reads, by part id (a wattmeter: its voltage pair and current column). */
 export function meterInputs(
@@ -19,20 +27,25 @@ export function meterInputs(
   nets: Record<string, string[]>,
 ): Record<string, MeterInput & { current?: string }> {
   const out: Record<string, MeterInput & { current?: string }> = {};
-  for (const p of parts) {
-    if (p.kind === "ammeter") out[p.id] = { pos: `i:${p.id}` };
-    else if (p.kind === "voltmeter" && nets[p.id])
-      out[p.id] = { pos: col(nets[p.id][0]), neg: col(nets[p.id][1]) };
-    else if (p.kind === "freqCounter" && nets[p.id]) out[p.id] = { pos: col(nets[p.id][0]) };
-    else if (p.kind === "wattmeter" && nets[p.id])
-      out[p.id] = { pos: col(nets[p.id][2]), neg: col(nets[p.id][3]), current: `i:${p.id}` };
+  for (const part of parts) {
+    if (part.kind === "ammeter") out[part.id] = { pos: `i:${part.id}` };
+    else if (part.kind === "voltmeter" && nets[part.id])
+      out[part.id] = { pos: voltageColumn(nets[part.id][0]), neg: voltageColumn(nets[part.id][1]) };
+    else if (part.kind === "freqCounter" && nets[part.id])
+      out[part.id] = { pos: voltageColumn(nets[part.id][0]) };
+    else if (part.kind === "wattmeter" && nets[part.id])
+      out[part.id] = {
+        pos: voltageColumn(nets[part.id][2]),
+        neg: voltageColumn(nets[part.id][3]),
+        current: `i:${part.id}`,
+      };
   }
   return out;
 }
 
 /** Ids of the ammeters and wattmeters, whose currents the run must stream. */
 export const ammeterIds = (parts: Part[]) =>
-  parts.filter((p) => p.kind === "ammeter" || p.kind === "wattmeter").map((p) => p.id);
+  parts.filter((part) => part.kind === "ammeter" || part.kind === "wattmeter").map((part) => part.id);
 
 export function useMeters(
   parts: Part[],
@@ -41,31 +54,39 @@ export function useMeters(
   running: boolean,
 ) {
   const inputs = useMemo(() => meterInputs(parts, nets), [parts, nets]);
+  /** Edges counted by each frequency counter in this run, by part id. */
+  const counters = useRef(new Map<string, EdgeCounter>());
   const [readings, setReadings] = useState<Record<string, number | null>>({});
   useEffect(() => {
     const ids = Object.keys(inputs);
     if (!running || ids.length === 0) return;
-    const byId = new Map(parts.map((p) => [p.id, p]));
+    const byId = new Map(parts.map((part) => [part.id, part]));
+    const counter = (id: string) => {
+      const known = counters.current.get(id) ?? newCounter();
+      counters.current.set(id, known);
+      return known;
+    };
     const update = () => {
       const next: Record<string, number | null> = {};
       for (const id of ids) {
-        const p = byId.get(id)!;
+        const part = byId.get(id)!;
         const m = inputs[id];
         next[id] =
-          p.kind === "wattmeter"
-            ? powerReading(buffer, m, m.current!, p.params.mode, p.params.window)
-            : p.kind === "freqCounter"
+          part.kind === "wattmeter"
+            ? powerReading(buffer, m, m.current!, part.params.mode, part.params.window)
+            : part.kind === "freqCounter"
               ? m.pos
                 ? counterReading(
                     buffer,
                     m.pos,
-                    p.params.mode,
-                    p.params.gate,
-                    p.params.threshold,
-                    p.params.hysteresis,
+                    part.params.mode,
+                    part.params.gate,
+                    part.params.threshold,
+                    part.params.hysteresis,
+                    counter(id),
                   )
                 : null
-              : meterReading(buffer, m, p.params.ac ? "ac" : "dc", p.params.window);
+              : meterReading(buffer, m, part.params.ac ? "ac" : "dc", part.params.window);
       }
       setReadings(next);
     };

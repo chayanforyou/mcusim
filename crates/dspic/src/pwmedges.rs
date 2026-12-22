@@ -26,8 +26,8 @@ type Segment = (u64, u64, PwmState);
 
 /// The state after a reset (but for PWMCON1, see `Dspic::pwmcon1_reset`).
 const INIT: PwmState = PwmState {
-    t0: 0,
-    p: 1,
+    period_start: 0,
+    period: 1,
     ptper: 0,
     pdc: [0; 3],
     ovdcon: 0x3F00,
@@ -68,12 +68,16 @@ fn segments(records: &[(u64, PwmState)], t0: u64, t1: u64) -> Vec<Segment> {
 fn gen_points(seg: Segment, n: usize, margin2: i64) -> Edges {
     let (s, e, st) = seg;
     let (s2, e2) = (2 * s as i64 - margin2, 2 * e as i64);
-    if !st.running || st.p == 0 {
+    if !st.running || st.period == 0 {
         return vec![(s2, false)];
     }
     let d = i64::from(st.pdc[n - 1]);
     let updown = st.ptcon & 3 >= 2;
-    let (p, p2, t0_2) = (st.p as i64, 2 * st.p as i64, 2 * st.t0 as i64);
+    let (p, p2, t0_2) = (
+        st.period as i64,
+        2 * st.period as i64,
+        2 * st.period_start as i64,
+    );
     let mut pts = Vec::new();
     let mut k = if s2 >= t0_2 { (s2 - t0_2) / p2 } else { 0 };
     if s2 < t0_2 {

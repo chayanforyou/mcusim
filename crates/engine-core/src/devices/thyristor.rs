@@ -18,7 +18,7 @@
 use crate::device::{Ctx, Device, Node, Slots, Solution, Stamper};
 
 use super::junction::{limit, pn, vcrit};
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 
 /// SCR, TRIAC or DIAC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -36,15 +36,15 @@ pub enum ThyristorKind {
 }
 
 const PARAMS: [Param; 9] = [
-    p(&["VDRM"], 600.0),
-    p(&["IGT"], 5e-3),
-    p(&["VGT"], 0.7),
-    p(&["IH"], 5e-3),
-    p(&["VT0"], 1.0),
-    p(&["RT"], 0.03),
-    p(&["ROFF"], 100e6),
-    p(&["VBO"], 32.0),
-    p(&["DV"], 6.0),
+    param(&["VDRM"], 600.0),
+    param(&["IGT"], 5e-3),
+    param(&["VGT"], 0.7),
+    param(&["IH"], 5e-3),
+    param(&["VT0"], 1.0),
+    param(&["RT"], 0.03),
+    param(&["ROFF"], 100e6),
+    param(&["VBO"], 32.0),
+    param(&["DV"], 6.0),
 ];
 
 const VT: f64 = 0.025_852;
@@ -105,7 +105,7 @@ pub struct Thyristor {
     /// Gate (unused for a DIAC).
     pub g: Node,
     /// Parameters.
-    pub p: ThyristorParams,
+    pub params: ThyristorParams,
 }
 
 /// State slots: main junction forward, main reverse, gate forward, gate reverse.
@@ -114,17 +114,17 @@ const SLOTS: usize = 4;
 impl Thyristor {
     /// Saturation current of the on-state junction: 1 A at VT0.
     fn is_on(&self) -> f64 {
-        1.0 / (self.p.vt0 / (N_ON * VT)).exp()
+        1.0 / (self.params.vt0 / (N_ON * VT)).exp()
     }
 
     fn is_gate(&self) -> f64 {
-        self.p.igt / (self.p.vgt / VT).exp()
+        self.params.igt / (self.params.vgt / VT).exp()
     }
 
     /// Holding voltage a DIAC's junction sits behind.
     fn shift(&self) -> f64 {
         if self.kind == ThyristorKind::Diac {
-            self.p.vbo - self.p.dv
+            self.params.vbo - self.params.dv
         } else {
             0.0
         }
@@ -155,7 +155,7 @@ fn junction(
     shift: f64,
     slot: usize,
 ) {
-    let v_iter = sign * (ctx.v(a) - ctx.v(c)) - shift;
+    let v_iter = sign * (ctx.voltage_at(a) - ctx.voltage_at(c)) - shift;
     let v_old = ctx.states.now[slot];
     let (v, limited) = limit(v_iter, v_old, vte, vcrit(is, vte));
     ctx.limited |= limited;
@@ -204,51 +204,61 @@ impl Device for Thyristor {
 
     fn after_step(&self, x: &Solution<'_>, at: Slots, inputs: &mut [f64]) -> bool {
         let on = inputs[0] >= 0.5;
-        let i_main = (x.v(self.a) - x.internal(at, 0)) / self.p.rt;
-        let v = x.v(self.a) - x.v(self.k);
+        let i_main = (x.voltage_at(self.a) - x.internal(at, 0)) / self.params.rt;
+        let v = x.voltage_at(self.a) - x.voltage_at(self.k);
         let next = if on {
             match self.kind {
-                ThyristorKind::Scr | ThyristorKind::Put => i_main >= self.p.ih,
-                _ => i_main.abs() >= self.p.ih,
+                ThyristorKind::Scr | ThyristorKind::Put => i_main >= self.params.ih,
+                _ => i_main.abs() >= self.params.ih,
             }
         } else {
             let ig = if self.kind == ThyristorKind::Put {
-                self.gate_current(x.v(self.a) - x.v(self.g))
+                self.gate_current(x.voltage_at(self.a) - x.voltage_at(self.g))
             } else {
-                self.gate_current(x.v(self.g) - x.v(self.k))
+                self.gate_current(x.voltage_at(self.g) - x.voltage_at(self.k))
             };
             match self.kind {
                 ThyristorKind::Scr | ThyristorKind::Put => {
-                    v > 0.0 && (ig >= self.p.igt || v >= self.p.vdrm)
+                    v > 0.0 && (ig >= self.params.igt || v >= self.params.vdrm)
                 }
-                ThyristorKind::Triac => ig.abs() >= self.p.igt || v.abs() >= self.p.vdrm,
-                ThyristorKind::Diac => v.abs() >= self.p.vbo,
+                ThyristorKind::Triac => ig.abs() >= self.params.igt || v.abs() >= self.params.vdrm,
+                ThyristorKind::Diac => v.abs() >= self.params.vbo,
             }
         };
         inputs[0] = f64::from(u8::from(next));
         next != on
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        let j = s.internal(at, 0);
-        s.conductance(self.a, j, 1.0 / self.p.rt);
-        let st = at.state;
-        if ctx.input(at, 0) >= 0.5 {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, slots: Slots) {
+        let j = stamper.internal(slots, 0);
+        stamper.conductance(self.a, j, 1.0 / self.params.rt);
+        let st = slots.state;
+        if ctx.input(slots, 0) >= 0.5 {
             let (is, vte, shift) = (self.is_on(), N_ON * VT, self.shift());
-            junction(s, ctx, j, self.k, is, vte, 1.0, shift, st);
+            junction(stamper, ctx, j, self.k, is, vte, 1.0, shift, st);
             if matches!(self.kind, ThyristorKind::Triac | ThyristorKind::Diac) {
-                junction(s, ctx, j, self.k, is, vte, -1.0, shift, st + 1);
+                junction(stamper, ctx, j, self.k, is, vte, -1.0, shift, st + 1);
             }
         } else {
-            s.conductance(j, self.k, 1.0 / self.p.roff);
+            stamper.conductance(j, self.k, 1.0 / self.params.roff);
         }
         if self.kind == ThyristorKind::Put {
-            junction(s, ctx, self.a, self.g, self.is_gate(), VT, 1.0, 0.0, st + 2);
+            junction(
+                stamper,
+                ctx,
+                self.a,
+                self.g,
+                self.is_gate(),
+                VT,
+                1.0,
+                0.0,
+                st + 2,
+            );
         } else if self.kind != ThyristorKind::Diac {
             let is = self.is_gate();
-            junction(s, ctx, self.g, self.k, is, VT, 1.0, 0.0, st + 2);
+            junction(stamper, ctx, self.g, self.k, is, VT, 1.0, 0.0, st + 2);
             if self.kind == ThyristorKind::Triac {
-                junction(s, ctx, self.g, self.k, is, VT, -1.0, 0.0, st + 3);
+                junction(stamper, ctx, self.g, self.k, is, VT, -1.0, 0.0, st + 3);
             }
         }
     }

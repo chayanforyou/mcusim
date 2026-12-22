@@ -64,7 +64,7 @@ fn digest(m: &mut Pic) -> u64 {
         h = h.wrapping_mul(0x100_0000_01B3) ^ u64::from(m.peek(a));
     }
     for e in m.take_events() {
-        h = h.wrapping_mul(0x100_0000_01B3) ^ e.t ^ (e.pin as u64) << 40;
+        h = h.wrapping_mul(0x100_0000_01B3) ^ e.time ^ (e.pin as u64) << 40;
     }
     h
 }

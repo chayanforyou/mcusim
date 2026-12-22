@@ -21,12 +21,12 @@ const WIRE_PX = 6;
 const WIRE_IN_PAD = GRID / 2;
 
 /**
- * The part, wire or note under the pointer, in this order:
- * 1. while running, a part the simulation operates (anywhere in its hit area);
- * 2. a part's drawn body (strokes, fills, text; a pin end too, where its lead is drawn);
- * 3. a wire: within 6 px, or inside a part's padded hit area within min(6 px, half a grid step);
- * 4. a part's padded hit area;
- * 5. a note.
+ * The part, wire or note under the pointer. While running, only a part the simulation operates
+ * (anywhere in its hit area). Else, in this order:
+ * 1. a part's drawn body (strokes, fills, text; a pin end too, where its lead is drawn);
+ * 2. a wire: within 6 px, or inside a part's padded hit area within min(6 px, half a grid step);
+ * 3. a part's padded hit area;
+ * 4. a note.
  */
 export function pick(o: {
   under: readonly PartUnder[];
@@ -41,10 +41,10 @@ export function pick(o: {
   const only = (id: string): Selection => ({ parts: [id], wires: [] });
   if (o.running) {
     const operable = o.under.find((u) => {
-      const part = o.parts.find((q) => q.id === u.id);
+      const part = o.parts.find((part) => part.id === u.id);
       return part && PARTS[part.kind].interactive;
     });
-    if (operable) return only(operable.id);
+    return operable ? only(operable.id) : NOTHING;
   }
   const body = o.under.find((u) => u.body);
   if (body) return only(body.id);
@@ -56,20 +56,22 @@ export function pick(o: {
   return note ? { parts: [], wires: [], notes: [note] } : NOTHING;
 }
 
-/**
- * Hover key (`p:`, `w:` or `n:` and the id) of pick result `t`, or null: nothing there, or
- * a part the running simulation operates (a click actuates it instead of selecting it).
- */
-export function hoverKey(t: Selection, parts: readonly Part[], running: boolean): string | null {
-  const part = parts.find((q) => q.id === t.parts[0]);
-  if (part) return running && PARTS[part.kind].interactive ? null : `p:${part.id}`;
+/** Hover key (`p:`, `w:` or `n:` and the id) of pick result `t`, or null with nothing there. */
+export function hoverKey(t: Selection): string | null {
+  if (t.parts[0]) return `p:${t.parts[0]}`;
   if (t.wires[0]) return `w:${t.wires[0]}`;
   return t.notes?.[0] ? `n:${t.notes[0]}` : null;
 }
 
 /**
- * Whether hover shows now: only where a click would select, with the select tool, no part
- * being placed, no gesture under way (drag, marquee, pan, pinch) and the space-bar hand off.
+ * Whether hover shows now: only where a click would select, so while stopped, with the select
+ * tool, no part being placed, no gesture under way (drag, marquee, pan, pinch) and the space-bar
+ * hand off.
  */
-export const hoverShows = (s: { tool: string; placing: boolean; gesture: string; spaceHeld: boolean }) =>
-  s.tool === "select" && !s.placing && s.gesture === "none" && !s.spaceHeld;
+export const hoverShows = (s: {
+  running: boolean;
+  tool: string;
+  placing: boolean;
+  gesture: string;
+  spaceHeld: boolean;
+}) => !s.running && s.tool === "select" && !s.placing && s.gesture === "none" && !s.spaceHeld;

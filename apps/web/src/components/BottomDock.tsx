@@ -95,10 +95,12 @@ export function BottomDock(p: {
   /** Scope panel content (null while the scope is in its own window). */
   scope: ReactNode;
   logic: ReactNode;
+  /** Null leaves the Serial tab out: no port is in use. */
   serial: ReactNode;
   instruments: InstrumentTab[];
   engine: EngineStatus;
 }) {
+  const tabs = TABS.filter((t) => t.id !== "serial" || p.serial !== null);
   const short = useSyncExternalStore(subscribeShort, isShort, () => false);
   const [chosen, setOpen] = useState<boolean | null>(null);
   const open = chosen ?? !short;
@@ -109,7 +111,7 @@ export function BottomDock(p: {
   const { windows, setWindow } = useDockWindows();
 
   const inst = p.instruments.find((i) => `inst:${i.id}` === p.tab);
-  const current = TABS.find((t) => t.id === p.tab) ?? (inst ? null : TABS[TABS.length - 1]);
+  const current = tabs.find((t) => t.id === p.tab) ?? (inst ? null : tabs[tabs.length - 1]);
 
   // The active scope or logic view publishes its controls; only `held` is rendered from it.
   const view = useRef<ViewControls | null>(null);
@@ -204,17 +206,17 @@ export function BottomDock(p: {
           role="tablist"
           className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
         >
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               role="tab"
               type="button"
-              aria-selected={p.tab === t.id}
+              aria-selected={current === t}
               onClick={() => {
                 p.onTab(t.id);
                 setOpen(true);
               }}
-              className={`${tabClass} ${p.tab === t.id && open ? activeTab : idleTab}`}
+              className={`${tabClass} ${current === t && open ? activeTab : idleTab}`}
             >
               <t.icon size={14} />
               {t.label}
@@ -336,17 +338,19 @@ export function BottomDock(p: {
           </ViewHost.Provider>
         </div>
       )}
-      {TABS.filter((t) => floats(t.id)).map((t) => (
-        <FloatingPanel
-          key={t.id}
-          title={t.label}
-          layout={windows[t.id]}
-          onLayout={(l) => setWindow(t.id, l)}
-          onDock={() => float(t.id, false)}
-        >
-          {content(t.id)}
-        </FloatingPanel>
-      ))}
+      {tabs
+        .filter((t) => floats(t.id))
+        .map((t) => (
+          <FloatingPanel
+            key={t.id}
+            title={t.label}
+            layout={windows[t.id]}
+            onLayout={(layout) => setWindow(t.id, layout)}
+            onDock={() => float(t.id, false)}
+          >
+            {content(t.id)}
+          </FloatingPanel>
+        ))}
       {feedback && (
         <FeedbackDialog app={APP_VERSION} engine={engineText} onClose={() => setFeedback(false)} />
       )}

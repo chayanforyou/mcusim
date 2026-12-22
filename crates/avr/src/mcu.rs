@@ -49,6 +49,20 @@ pub struct PinEvent {
     pub drive: Drive,
 }
 
+/// A byte the SPI master sends, told as a whole instead of edge by edge
+/// (see [`Atmega328p::set_spi_link`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Burst {
+    /// CPU cycle of the write to SPDR.
+    pub cycle: u64,
+    /// Cycle of the first rising SCK edge, and cycles from one to the next.
+    pub first: u64,
+    /// See `first`.
+    pub period: u64,
+    /// The bits in the order sent, from the top bit on.
+    pub byte: u8,
+}
+
 /// Why [`Atmega328p::run`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -103,9 +117,9 @@ pub struct Atmega328p {
     pub(crate) outs: Outs,
     /// Pin directions or modes changed: recompute every drive.
     pub(crate) dirty: bool,
-    pub(crate) t0: Timer,
-    pub(crate) t1: Timer,
-    pub(crate) t2: Timer,
+    pub(crate) timer0: Timer,
+    pub(crate) timer1: Timer,
+    pub(crate) timer2: Timer,
     pub(crate) adc: Adc,
     pub(crate) usart: Usart,
     pub(crate) spi: Spi,
@@ -156,9 +170,9 @@ impl Atmega328p {
             events: Vec::new(),
             outs: Outs::default(),
             dirty: false,
-            t0: Timer::timer0(),
-            t1: Timer::timer1(),
-            t2: Timer::timer2(),
+            timer0: Timer::timer0(),
+            timer1: Timer::timer1(),
+            timer2: Timer::timer2(),
             adc: Adc::default(),
             usart: Usart::default(),
             spi: Spi::default(),
@@ -183,12 +197,12 @@ impl Atmega328p {
         self.halted = false;
         self.set_sp(RAMEND);
         self.data[MCUSR] = cause;
-        self.t0 = Timer::timer0();
-        self.t1 = Timer::timer1();
-        self.t2 = Timer::timer2();
+        self.timer0 = Timer::timer0();
+        self.timer1 = Timer::timer1();
+        self.timer2 = Timer::timer2();
         self.adc = Adc::default();
         self.usart = Usart::default();
-        self.spi = Spi::default();
+        self.spi.reset();
         self.twi = Twi::default();
         Usart::reset_regs(&mut self.data[..]);
         Twi::reset_regs(&mut self.data[..]);
@@ -249,6 +263,17 @@ impl Atmega328p {
         std::mem::take(&mut self.events)
     }
 
+    /// Bytes the SPI master sends from now on stay off SCK and MOSI (which
+    /// takes its last level only) and are told as [`Burst`]s.
+    pub fn set_spi_link(&mut self, link: bool) {
+        self.spi.link = link;
+    }
+
+    /// Bursts started since the last call, in time order.
+    pub fn take_bursts(&mut self) -> Vec<Burst> {
+        std::mem::take(&mut self.spi.bursts)
+    }
+
     /// Bytes the USART has finished sending since the last call.
     pub fn take_serial(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.usart.sent)
@@ -306,8 +331,8 @@ impl Atmega328p {
         }
         let Self {
             data,
-            t0,
-            t1,
+            timer0,
+            timer1,
             spi,
             twi,
             outs,
@@ -315,13 +340,13 @@ impl Atmega328p {
             ..
         } = self;
         if p == pin(2, 4) {
-            t0.external_edge(&mut data[..], rose, cycle, outs);
+            timer0.external_edge(&mut data[..], rose, cycle, outs);
         }
         if p == pin(2, 5) {
-            t1.external_edge(&mut data[..], rose, cycle, outs);
+            timer1.external_edge(&mut data[..], rose, cycle, outs);
         }
         if p == pin(0, 0) {
-            t1.capture_edge(&mut data[..], rose);
+            timer1.capture_edge(&mut data[..], rose);
         }
         spi.pin_changed(&mut data[..], *pins, p, cycle, outs);
         twi.pin_changed(&mut data[..], *pins, p, cycle, outs);
@@ -410,7 +435,7 @@ impl Atmega328p {
         // Pin levels are read when the notes are flushed, after the step: an
         // SPI clock with more than one edge in the step would lose pulses
         // (clk/2 toggles SCK every cycle), so step it a cycle at a time.
-        if n > 1 && self.spi.busy() && u64::from(n) > Spi::half_period(&self.data[..]) {
+        if n > 1 && self.spi.clocking() && u64::from(n) > Spi::half_period(&self.data[..]) {
             for _ in 0..n {
                 self.tick_by(1);
             }
@@ -428,9 +453,9 @@ impl Atmega328p {
             data,
             pins,
             outs,
-            t0,
-            t1,
-            t2,
+            timer0,
+            timer1,
+            timer2,
             adc,
             usart,
             spi,
@@ -441,13 +466,13 @@ impl Atmega328p {
         // Stopped peripherals are skipped (the checks are their own early exits).
         if !deep {
             if data[TCCR0B] & 7 != 0 {
-                t0.tick(data, from, to, outs);
+                timer0.tick(data, from, to, outs);
             }
             if data[TCCR1B] & 7 != 0 {
-                t1.tick(data, from, to, outs);
+                timer1.tick(data, from, to, outs);
             }
             if data[TCCR2B] & 7 != 0 {
-                t2.tick(data, from, to, outs);
+                timer2.tick(data, from, to, outs);
             }
             if adc.busy() {
                 adc.tick(data, from, to);
@@ -538,10 +563,10 @@ impl Atmega328p {
             };
         }
         let oc = self
-            .t0
+            .timer0
             .drives(data, p)
-            .or_else(|| self.t1.drives(data, p))
-            .or_else(|| self.t2.drives(data, p));
+            .or_else(|| self.timer1.drives(data, p))
+            .or_else(|| self.timer2.drives(data, p));
         match (dir, oc) {
             (true, Some(v)) => level(v),
             (true, None) => level(out),
@@ -641,7 +666,7 @@ impl Atmega328p {
     pub(crate) fn read(&mut self, addr: usize) -> u8 {
         let Self {
             data,
-            t1,
+            timer1,
             adc,
             usart,
             spi,
@@ -653,8 +678,8 @@ impl Atmega328p {
                 let port = (addr - PINB) / 3;
                 (self.pins >> (8 * port)) as u8
             }
-            TCNT1L | ICR1L | OCR1AL | OCR1BL => t1.read_low(data, addr),
-            TCNT1H | ICR1H | OCR1AH | OCR1BH => t1.read_high(),
+            TCNT1L | ICR1L | OCR1AL | OCR1BL => timer1.read_low(data, addr),
+            TCNT1H | ICR1H | OCR1AH | OCR1BH => timer1.read_high(),
             ADCL | ADCH => adc.read(data, addr),
             UDR0 => usart.read_udr(data),
             SPDR | SPSR => spi.read(data, addr),
@@ -673,9 +698,9 @@ impl Atmega328p {
         let cycle = self.cycle;
         let Self {
             data,
-            t0,
-            t1,
-            t2,
+            timer0,
+            timer1,
+            timer2,
             adc,
             usart,
             spi,
@@ -696,26 +721,26 @@ impl Atmega328p {
             }
             TIFR0 | TIFR1 | TIFR2 | EIFR | PCIFR => d[addr] &= !v,
             TCCR0A | TCCR0B | TCNT0 | OCR0A | OCR0B => {
-                t0.write(d, addr, v, cycle, outs);
+                timer0.write(d, addr, v, cycle, outs);
                 self.dirty = true;
             }
             TCCR2A | TCCR2B | TCNT2 | OCR2A | OCR2B => {
-                t2.write(d, addr, v, cycle, outs);
+                timer2.write(d, addr, v, cycle, outs);
                 self.dirty = true;
             }
             TCCR1A | TCCR1B | TCCR1C | TCNT1L | TCNT1H | ICR1L | ICR1H | OCR1AL | OCR1AH
             | OCR1BL | OCR1BH => {
-                t1.write(d, addr, v, cycle, outs);
+                timer1.write(d, addr, v, cycle, outs);
                 self.dirty = true;
             }
             GTCCR => {
                 // PSRSYNC (bit 0) resets the T0/T1 prescaler, PSRASY (bit 1) T2's.
                 if v & 1 != 0 {
-                    t0.reset_prescaler(cycle);
-                    t1.reset_prescaler(cycle);
+                    timer0.reset_prescaler(cycle);
+                    timer1.reset_prescaler(cycle);
                 }
                 if v & 2 != 0 {
-                    t2.reset_prescaler(cycle);
+                    timer2.reset_prescaler(cycle);
                 }
                 d[addr] = v & 0x80;
             }

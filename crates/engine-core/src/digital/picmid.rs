@@ -8,7 +8,7 @@
 //! the sample is then taken again from the analog voltages at that instant.
 
 use super::{ChipDef, Console, Io, IoDrive, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use crate::devices::params::{param, read, ModelParams, Param};
 use pic::{by_name, config_words, parse_hex, Drive, Pic};
 
 /// Smallest and largest speculation window (instruction cycles).
@@ -40,7 +40,7 @@ enum Bor {
 /// BOR4V 2.1 / 4.0 V (DS40001291H Registers 14-1 and 14-2, Table 17-4).
 /// PIC16F84A has none (DS35007C). PIC16F628, 16F676, 16F72 and 16F73 were
 /// not checked: no BOR is modelled for them.
-fn bor(name: &str) -> Option<Bor> {
+fn brown_out_reset(name: &str) -> Option<Bor> {
     Some(match name {
         "PIC16F877A" | "PIC16F628A" => Bor::Bit6(4.0),
         "PIC12F629" | "PIC12F675" => Bor::Bit6(2.1),
@@ -81,17 +81,17 @@ fn bor_level(bor: &Bor, config1: u16, config2: u16) -> f64 {
 const MIN_RESET_PULSE: f64 = 2e-6;
 
 const PARAMS: [Param; 8] = [
-    p(&["VDD", "VCC"], 5.0),
-    p(&["FOSC", "CLOCK"], 4e6),
-    p(&["TR"], 10e-9),
+    param(&["VDD", "VCC"], 5.0),
+    param(&["FOSC", "CLOCK"], 4e6),
+    param(&["TR"], 10e-9),
     // Output: about 25 mA at 0.6 V drop (VOL 0.6 V at 8.5 mA, typical curves).
-    p(&["ROUT"], 40.0),
+    param(&["ROUT"], 40.0),
     // Weak pull-ups: about 250 µA at 5 V.
-    p(&["RPULL"], 20e3),
-    p(&["RIN"], 1e9),
-    p(&["VIH"], f64::NAN),
+    param(&["RPULL"], 20e3),
+    param(&["RIN"], 1e9),
+    param(&["VIH"], f64::NAN),
     // A crystal on OSC1 / OSC2 (`PowerPins::osc`): it sets FOSC.
-    p(&["XTAL"], f64::NAN),
+    param(&["XTAL"], f64::NAN),
 ];
 
 /// Build PIC `name` (e.g. "PIC16F877A"), or `None` if it is not one.
@@ -101,18 +101,18 @@ pub fn build(
     firmware: Option<&str>,
 ) -> Option<Result<ChipDef, String>> {
     let data = by_name(name)?;
-    Some(make(data, given, firmware.unwrap_or("")))
+    Some(build_chip(data, given, firmware.unwrap_or("")))
 }
 
-fn make(
+fn build_chip(
     data: &'static pic::devices::DeviceData,
     given: &ModelParams,
     firmware: &str,
 ) -> Result<ChipDef, String> {
     let lname = data.name.to_ascii_lowercase();
-    let [vdd, fosc, tr, rout, rpull, rin, vih, xtal] = read(&lname, &PARAMS, given)?;
+    let [vdd, fosc, transition, rout, rpull, rin, vih, xtal] = read(&lname, &PARAMS, given)?;
     let fosc = if xtal.is_nan() { fosc } else { xtal };
-    if !(vdd > 0.0 && fosc > 0.0 && tr >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
+    if !(vdd > 0.0 && fosc > 0.0 && transition >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
         return Err(format!(
             "{lname}: need VDD, FOSC, ROUT, RPULL, RIN > 0 and TR >= 0"
         ));
@@ -129,7 +129,7 @@ fn make(
     } else {
         config_words(firmware).map_err(|e| format!("firmware: {e}"))?
     };
-    let brown_out = match (bor(data.name), c1) {
+    let brown_out = match (brown_out_reset(data.name), c1) {
         (Some(b), Some(c1)) => MIN_VDD.max(bor_level(&b, c1, c2.unwrap_or(0x3FFF))),
         _ => MIN_VDD,
     };
@@ -147,8 +147,8 @@ fn make(
         vcc: vdd,
         vil: 0.2 * vdd,
         vih: if vih.is_nan() { 0.8 * vdd } else { vih },
-        tpd: 0.0,
-        tr,
+        delay: 0.0,
+        transition,
         rout,
         rin,
         rpull,
@@ -271,11 +271,11 @@ impl Midrange {
         changes.extend(
             events
                 .iter()
-                .map(|e| (e.t as f64 / fosc, e.pin, io_drive(e.drive))),
+                .map(|e| (e.time as f64 / fosc, e.pin, io_drive(e.drive))),
         );
         io.forecast = Some((from as f64 / self.fcy, changes));
         self.forecast
-            .extend(events.iter().map(|e| (e.t / 4, e.pin, e.drive)));
+            .extend(events.iter().map(|e| (e.time / 4, e.pin, e.drive)));
         if !self.halted {
             io.wake = Some(spec.cycle() as f64 / self.fcy);
         }
@@ -318,7 +318,7 @@ impl Midrange {
 
 impl Logic for Midrange {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let c = self.cycle_at(io.t);
+        let c = self.cycle_at(io.time);
         let Some(spec) = self.spec.take() else {
             let d = self.base.clone();
             self.commit(d, io);
@@ -344,7 +344,7 @@ impl Logic for Midrange {
         }
         // Re-run from the snapshot to the change; the device sees an input
         // from the first cycle edge after it crossed.
-        let c = (io.t * self.fcy - 1e-6).ceil().max(0.0) as u64;
+        let c = (io.time * self.fcy - 1e-6).ceil().max(0.0) as u64;
         let mut d = self.base.clone();
         self.run_to(&mut d, c);
         // Console bytes start on the RX line from now.

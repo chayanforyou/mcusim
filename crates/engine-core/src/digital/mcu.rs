@@ -13,8 +13,8 @@
 //! between [`MIN_AHEAD`] and [`MAX_AHEAD`] cycles, so re-running costs at
 //! most about as much as the simulation itself.
 
-use super::{ChipDef, Console, Io, IoDrive, Logic, PinKind, Timing};
-use crate::devices::params::{p, read, ModelParams, Param};
+use super::{Burst, ChipDef, Console, Io, IoDrive, Logic, PinKind, Timing};
+use crate::devices::params::{param, read, ModelParams, Param};
 use avr::{Atmega328p, Drive, PinEvent, Stop};
 
 /// Smallest and largest speculation window (cycles).
@@ -36,6 +36,9 @@ const PORT_PINS: [(u8, u8); 22] = {
     out
 };
 
+/// The SPI's clock and data as `Io` pins: PB5 and PB3.
+const SPI_LINK: (usize, usize) = (5, 3);
+
 /// Analog input of the AREF pin (after the 22 port pins), then the
 /// analog-only ADC6 and ADC7 of the TQFP/QFN packages.
 const AREF: usize = 22;
@@ -52,18 +55,18 @@ const MIN_RESET_PULSE: f64 = 2.5e-6;
 const EXTRF: u8 = 0x02;
 
 const PARAMS: [Param; 9] = [
-    p(&["VCC"], 5.0),
-    p(&["CLOCK", "F_CPU", "FCPU"], 16e6),
-    p(&["TR"], 10e-9),
-    p(&["ROUT"], 30.0),
-    p(&["RPULL"], 35e3),
-    p(&["RIN"], 1e9),
-    p(&["VIH"], f64::NAN),
+    param(&["VCC"], 5.0),
+    param(&["CLOCK", "F_CPU", "FCPU"], 16e6),
+    param(&["TR"], 10e-9),
+    param(&["ROUT"], 30.0),
+    param(&["RPULL"], 35e3),
+    param(&["RIN"], 1e9),
+    param(&["VIH"], f64::NAN),
     // A crystal on XTAL1 / XTAL2 (`PowerPins::osc`): it sets the clock
     // (assumed fuses: crystal oscillator, CKDIV8 off).
-    p(&["XTAL"], f64::NAN),
+    param(&["XTAL"], f64::NAN),
     // Brown-out detector level (V; 0 = off), when the firmware has no fuses.
-    p(&["BOD"], 0.0),
+    param(&["BOD"], 0.0),
 ];
 
 /// Address of the fuse bytes (low, high, extended) in an avr-gcc HEX file
@@ -97,9 +100,10 @@ pub fn build(
 }
 
 fn atmega328p(given: &ModelParams, firmware: &str, tqfp: bool) -> Result<ChipDef, String> {
-    let [vcc, clock, tr, rout, rpull, rin, vih, xtal, bod] = read("atmega328p", &PARAMS, given)?;
+    let [vcc, clock, transition, rout, rpull, rin, vih, xtal, bod] =
+        read("atmega328p", &PARAMS, given)?;
     let clock = if xtal.is_nan() { clock } else { xtal };
-    if !(vcc > 0.0 && clock > 0.0 && tr >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
+    if !(vcc > 0.0 && clock > 0.0 && transition >= 0.0 && rout > 0.0 && rpull > 0.0 && rin > 0.0) {
         return Err("atmega328p: need VCC, CLOCK, ROUT, RPULL, RIN > 0 and TR >= 0".into());
     }
     let mut image = if firmware.trim().is_empty() {
@@ -140,8 +144,8 @@ fn atmega328p(given: &ModelParams, firmware: &str, tqfp: bool) -> Result<ChipDef
         vcc,
         vil: 0.3 * vcc,
         vih: if vih.is_nan() { 0.6 * vcc } else { vih },
-        tpd: 0.0,
-        tr,
+        delay: 0.0,
+        transition,
         rout,
         rin,
         rpull,
@@ -173,6 +177,9 @@ pub struct Avr {
     emitted: u64,
     /// Brown-out level (V): the BOD level, or the minimum supply if lower.
     brown_out: f64,
+    /// The SPI's pins are a link for bursts, and whether `base` is yet to hear it.
+    link: bool,
+    link_changed: bool,
 }
 
 fn io_drive(d: Drive) -> IoDrive {
@@ -203,6 +210,8 @@ impl Avr {
             last_surprise: 0,
             emitted: 0,
             brown_out,
+            link: false,
+            link_changed: false,
         }
     }
 
@@ -213,10 +222,12 @@ impl Avr {
 
     /// What the forecast says pin `p` drives at `cycle`.
     fn drive_at(&self, p: u8, cycle: u64) -> Drive {
-        self.forecast
+        // In cycle order, and thousands long during a transfer.
+        let past = self.forecast.partition_point(|e| e.cycle <= cycle);
+        self.forecast[..past]
             .iter()
             .rev()
-            .find(|e| e.pin == p && e.cycle <= cycle)
+            .find(|e| e.pin == p)
             .map_or(self.base_drives[p as usize], |e| e.drive)
     }
 
@@ -266,6 +277,17 @@ impl Avr {
         let until = self.base.cycle() + self.window;
         let (events, sampled) = self.run(&mut spec, until);
         let clock = self.base.clock();
+        let seconds = |cycles: u64| cycles as f64 / clock;
+        let bursts = spec.take_bursts();
+        let bursts = bursts.iter().map(|b| Burst {
+            at: seconds(b.cycle),
+            first: seconds(b.first),
+            period: seconds(b.period),
+            bits: [b.byte].into(),
+            count: 8,
+            pins: SPI_LINK,
+        });
+        io.bursts = Some((seconds(from), bursts.collect()));
         // All of them are news, also one at `from` itself (the first instruction's).
         let events: Vec<PinEvent> = late.into_iter().chain(events).collect();
         let forecast = events
@@ -305,6 +327,10 @@ impl Avr {
         m.aref = io.analog[AREF];
         let now = m.take_events();
         self.forecast.clear();
+        m.take_bursts();
+        if std::mem::take(&mut self.link_changed) {
+            m.set_spi_link(self.link);
+        }
         m.forget_serial(self.emitted);
         self.base = m;
         now
@@ -313,27 +339,28 @@ impl Avr {
 
 impl Logic for Avr {
     fn eval(&mut self, io: &mut Io<'_>) {
-        let c = self.cycle_at(io.t);
-        let Some(spec) = self.spec.take() else {
+        let c = self.cycle_at(io.time);
+        let Some(end) = self.spec.as_ref().map(Atmega328p::cycle) else {
             // First evaluation (power-on or after a reset): with the inputs seen now.
             let (m, from) = (self.base.clone(), self.base.cycle());
             let now = self.commit(m, io);
             self.speculate(io, from, now);
             return;
         };
-        let surprise = (0..22).any(|k| {
+        let news = |k: usize| {
             self.connected[k] && io.inputs[k] != self.known[k] && !self.assumed(k, io.inputs[k], c)
-        });
+        };
+        let surprise = self.link_changed || (0..22).any(news);
         if !surprise {
             for k in 0..22 {
                 self.known[k] = io.inputs[k];
             }
-            if c < spec.cycle() {
-                self.spec = Some(spec); // an expected read-back: keep going
-                return;
+            if c < end {
+                return; // an expected read-back: keep going
             }
+            let spec = self.spec.take().expect("it has an end");
             // The speculation's end (or an ADC sample point): commit it.
-            let from = spec.cycle();
+            let from = end;
             let now = self.commit(spec, io);
             self.window = (self.window * 2).min(MAX_AHEAD);
             self.speculate(io, from, now);
@@ -344,7 +371,7 @@ impl Logic for Avr {
         // an input on the first cycle edge after it crossed (never before
         // the drive change that caused it, e.g. its own release of a
         // pulled-up line).
-        let c = (io.t * self.base.clock() - 1e-6).ceil().max(0.0) as u64;
+        let c = (io.time * self.base.clock() - 1e-6).ceil().max(0.0) as u64;
         let mut m = self.base.clone();
         let (mut late, _) = self.run(&mut m, c);
         late.retain(|e| e.cycle > c);
@@ -384,6 +411,11 @@ impl Logic for Avr {
         if avr_pin(k.min(21)) == avr::pin(2, 0) {
             self.base.set_rx_unconnected(true);
         }
+    }
+
+    fn set_links(&mut self, links: &[(usize, usize)]) {
+        self.link = links.contains(&SPI_LINK);
+        self.link_changed = true;
     }
 
     fn console(&mut self) -> Option<&mut dyn Console> {

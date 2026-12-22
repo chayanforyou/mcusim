@@ -5,10 +5,12 @@
  */
 import { LcdArt, lcdBounds } from "./lcdArt";
 import { Max7219Art, max7219Bounds } from "./max7219";
-import { TftArt, tftLayout } from "./tft";
+import { backlightPin, TftArt, tftLayout } from "./tft";
+import { TERMINAL_BODY, VirtualTerminalArt } from "./virtualTerminal";
 import { RtcArt, rtcBoard } from "./rtc";
 import { DcMotorArt, ServoArt, servoBounds, SolenoidArt, StepperArt, STEPPER_BOUNDS } from "./motors";
 import { GlcdArt, glcdLayout } from "./glcd";
+import { OledArt, oledLayout } from "./oled";
 import { Hub75Art, hub75Layout } from "./hub75";
 import { ThyristorSymbol } from "./thyristors";
 import { SpecialSymbol } from "./special";
@@ -22,7 +24,7 @@ import { PartFrame, SymbolText, Upright } from "./upright";
 import type { ShownScreen as Screen } from "@/engine/runner";
 import { memo, type ReactNode } from "react";
 import { orient, orientTransform } from "@/editor/orient";
-import { add, type Pt } from "@/editor/geometry";
+import { addPoints, type Pt } from "@/editor/geometry";
 import type { NameSide, Part } from "@/editor/model";
 import { COUNTER_MODES, POWER_MODES } from "@/lib/meter";
 import { formatSI } from "@/lib/units";
@@ -58,6 +60,14 @@ import {
   ESP32_PORTS,
   ESP32_WROOM_PACKAGE,
   ESP8266_PORTS,
+  STC8G1K08A_PACKAGE,
+  STC8G1K08A_PINS,
+  STM8S003_PACKAGE,
+  PY32F002A_PACKAGE,
+  PY32F002A_PINS,
+  PY32F002AL15S_PACKAGE,
+  PY32F002AL15S_PINS,
+  ch32Pins,
   STM32F103C8_PACKAGE,
   STM32F103C8_PINS,
   DSPIC30F4013_PINS,
@@ -66,6 +76,8 @@ import {
 import { resolveModel } from "./models";
 import {
   BLACK_PILL,
+  CH32V003_EVT,
+  NUCLEO_F446,
   BLUE_PILL,
   D1_MINI,
   ESP01,
@@ -233,8 +245,8 @@ function ChipBox({
   const edge = x - PIN.lead;
   const at = dip ? dipPins(pins.length, x) : boxPins(pins);
   const half = boxHalf(at);
-  const shown = pins.flatMap((p, i) => {
-    const n = dip ? i + 1 : numbers?.[p.name];
+  const shown = pins.flatMap((pin, i) => {
+    const n = dip ? i + 1 : numbers?.[pin.name];
     return n === undefined ? [] : [String(n)];
   });
   const numberSize = Math.min(
@@ -262,14 +274,14 @@ function ChipBox({
           {title}
         </OutlineText>
       )}
-      {pins.map((p, i) => {
+      {pins.map((pin, i) => {
         const [px, y] = at[i];
         const side = Math.sign(px);
-        const n = dip ? i + 1 : numbers?.[p.name];
+        const n = dip ? i + 1 : numbers?.[pin.name];
         return (
           <g key={i}>
             <PinName x={side * (edge - PIN.gap)} y={y} anchor={side < 0 ? "start" : "end"}>
-              {boxText(p)}
+              {boxText(pin)}
             </PinName>
             {n !== undefined && (
               <OutlineText
@@ -313,6 +325,8 @@ const BOARDS: Partial<Record<PartKind, { board: Board; art: BoardArtDef }>> = {
   arduinoProMini: { board: PRO_MINI, art: BOARD_ARTS.proMini },
   bluePill: { board: BLUE_PILL, art: BOARD_ARTS.bluePill },
   blackPill: { board: BLACK_PILL, art: BOARD_ARTS.blackPill },
+  nucleoF446: { board: NUCLEO_F446, art: BOARD_ARTS.nucleoF446 },
+  ch32v003evt: { board: CH32V003_EVT, art: BOARD_ARTS.ch32v003evt },
   nodemcu: { board: NODEMCU, art: BOARD_ARTS.nodemcu },
   d1mini: { board: D1_MINI, art: BOARD_ARTS.d1mini },
   esp01: { board: ESP01, art: BOARD_ARTS.esp01 },
@@ -845,11 +859,44 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
       ) : (
         <ChipBox pins={DSPIC30F4013_PACKAGE} title="dsPIC30F4013" dip />
       );
+    case "stc8g1k08a":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={STC8G1K08A_PINS} title="STC8G1K08A" />
+      ) : (
+        // Its name stands above the box: inside, it would touch the pin names of a box this small.
+        <ChipBox pins={STC8G1K08A_PACKAGE} dip />
+      );
+    case "stm8s003f3p6":
+      // Its name stands above the box, as on the other small packages.
+      return <ChipBox pins={STM8S003_PACKAGE} dip />;
     case "stm32f103c8":
       return part?.pinout === "ports" ? (
         <ChipBox pins={STM32F103C8_PINS} title="STM32F103C8" />
       ) : (
         <ChipBox pins={STM32F103C8_PACKAGE} title="STM32F103C8" dip />
+      );
+    case "py32f002a":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={PY32F002A_PINS} title="PY32F002A" />
+      ) : (
+        // Its name stands above the box: inside, it would run into the long pin names.
+        <ChipBox pins={PY32F002A_PACKAGE} dip />
+      );
+    case "py32f002al15s":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={PY32F002AL15S_PINS} title="PY32F002AL15S" />
+      ) : (
+        // Its name stands above the box, as on the other small packages.
+        <ChipBox pins={PY32F002AL15S_PACKAGE} dip />
+      );
+    case "ch32v003f4p6":
+    case "ch32v003a4m6":
+    case "ch32v003j4m6":
+      return part?.pinout === "ports" ? (
+        <ChipBox pins={ch32Pins(kind).ports} title={kind.toUpperCase()} />
+      ) : (
+        // Its name stands above the box, as on the other small packages.
+        <ChipBox pins={ch32Pins(kind).pkg} dip />
       );
     case "esp12f":
       return part?.pinout === "ports" ? (
@@ -1034,6 +1081,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     }
     case "tlp250":
       return <ChipBox pins={TLP250_PINS} title="TLP250" />;
+    case "virtualTerminal":
+      return <VirtualTerminalArt />;
     case "patternGen":
       return <ChipBox pins={PATTERN_PINS} title="PATTERN" />;
     case "max7219":
@@ -1055,15 +1104,17 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
       return <Hub75Art part={part} screen={state.screen} />;
     case "glcd":
       return <GlcdArt part={part} screen={state.screen} backlight={state.currents?.[18] ?? 0} />;
+    case "oled":
+      return <OledArt part={part} screen={state.screen} />;
     case "dcMotor":
       return <DcMotorArt speed={state.currents?.[2]} paused={state.paused} part={part} />;
     case "servo":
       return <ServoArt part={part} angle={state.currents?.[3]} />;
     case "stepper":
-      return <StepperArt angle={state.currents?.[5]} />;
+      return <StepperArt part={part} angle={state.currents?.[5]} on={(state.currents?.[0] ?? 0) > 1e-3} />;
     case "tft": {
-      const led = part ? (pinNamesOf(part) ?? []).indexOf("LED") : -1;
-      return <TftArt part={part} screen={state.screen} ledCurrent={state.currents?.[led] ?? 0} />;
+      const lamp = state.currents?.[backlightPin(part)] ?? 0;
+      return <TftArt part={part} screen={state.screen} ledCurrent={lamp} />;
     }
     case "uln":
       return <ChipBox pins={ulnPins(part)} title={ulnType(part).name} />;
@@ -1105,6 +1156,8 @@ export function SymbolBody({ kind, part, state = {} }: { kind: PartKind; part?: 
     case "arduinoProMini":
     case "bluePill":
     case "blackPill":
+    case "nucleoF446":
+    case "ch32v003evt":
     case "nodemcu":
     case "d1mini":
     case "esp01":
@@ -1264,7 +1317,7 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
   tl431: [18, -22],
   tristate: [12, -26],
   servo: [20, -36],
-  stepper: [34, -44],
+  stepper: [34, -50],
   clock: [-20, -36],
   aswitch: [12, 28],
   freqCounter: [-40, -32],
@@ -1279,7 +1332,7 @@ const LABEL_AT: Partial<Record<PartKind, [number, number, Designator["anchor"]?]
 };
 
 /** Displays and modules whose drawing's height depends on the type: id and value sit centred above it. */
-const TOP_LABEL = new Set<PartKind>(["lcd", "tft", "glcd", "rtc", "hub75"]);
+const TOP_LABEL = new Set<PartKind>(["virtualTerminal", "lcd", "tft", "glcd", "oled", "rtc", "hub75"]);
 const topLabel = (part: Part): Pt => {
   const [x0, y0, x1] = bodyBounds(part.kind, part)!;
   return [(x0 + x1) / 2, y0 - 18];
@@ -1341,7 +1394,7 @@ export function designatorBoxes(part: Part, d: Designator): Box[] {
 function boardDesignator(part: Part): Designator {
   const value = part.text?.trim() ? null : "no program";
   const { art } = BOARDS[part.kind]!;
-  const [cx, cy] = add(part.at, orient(part, art.slots[part.rot % 2]));
+  const [cx, cy] = addPoints(part.at, orient(part, art.slots[part.rot % 2]));
   const top = GLYPH.ascent * TEXT.id;
   const bottom = value ? LINE + GLYPH.descent * TEXT.value : GLYPH.descent * TEXT.id;
   return { at: [cx, cy - (bottom - top) / 2], anchor: "middle", value };
@@ -1367,15 +1420,32 @@ export const LEADED = new Set<PartKind>([
     "dac",
     "atmega328p",
     "stm32f103c8",
+    "py32f002a",
+    "py32f002al15s",
+    "ch32v003f4p6",
+    "ch32v003a4m6",
+    "ch32v003j4m6",
     "esp12f",
     "esp32wroom",
   ] as const),
-  ...(["dspic30f2010", "dspic30f4013", "picmid", "tlp250", "uln", "opto", "patternGen"] as const),
   ...([
+    "dspic30f2010",
+    "dspic30f4013",
+    "picmid",
+    "stc8g1k08a",
+    "stm8s003f3p6",
+    "tlp250",
+    "uln",
+    "opto",
+    "patternGen",
+  ] as const),
+  ...([
+    "virtualTerminal",
     "max7219",
     "tft",
     "rtc",
     "glcd",
+    "oled",
     "hub75",
     "ir2104",
     "ir2110",
@@ -1399,7 +1469,7 @@ export function boardInkAt(part: Part): { title: Box; taken: Box[] } | null {
   const entry = BOARDS[part.kind];
   if (!entry) return null;
   const corners = (b: Box) =>
-    [b[0], b[2]].flatMap((x) => [b[1], b[3]].map((y) => add(part.at, orient(part, [x, y]))));
+    [b[0], b[2]].flatMap((x) => [b[1], b[3]].map((y) => addPoints(part.at, orient(part, [x, y]))));
   const ink = boardInk(entry.board, entry.art);
   const title = boundsOf(ink.title.flatMap(corners));
   const rings = entry.board.pins.map(({ at: [x, y] }): Box => [x - 4, y - 4, x + 4, y + 4]);
@@ -1407,7 +1477,8 @@ export function boardInkAt(part: Part): { title: Box; taken: Box[] } | null {
 }
 
 /** Whether a part is drawn as a two-pin symbol (id and value beside or above its body). */
-const isTwoPin = (part: Part, pins: Pt[]) => pins.length === 2 && !pinNamesOf(part)?.[2];
+const isTwoPin = (part: Part, pins: Pt[]) =>
+  pins.length === 2 && !pinNamesOf(part)?.[2] && !TOP_LABEL.has(part.kind);
 
 /**
  * Two-pin parts: how far the body (and any light arrows or plunger) reaches
@@ -1448,11 +1519,11 @@ const twoPinHalf = (kind: PartKind) => TWO_PIN_HALF[kind] ?? 14;
  */
 function placed(part: Part, local: Pt, anchor: Designator["anchor"], text: Text): Designator {
   const { value, slider } = text;
-  const at = add(part.at, orient(part, local));
+  const at = addPoints(part.at, orient(part, local));
   if (part.rot === 0 && !part.flip) return { at, anchor, ...text };
   const block = (d: Designator) => boundsOf(designatorBoxes(part, d).flatMap(boxCorners));
   const [x0, y0, x1, y1] = block({ at: local, anchor, value, slider });
-  const region = boundsOf(boxCorners([x0, y0, x1, y1]).map((c) => add(part.at, orient(part, c))));
+  const region = boundsOf(boxCorners([x0, y0, x1, y1]).map((c) => addPoints(part.at, orient(part, c))));
   const [cx, cy] = [(region[0] + region[2]) / 2 - part.at[0], (region[1] + region[3]) / 2 - part.at[1]];
   // Baseline offsets of an upright block whose first baseline is at 0.
   const [, top, , bottom] = block({ at: [0, 0], anchor: "middle", ...text });
@@ -1544,11 +1615,18 @@ const BOXED = new Set<PartKind>([
   "dac",
   "atmega328p",
   "stm32f103c8",
+  "py32f002a",
+  "py32f002al15s",
+  "ch32v003f4p6",
+  "ch32v003a4m6",
+  "ch32v003j4m6",
   "esp12f",
   "esp32wroom",
   "dspic30f2010",
   "dspic30f4013",
   "picmid",
+  "stc8g1k08a",
+  "stm8s003f3p6",
   "tlp250",
   "uln",
   "opto",
@@ -1602,7 +1680,7 @@ export const PartView = memo(function PartView({
   const glow = part.kind === "led" ? brightness(state.currents?.[0]) : 0;
   const color = glow > 0 ? ledColor(part) : undefined;
   return (
-    <g data-part={part.id} className={`cursor-pointer ${className} ${selected ? MARKED : ""}`}>
+    <g data-part={part.id} className={`${className} ${selected ? MARKED : ""}`}>
       {color && (
         <circle
           cx={x}
@@ -1685,12 +1763,14 @@ function bodyBounds(kind: PartKind, part?: Part): [number, number, number, numbe
     const { cols, rows } = lcdSize(part);
     return lcdBounds(cols, rows);
   }
+  if (kind === "virtualTerminal") return TERMINAL_BODY;
   if (kind === "freqCounter") return [-60, -24, 40, 24];
   if (kind === "wattmeter") return [-44, -30, 44, 30];
   if (kind === "max7219") return max7219Bounds(part);
   if (kind === "tft") return tftLayout(part).board;
   if (kind === "rtc") return rtcBoard(part);
   if (kind === "glcd") return glcdLayout(part).board;
+  if (kind === "oled") return oledLayout().board;
   if (kind === "hub75") return hub75Layout(part).board;
   if (
     ["lm35", "ntc", "ldr", "hcsr04", "dht", "solar", "photodiode", "pir", "gasSensor", "soilProbe"].includes(
@@ -1735,6 +1815,8 @@ export function bodyCorners(part: Part): Pt[] {
   if (part.kind === "label") return flagExtent(part);
   const body = bodyBounds(part.kind, part);
   return body
-    ? [body[0], body[2]].flatMap((bx) => [body[1], body[3]].map((by) => add(part.at, orient(part, [bx, by]))))
+    ? [body[0], body[2]].flatMap((bx) =>
+        [body[1], body[3]].map((by) => addPoints(part.at, orient(part, [bx, by]))),
+      )
     : [];
 }

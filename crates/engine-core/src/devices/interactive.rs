@@ -2,10 +2,10 @@
 //! buttons, potentiometers (set from outside through device inputs) and
 //! relays (whose contact follows the coil current).
 
-use crate::device::{Ctx, Device, Node, Slots, Solution, Stamper};
+use crate::device::{Ctx, Device, Memory, Node, Slots, Solution, Stamper};
 
 use super::basic::inductor;
-use super::params::{p, read, ModelParams, Param};
+use super::params::{param, read, ModelParams, Param};
 
 /// Single-pole switch between `a` and `b`. Input 0: 1 = closed, 0 = open.
 #[derive(Debug, Clone)]
@@ -46,9 +46,13 @@ impl Device for Switch {
         vec![f64::from(u8::from(self.closed))]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let on = ctx.input(at, 0) >= 0.5;
-        s.conductance(self.a, self.b, 1.0 / if on { self.ron } else { self.roff });
+        stamper.conductance(self.a, self.b, 1.0 / if on { self.ron } else { self.roff });
     }
 }
 
@@ -84,8 +88,18 @@ impl Device for Changeover {
         vec![f64::from(u8::from(self.to_no))]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
-        contacts(s, self.pins, ctx.input(at, 0) >= 0.5, self.ron, self.roff);
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+        contacts(
+            stamper,
+            self.pins,
+            ctx.input(at, 0) >= 0.5,
+            self.ron,
+            self.roff,
+        );
     }
 }
 
@@ -136,11 +150,15 @@ impl Device for Potentiometer {
         vec![self.position]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let [a, w, b] = self.pins;
         let pos = ctx.input(at, 0).clamp(0.0, 1.0);
-        s.conductance(a, w, 1.0 / (self.ohms * pos.max(WIPER_MIN)));
-        s.conductance(w, b, 1.0 / (self.ohms * (1.0 - pos).max(WIPER_MIN)));
+        stamper.conductance(a, w, 1.0 / (self.ohms * pos.max(WIPER_MIN)));
+        stamper.conductance(w, b, 1.0 / (self.ohms * (1.0 - pos).max(WIPER_MIN)));
     }
 }
 
@@ -198,16 +216,20 @@ impl Device for Variable {
         vec![self.value]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let v = ctx.input(at, 0);
         match self.what {
-            VariableKind::Resistor => s.conductance(self.a, self.b, 1.0 / v.max(1e-6)),
+            VariableKind::Resistor => stamper.conductance(self.a, self.b, 1.0 / v.max(1e-6)),
             VariableKind::Voltage => {
                 // Norton equivalent: v / rout into `a`, rout across.
-                s.conductance(self.a, self.b, 1.0 / self.rout);
-                s.current(self.b, self.a, v / self.rout);
+                stamper.conductance(self.a, self.b, 1.0 / self.rout);
+                stamper.current(self.b, self.a, v / self.rout);
             }
-            VariableKind::Current => s.current(self.b, self.a, v),
+            VariableKind::Current => stamper.current(self.b, self.a, v),
         }
     }
 }
@@ -226,12 +248,12 @@ pub struct RelayParams {
 
 /// Defaults: a small 5 V signal relay (70 Ω coil, pulls in at 3.75 V).
 const RELAY: [Param; 6] = [
-    p(&["RCOIL"], 70.0),
-    p(&["LCOIL"], 0.2),
-    p(&["ION"], 53e-3),
-    p(&["IOFF"], 7e-3),
-    p(&["RON"], 0.05),
-    p(&["ROFF"], 1e9),
+    param(&["RCOIL"], 70.0),
+    param(&["LCOIL"], 0.2),
+    param(&["ION"], 53e-3),
+    param(&["IOFF"], 7e-3),
+    param(&["RON"], 0.05),
+    param(&["ROFF"], 1e9),
 ];
 
 impl RelayParams {
@@ -267,7 +289,7 @@ pub struct Relay {
     /// Contact pins `[com, nc, no]`.
     pub contact: [Node; 3],
     /// Parameters.
-    pub p: RelayParams,
+    pub params: RelayParams,
 }
 
 impl Device for Relay {
@@ -303,25 +325,25 @@ impl Device for Relay {
         let i = x.branch(at, 0).abs();
         let on = inputs[0] >= 0.5;
         let next = if on {
-            i >= self.p.ioff
+            i >= self.params.ioff
         } else {
-            i >= self.p.ion
+            i >= self.params.ion
         };
         inputs[0] = f64::from(u8::from(next));
         next != on
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let [a, b] = self.coil;
-        let mid = s.internal(at, 0);
-        s.conductance(a, mid, 1.0 / self.p.rcoil);
-        inductor(s, ctx, mid, b, self.p.lcoil, at.branch, at.state);
+        let mid = stamper.internal(at, 0);
+        stamper.conductance(a, mid, 1.0 / self.params.rcoil);
+        inductor(stamper, ctx, mid, b, self.params.lcoil, at.branch, at.state);
         contacts(
-            s,
+            stamper,
             self.contact,
             ctx.input(at, 0) >= 0.5,
-            self.p.ron,
-            self.p.roff,
+            self.params.ron,
+            self.params.roff,
         );
     }
 }
@@ -400,14 +422,22 @@ impl Device for Driver {
         ]
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn is_light_load(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let i = &ctx.states.inputs[at.input..at.input + 5];
         let on = i[Self::ON] >= 0.5;
         let Some((hi, lo)) = self.rails else {
             let g = if on { 1.0 / self.rout } else { HI_Z };
-            s.conductance(self.node, Node::GROUND, g);
+            stamper.conductance(self.node, Node::GROUND, g);
             if on {
-                s.current(Node::GROUND, self.node, g * Self::volts_at(i, ctx.time));
+                stamper.current(Node::GROUND, self.node, g * Self::volts_at(i, ctx.time));
             }
             return;
         };
@@ -421,16 +451,16 @@ impl Device for Driver {
         } else {
             (0.0, HI_Z)
         };
-        s.conductance(self.node, hi, up);
-        s.conductance(self.node, lo, down);
+        stamper.conductance(self.node, hi, up);
+        stamper.conductance(self.node, lo, down);
     }
 }
 
 /// Logic input pin (see [`crate::netlist::ElementSpec::LogicInput`]): `rin`
 /// to ground and the input's protection diodes to ground and `vcc`.
 ///
-/// The diodes are piecewise linear: off (no current, nothing stamped)
-/// within `CLAMP_KNEE` of the rails (ground and `vcc`, or `TOLERANT` for a
+/// The diodes are piecewise linear: off (no current; stamped as zero, so
+/// that the matrix pattern stays the same when one starts to conduct) within `CLAMP_KNEE` of the rails (ground and `vcc`, or `TOLERANT` for a
 /// 5 V tolerant input), then `CLAMP_OHMS`. Between the rails
 /// the pin is exactly the plain `rin` resistor. Being piecewise linear it
 /// reports segment changes (`Ctx::switched`) instead of being nonlinear, so
@@ -482,10 +512,18 @@ impl Device for LogicInput {
         1
     }
 
-    fn stamp(&self, s: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
+    fn memory(&self) -> Memory {
+        Memory::None
+    }
+
+    fn is_light_load(&self) -> bool {
+        true
+    }
+
+    fn stamp(&self, stamper: &mut Stamper<'_>, ctx: &mut Ctx<'_>, at: Slots) {
         let reference = self.rails.map_or(Node::GROUND, |r| r.1);
-        s.conductance(self.node, reference, 1.0 / self.rin);
-        let v = ctx.v(self.node) - ctx.v(reference);
+        stamper.conductance(self.node, reference, 1.0 / self.rin);
+        let v = ctx.voltage_at(self.node) - ctx.voltage_at(reference);
         let top = if self.tolerant {
             self.vcc.max(TOLERANT)
         } else {
@@ -504,11 +542,63 @@ impl Device for LogicInput {
             ctx.switched = true;
         }
         if segment == 0.0 {
+            stamper.conductance(self.node, reference, 0.0);
             return;
         }
         // i = (v - edge) / CLAMP_OHMS out of the node.
         let g = 1.0 / CLAMP_OHMS;
-        s.conductance(self.node, reference, g);
-        s.current(self.node, reference, -g * edge);
+        stamper.conductance(self.node, reference, g);
+        stamper.current(self.node, reference, -g * edge);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::{Mode, States};
+    use crate::linalg::Triplets;
+
+    /// A clamp that starts to conduct changes values only: a new matrix
+    /// pattern would be sorted and ordered again at every edge of a bus
+    /// pulled up beyond the chip's supply.
+    #[test]
+    fn a_clamp_keeps_the_matrix_pattern() {
+        let pin = LogicInput {
+            id: "U:A".into(),
+            node: Node(Some(0)),
+            rin: 1e9,
+            vcc: 3.3,
+            rails: None,
+            tolerant: false,
+        };
+        let stamped = |volts: f64| {
+            let (mut a, mut z) = (Triplets::new(1), vec![0.0]);
+            let mut ctx = Ctx {
+                iterate: &[volts],
+                states: &mut States::new(1),
+                mode: Mode::Transient,
+                time: 0.0,
+                integration: None,
+                source_scale: 1.0,
+                gmin: 0.0,
+                limited: false,
+                switched: false,
+            };
+            pin.stamp(
+                &mut Stamper::new(&mut a, &mut z, 1),
+                &mut ctx,
+                Slots::default(),
+            );
+            let at: Vec<_> = a.entries().iter().map(|e| (e.0, e.1)).collect();
+            (at, a.entries().iter().map(|e| e.2).sum::<f64>())
+        };
+        let (inside, above, below) = (stamped(2.0), stamped(5.0), stamped(-2.0));
+        assert_eq!(inside.0, above.0);
+        assert_eq!(inside.0, below.0);
+        assert_eq!(
+            inside.1, 1e-9,
+            "only the input resistance between the rails"
+        );
+        assert!(above.1 > 0.09 && below.1 > 0.09);
     }
 }

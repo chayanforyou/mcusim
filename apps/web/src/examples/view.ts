@@ -15,10 +15,10 @@ export interface ViewBox {
  * The box holding every part (origin, pins and drawn body) and wire, padded by `pad`
  * so symbols drawn past their pins are not cut off. Null for an empty schematic.
  */
-export function schematicBox(s: Schematic, pad = 30): ViewBox | null {
+export function schematicBox(schematic: Schematic, pad = 30): ViewBox | null {
   const pts = [
-    ...s.parts.flatMap((p) => [p.at, ...pinPositions(p), ...bodyCorners(p)]),
-    ...s.wires.flatMap((w) => [w.a, w.b]),
+    ...schematic.parts.flatMap((part) => [part.at, ...pinPositions(part), ...bodyCorners(part)]),
+    ...schematic.wires.flatMap((wire) => [wire.a, wire.b]),
   ];
   if (!pts.length) return null;
   const xs = pts.map((q) => q[0]);

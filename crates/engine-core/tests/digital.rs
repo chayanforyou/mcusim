@@ -379,3 +379,41 @@ fn nearly_coincident_clock_edges_do_not_stall() {
         .expect("the run stalled");
     assert!(t >= tstop * (1.0 - 1e-9), "stopped at {t}");
 }
+
+/// A CD4066 switch has no ramp: its node jumps. The gate after it must see
+/// the jump then, not somewhere within the long step that follows in a
+/// circuit without capacitance.
+#[test]
+fn a_gate_sees_an_analog_switch_at_once() {
+    let step = Source::Wave(Waveform::Pulse {
+        v1: 0.0,
+        v2: 5.0,
+        delay: 1e-3,
+        rise: 1e-8,
+        fall: 1e-8,
+        width: 2e-3,
+        period: 0.0,
+    });
+    let mut pins = [""; 12];
+    pins[..3].copy_from_slice(&["v", "s", "c"]);
+    let out = run(
+        vec![
+            source("V1", "v", Source::Dc(5.0)),
+            source("V2", "c", step),
+            logic("U1", "4066", &pins, &[]),
+            r("R1", "s", "0", 10e3),
+            logic("U2", "not", &["s", "q"], &[]),
+            r("R2", "q", "0", 10e3),
+        ],
+        60e-3,
+        1e-3,
+        &["q"],
+    );
+    let after = |t: f64, high: bool| {
+        let hit = out.iter().find(|p| p.0 > t && (p.1[0] > 2.5) == high);
+        hit.expect("the gate switches").0 - t
+    };
+    for delay in [after(1e-3, false), after(3e-3, true)] {
+        assert!(delay < 0.2e-6, "{delay:e} s after the control edge");
+    }
+}

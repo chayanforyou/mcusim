@@ -7,7 +7,7 @@
  * rendered page; touching is allowed (`SLACK`).
  */
 import { describe, expect, it } from "vitest";
-import { eq, onSegmentInterior } from "@/editor/geometry";
+import { samePoint, onSegmentInterior } from "@/editor/geometry";
 import type { Schematic } from "@/editor/model";
 import { textBox as noteBox } from "@/editor/notes";
 import { crosses, hits, inkOf, shapeHits, shrink, type Shape } from "@/parts/ink";
@@ -88,7 +88,7 @@ export function flagClashes(s: Schematic): string[] {
       const pts = netFlag(p).outline.slice(1);
       const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
       const box = shrink([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], SLACK);
-      const ends = s.wires.filter((w) => eq(p.at, w.a) || eq(p.at, w.b));
+      const ends = s.wires.filter((w) => samePoint(p.at, w.a) || samePoint(p.at, w.b));
       const through = s.wires.some((w) => onSegmentInterior(p.at, w.a, w.b));
       return [
         ...(through || ends.length > 1 ? [`${name} on a wire`] : []),
