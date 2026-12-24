@@ -40,8 +40,8 @@ list of shortcuts.
 - **Learn and test circuits** with resistors, capacitors, coils, diodes, LEDs, transistors,
   op-amps, the 555 timer, logic gates and common chips.
 - **Run microcontroller programs** without hardware: Arduino Uno (ATmega328P), PIC, dsPIC,
-  STC8, STM8, STM32, ESP8266 and ESP32. Load the compiled file from the Arduino IDE and the chip drives
-  the LEDs, displays and motors in your drawing.
+  STC8, STM8, STM32, PY32, CH32, ESP8266 and ESP32. Load the compiled file from the Arduino IDE
+  and the chip drives the LEDs, displays and motors in your drawing.
 - **Measure like on a real bench**: click a wire with the scope probe or the logic probe to
   see it on the four-channel oscilloscope or the logic analyser; add voltmeters, ammeters
   and a signal generator.
@@ -112,7 +112,6 @@ crates/ihex          Rust: Intel HEX record parser shared by the AVR, PIC, dsPIC
 crates/xtensa        Rust: Xtensa LX106 / LX6 core (windowed registers, FPU, MAC16) and ROM runtime library
 crates/esp8266       Rust: ESP8266 chip (GPIO, UART, HSPI, timers, ADC; ROM and SDK support native; no Wi-Fi)
 crates/esp32         Rust: ESP32 chip (both CPUs; GPIO matrix, UART, timer groups, I2C, SPI, LEDC, ADC / DAC, SPI flash; native ROM)
-examples             Example circuits (open with the toolbar's Open button)
 tools/mdb            MPLAB X simulator (mdb) driver that records reference traces
 apps/web             Next.js app: editor (src/editor), parts (src/parts), engine worker, UI
 ```
